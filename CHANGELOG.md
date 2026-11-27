@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.10] - 2026-11-27
+
 - Mark measured quota exhaustion with a red cross at 100% in the quota overview.
 - Snap the cursor to nearby quota limit and daily plan crosses on weekly and monthly charts.
 - Cancel a browser sign-in started by Fleet from Accounts or the menu.
