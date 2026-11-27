@@ -167,10 +167,11 @@ logins have no arrow. Switch is hidden for the current signed-in account in
 both the menu and Settings. Important account notes
 appear in the Status section of the ⓘ card.
 The header shows whether AI Fleet monitoring is Active or Paused, with Refresh
-(⌘R), Statistics (⌘S), Integrations and Options (⋯) on the right. Click the
+(⌘R) and Options (⋯) on the right. Click the
 Providers, Agents and Processes tabs or use ← / → to switch. Providers displays a
 `measured/saved` count such as `1/6`.
-Options contains Settings (⌘,), Logs (⌘L) and Quit. The footer shows the
+Options contains Settings (⌘,), Statistics, Integrations, Logs and Quit (⌘Q).
+The footer shows the
 last refresh and the version. Hover ⓘ next to the status for the legend, which groups
 Monitoring, Quota (normal/low/critical), Access (ready/sign in/unavailable),
 Marks and Keys. **Statistics → Provider reports** compares Codex tokens and
@@ -232,12 +233,11 @@ Detailed usage data remains available in **Statistics**.
 
 Click the menu-bar icon or press `⌘⇧I` to toggle the status view.
 
-The top row has Refresh, Statistics, Integrations and Options. **Integrations**
-opens Lens in a new Terminal window and Grist in the default browser. Fleet can
-start an installed Grist on its default loopback port when it is closed. The
-**Options** menu contains Settings, Logs and Quit.
+Under **Options → Integrations**, Lens opens in a new Terminal window and Grist
+opens in the default browser. Fleet can start an installed Grist on its default
+loopback port when it is closed.
 
-**Statistics** (⌘S) has Token Spend and Quota & Usage tabs below the shared
+**Options → Statistics** (⌘S) has Token Spend and Quota & Usage tabs below the shared
 provider filters and `7d`, `30d`, `90d`, and all-time ranges. Option-click a chip
 to see one provider. Token Spend includes summary cards, By provider with each
 provider's share of selected tokens, Models, Days and Activity. Kimi reads `wire.jsonl`
