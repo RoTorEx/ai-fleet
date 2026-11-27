@@ -496,9 +496,8 @@ struct QuotaHistoryDrawing {
 
     func selection(at point: CGPoint, in canvas: CGSize, panel: QuotaHistoryPanel) -> Date? {
         let plot = FigureLayout(canvas: canvas, panel: panel).plot
-        guard plot.contains(point) else { return nil }
         if panel == .hourly {
-            guard !hours.isEmpty else { return nil }
+            guard plot.contains(point), !hours.isEmpty else { return nil }
             let time = PlotAxes(frame: plot, time: hoursDomain, maximum: 1).time(at: point.x)
             return hourIndex(at: time).map { hours[$0].start }
         }
@@ -506,15 +505,28 @@ struct QuotaHistoryDrawing {
         case .quota(let quota):
             guard let time = quota.cycleRange else { return nil }
             let axis = PlotAxes(frame: plot, time: time, maximum: 100)
+            if let crossing = crossSelection(at: point, quota: quota, axis: axis) { return crossing }
+            guard plot.contains(point) else { return nil }
             let hovered = axis.time(at: point.x)
             let snapped = quota.hoverTime(near: hovered)
             if snapped != hovered { return snapped }
             return cycleDateTicks.first { abs(axis.x($0) - point.x) <= 1 } ?? hovered
         case .currentQuota(let reading):
-            return reading.usedPercent == nil ? nil : reading.measuredAt ?? reading.now
+            guard let used = reading.usedPercent else { return nil }
+            let limit = CGPoint(x: plot.midX, y: plot.minY)
+            guard plot.contains(point) || (used == 100 && crossHitDistance(point, from: limit) != nil) else { return nil }
+            return reading.measuredAt ?? reading.now
         case .unsupportedQuota, .tokens:
             return nil
         }
+    }
+
+    private func crossSelection(at point: CGPoint, quota: QuotaCycleChart, axis: PlotAxes) -> Date? {
+        let plan = quota.planCrossings.map { ($0, axis.planPoint($0)) }
+        let limit = quota.limitCrossings.map { ($0, axis.point($0, 100)) }
+        return (plan + limit).compactMap { time, center in
+            crossHitDistance(point, from: center).map { (time: time, distance: $0) }
+        }.min { $0.distance < $1.distance }?.time
     }
 
     private func hourIndex(at time: Date) -> Int? {
@@ -645,19 +657,13 @@ struct QuotaHistoryDrawing {
         if let ended { drawHatching(ended, color: Palette.endedCycleHatch, spacing: 6, in: context) }
         context.restoreGState()
         axes(axis, levels: levels, layout: layout, in: context)
-        func planPoint(_ date: Date) -> CGPoint {
-            let value = QuotaPace.budget(at: date, in: time)
-            let point = axis.point(date, value)
-            // The limit rail and the seventh day's plan both represent 100%.
-            return CGPoint(x: point.x, y: max(point.y, plot.minY + 1.7))
-        }
         if let reset = quota.earlyResetAt {
             let before = planDays.filter { $0 < reset } + [reset]
             let after = [reset] + planDays.filter { $0 > reset }
-            stroke(steps(before.map(planPoint)), Palette.budget, width: 1, in: context)
-            stroke(steps(after.map(planPoint)), Palette.budget, width: 1, dash: [3, 3], in: context)
+            stroke(steps(before.map(axis.planPoint)), Palette.budget, width: 1, in: context)
+            stroke(steps(after.map(axis.planPoint)), Palette.budget, width: 1, dash: [3, 3], in: context)
         } else {
-            stroke(steps(planDays.map(planPoint)), Palette.budget, width: 1, in: context)
+            stroke(steps(planDays.map(axis.planPoint)), Palette.budget, width: 1, in: context)
         }
         context.saveGState()
         context.clip(to: plot)
@@ -682,7 +688,7 @@ struct QuotaHistoryDrawing {
                    style.color, width: 1.2, dash: style.dash, phase: style.phase, in: context)
         }
         for crossing in quota.planCrossings {
-            drawCross(at: planPoint(crossing), radius: 3, color: Palette.limit, in: context)
+            drawCross(at: axis.planPoint(crossing), radius: 3, color: Palette.limit, in: context)
         }
         context.restoreGState()
 
@@ -877,7 +883,9 @@ struct QuotaHistoryDrawing {
         case .quota: return "Collecting hourly quota history"
         case .currentQuota: return "Hourly history unavailable for this window"
         case .unsupportedQuota: return "No provider quota history"
-        case .tokens: return "No recorded tokens for this period"
+        case .tokens(let tokens, _):
+            guard let cutoff = tokens.scannedThrough else { return "Awaiting first local log scan" }
+            return "No tokens in this range through \(chartTimestamp(cutoff, calendar: calendar))"
         }
     }
 
@@ -986,6 +994,12 @@ private struct PlotAxes {
 
     func point(_ date: Date, _ value: Double) -> CGPoint { CGPoint(x: x(date), y: y(value)) }
 
+    func planPoint(_ date: Date) -> CGPoint {
+        let position = point(date, QuotaPace.budget(at: date, in: time))
+        // Keep the last step visible beneath the 100% rail.
+        return CGPoint(x: position.x, y: max(position.y, frame.minY + 1.7))
+    }
+
     func time(at x: CGFloat) -> Date {
         time.lowerBound.addingTimeInterval((x - frame.minX) / frame.width * time.upperBound.timeIntervalSince(time.lowerBound))
     }
@@ -1092,6 +1106,11 @@ private func drawCross(at point: CGPoint, radius: CGFloat, color: CGColor, in co
            color, width: 1.4, in: context)
     stroke([CGPoint(x: point.x - radius, y: point.y + radius), CGPoint(x: point.x + radius, y: point.y - radius)],
            color, width: 1.4, in: context)
+}
+
+private func crossHitDistance(_ point: CGPoint, from center: CGPoint) -> CGFloat? {
+    let distance = hypot(point.x - center.x, point.y - center.y)
+    return distance <= 6 ? distance : nil
 }
 
 private func drawReadout(_ lines: [ReadoutLine], beside anchor: ClosedRange<CGFloat>, in plot: CGRect, context: CGContext) {

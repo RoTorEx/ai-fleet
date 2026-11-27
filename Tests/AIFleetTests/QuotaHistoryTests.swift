@@ -887,6 +887,54 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(firstReading.limitCrossings, [now])
     }
 
+    func testBothKimiMonthlyCrossesSnapFromTheVisibleMarkAndAcrossAGap() throws {
+        let cycle = try XCTUnwrap(QuotaPeriod.monthly.cycle(endingAt: base))
+        let plan = cycle.lowerBound.addingTimeInterval(3 * QuotaPace.daySeconds)
+        let exhausted = plan.addingTimeInterval(5 * QuotaPace.daySeconds)
+        func observation(at date: Date, used: Int) -> StatisticsProviderReport {
+            StatisticsProviderReport(provider: "kimi", accountID: "fixture",
+                identity: ConnectionIdentity(email: "fixture@example.test", organizationID: nil, providerUserID: "fixture"),
+                fetchedAt: date, accountUsage: nil,
+                limits: [ProviderLimitWindow(id: "monthly", label: "1m", remainingPercent: 100 - used, resetAt: cycle.upperBound)],
+                quotaAuthentication: .signedIn, quotaState: used == 100 ? .exhausted : .available)
+        }
+
+        var history = QuotaHistory()
+        let beforePlan = plan.addingTimeInterval(-300)
+        history.observe([observation(at: beforePlan, used: 1)], now: beforePlan)
+        history.observe([observation(at: plan, used: 18)], now: plan)
+        let latest = observation(at: exhausted, used: 100)
+        let chart = QuotaCycleChart(report: latest, window: latest.limits[0], history: history, now: exhausted)
+        XCTAssertEqual(chart.planCrossings, [plan])
+        XCTAssertEqual(chart.limitCrossings, [exhausted])
+        XCTAssertEqual(chart.gaps.count, 1)
+
+        let panel = QuotaHistoryPanel.overview
+        let drawing = QuotaHistoryDrawing(data: .quota(chart))
+        let budget = QuotaPace.budget(at: plan, in: cycle)
+        let planY = panel.headerHeight + panel.plotHeight * (1 - budget / 100)
+        for width: CGFloat in [360, 900] {
+            let canvas = CGSize(width: width, height: panel.height)
+            func x(_ date: Date) -> CGFloat {
+                44 + (canvas.width - 64) * date.timeIntervalSince(cycle.lowerBound)
+                    / cycle.upperBound.timeIntervalSince(cycle.lowerBound)
+            }
+            for offset: CGFloat in [-4, 4] {
+                XCTAssertEqual(drawing.selection(at: CGPoint(x: x(plan) + offset, y: planY + 2), in: canvas, panel: panel), plan)
+                XCTAssertEqual(drawing.selection(at: CGPoint(x: x(exhausted) + offset, y: panel.headerHeight - 2),
+                                                 in: canvas, panel: panel), exhausted)
+            }
+            XCTAssertEqual(drawing.selection(at: CGPoint(x: x(exhausted) - 4, y: panel.headerHeight + 2),
+                                             in: canvas, panel: panel), exhausted)
+            XCTAssertNil(drawing.selection(at: CGPoint(x: x(exhausted) + 9, y: panel.headerHeight - 2), in: canvas, panel: panel))
+        }
+
+        let reading = QuotaLimitReading(window: latest.limits[0], measuredAt: exhausted, now: exhausted, markedStale: false)
+        let current = QuotaHistoryDrawing(data: .currentQuota(reading))
+        let canvas = CGSize(width: 480, height: panel.height)
+        XCTAssertEqual(current.selection(at: CGPoint(x: 252, y: panel.headerHeight - 4), in: canvas, panel: panel), exhausted)
+    }
+
     func testClockGridUsesMidnightAndFixedLocalHoursAcrossDaylightSaving() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Warsaw"))
@@ -1058,6 +1106,11 @@ final class QuotaHistoryTests: XCTestCase {
         snapshot.statisticsRevision = UsageAnalyticsSnapshot.currentRevision
         snapshot.timeZoneIdentifier = calendar.timeZone.identifier
         snapshot.refreshedAt = base.addingTimeInterval(-10 * 60)
+        snapshot.scannedThrough = base.addingTimeInterval(-11 * 60)
+        let empty = LocalTokenHistory(snapshot: snapshot, provider: .kimi, now: now, calendar: calendar)
+        let emptyDrawing = QuotaHistoryDrawing(data: .tokens(empty), calendar: calendar)
+        XCTAssertTrue(emptyDrawing.accessibilityDetails(for: .hourly, selectedTime: nil)
+            .contains(chartTimestamp(base.addingTimeInterval(-11 * 60), calendar: calendar)))
         let tokens = UsageTotals(inputTokens: 120, cachedInputTokens: 60, cacheWriteInputTokens: 0,
                                  outputTokens: 8, reasoningOutputTokens: 0, estimatedCostUSD: 0)
         snapshot.codex.hourlyModels = [HourlyModelUsage(hour: previous, model: "Fixture", tokens: tokens)]
@@ -1067,6 +1120,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertTrue(unscanned.contains("Awaiting local log scan. Last scan"))
 
         snapshot.refreshedAt = now
+        snapshot.scannedThrough = now
         snapshot.codex.hourlyModels.append(HourlyModelUsage(hour: base, model: "Fixture", tokens: tokens))
         let refreshed = LocalTokenHistory(snapshot: snapshot, provider: .codex, now: now, calendar: calendar)
         let updated = QuotaHistoryDrawing(data: .tokens(refreshed), calendar: calendar)
