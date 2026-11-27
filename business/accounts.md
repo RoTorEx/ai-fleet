@@ -135,8 +135,8 @@ highlights it, and clicking it opens a native menu anchored below the name, so a
 second click on the name closes it. The menu lists the email, then the plan in
 parentheses, a separator, Sign in or Sign out, then Switch to (Set up connection
 for setup rows).
-Remove… follows Switch in the provider-name menu (and remains available when
-Switch is hidden). The native menu can extend below the Providers panel. Choosing
+Remove… follows Switch directly in the provider-name menu and remains available
+when Switch is hidden. The native menu can extend below the Providers panel. Choosing
 Remove… opens a confirmation above the panel, which stays open after Cancel or
 Remove. Confirming removes only that provider link through the same scoped
 disconnect flow as Settings. It preserves credentials, history and running

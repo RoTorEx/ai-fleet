@@ -184,14 +184,6 @@ struct AIFleetMenuView: View {
                 HeaderIconButton(systemName: "arrow.clockwise", help: "Refresh (⌘R)", spinning: isRefreshing) {
                     refresh()
                 }
-                HeaderIconButton(systemName: "chart.bar", help: "Statistics (⌘S)", action: openStatistics)
-                headerMenu("Integrations", symbol: "puzzlepiece.extension") {
-                    ForEach(FleetIntegrations.Integration.allCases, id: \.self) { integration in
-                        Button(integration.rawValue) { openIntegration(integration) }
-                            .disabled(integration.executable == nil)
-                    }
-                }
-                .disabled(openingIntegration)
                 optionsMenu
             }
             if let detail = operationStatus.detail {
@@ -222,17 +214,20 @@ struct AIFleetMenuView: View {
     }
 
     private var optionsMenu: some View {
-        headerMenu("Options", symbol: "ellipsis.circle") {
+        Menu {
             Button("Settings…") { openSettings() }.keyboardShortcut(",")
-            Button("Logs") { openLogs() }.keyboardShortcut("l")
+            Button("Statistics", action: openStatistics)
+            Menu("Integrations") {
+                ForEach(FleetIntegrations.Integration.allCases, id: \.self) { integration in
+                    Button(integration.rawValue) { openIntegration(integration) }
+                        .disabled(integration.executable == nil)
+                }
+            }
+            .disabled(openingIntegration)
+            Button("Logs", action: openLogs)
             Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
-        }
-    }
-
-    private func headerMenu<Content: View>(_ title: String, symbol: String,
-                                           @ViewBuilder items: () -> Content) -> some View {
-        Menu(content: items) {
-            headerSymbol(symbol)
+        } label: {
+            headerSymbol("ellipsis.circle")
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
@@ -240,8 +235,8 @@ struct AIFleetMenuView: View {
         .menuIndicator(.hidden)
         .tint(FleetPalette.muted)
         .fixedSize()
-        .help(title)
-        .accessibilityLabel(title)
+        .help("Options")
+        .accessibilityLabel("Options")
     }
 
     private func openIntegration(_ integration: FleetIntegrations.Integration) {
@@ -800,7 +795,6 @@ struct ProviderLimitRow: View {
             }
         }
         if !entry.isSetup {
-            items.append(nil)
             items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing && !SwitchCoordinator.shared.active.contains(status.providerID)) {
                 if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
             })
