@@ -57,8 +57,8 @@ choices, gated by native editor/footer chrome for work. With that chrome on
 screen and no marker on its row (above the Todo block, or above the editor
 without one) the session is Idle. When that row is out of the sampled screen,
 because only Todo items are visible, the state stays Unknown rather than
-implying Idle. Thinking-effort configuration does not mean Working. Kimi
-transcript messages are not inferred. Antigravity CLI (`agy`, a binary named
+implying Idle. Thinking-effort configuration does not mean Working. Kimi uses
+visible speaker rows from the linked pane for dialogue previews. Antigravity CLI (`agy`, a binary named
 `antigravity`) replaced Gemini CLI, which Google retired for individual accounts
 in June 2026. Its state is read from the status bar on the last row of
 Antigravity CLI 1.5.x: `? for shortcuts` is Idle, `esc to cancel` is Working, a
@@ -154,9 +154,11 @@ opens a longer reply is above it; judged from the screen alone, most Claude
 replies raised no Done and a closing question no Question. Sessions without a
 bound transcript still use the visible reply.
 
-Kimi has no bound transcript, so its visible response stands in as reply
-evidence: a turn that ends with the screen changed raises Done, without message
-text. A provider error closing the response, such as
+Kimi uses the linked pane as reply evidence. A turn that ends with the changed
+screen raises Done and shows any captured request and reply from that turn.
+The preview excludes the editor draft, known tool output and Todo rows. A request
+captured while working stays available if the answer scrolls it off screen.
+A provider error closing the response, such as
 `Error: [provider.api_error] 429 …` on an exhausted quota, raises Blocked with
 that line as the agent's text. Whether Kimi hides its marker between steps is
 not verified, so its turn ends only when two samples in a row read Idle: its
@@ -200,7 +202,7 @@ number and the pane number for a split. The project path was tried there in
 
 **Show message text in alerts** is on by default: without the text an alert says
 only that something happened, and the switch went unnoticed while it was off.
-Off, or without a bound transcript (a finished Kimi turn), the body is the place alone. macOS
+With text off or when no dialogue is captured, the body is the place alone. macOS
 stores notification text and can show it on the lock screen and during screen
 sharing, which is why the switch remains. The engine reports that an approval is
 pending, not which action; until it does, Approval shows the agent's last

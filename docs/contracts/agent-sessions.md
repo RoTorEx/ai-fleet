@@ -43,6 +43,10 @@ That lock, held by the session's own PID, binds
 appends each finished step as it happens. Two locks under one PID bind nothing.
 The SQLite store beside them lags by up to half a minute and is not read.
 
+Kimi dialogue uses the visible speaker markers of its verified pane. The
+request may carry across samples within the observed turn. A preview from the
+pane supplies no provider message timestamps.
+
 A question asked through the provider's question tool (`request_user_input` and
 `request_user_input_async` in Codex, `AskUserQuestion` in Claude, `ask_question`
 in Antigravity, pending until the next transcript record) is read from

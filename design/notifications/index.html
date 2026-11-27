@@ -205,7 +205,7 @@ ol.dec li { margin-bottom: 10px; max-width: 78ch; }
       <ol class="dec">
         <li><b>Ten lines is the ceiling.</b> A longer or styled view needs a notification content extension: a separate signed app extension that Fleet's build cannot produce today. Not taken.</li>
         <li><b>No conversation history in a banner.</b> It holds one exchange: your request and the agent's last text. Notification Center keeps one entry per session.</li>
-        <li><b>Kimi has no reply text:</b> no bound transcript, so Done carries only the place. A turn stopped by a provider error shows that error line.</li>
+        <li><b>Kimi shows captured dialogue:</b> a finished turn uses visible speaker rows. A turn stopped by a provider error shows that error line.</li>
         <li><b>Approval cannot name the action yet:</b> it shows the agent's last message instead.</li>
       </ol>
     </div>
@@ -281,7 +281,8 @@ put('c3', stack([
   ['', banner(quota('Claude γ', 90, '7d (Fable)', 'Resets in 6d 20h · Nov 29 at 11:59'))],
   ['', banner(quota('Codex A', 10, '5h', 'Resets in 2h 10m · Nov 22 at 18:30'))],
   ['', banner({ title: '🔔 AI Fleet · test', body: 'Notifications are working.' })],
-  ['Text off, or Kimi', banner(compose({ type: 'approval', provider: 'Kimi', name: 'kimi-spike', project: 'demio', tab: 2 }))],
+  ['Kimi', banner(compose({ ...S.done, provider: 'Kimi' }))],
+  ['Text off', banner(compose(S.done, { text: false }))],
   ['No session name', banner({ ...compose({ ...S.blocked, name: '' }), subtitle: '' })],
   ['Named window, long name', banner(compose({ ...S.question, window: 'backend', name: 'migrate-statistics-storage-to-sqlite-and-backfill' }), true)],
 ]));

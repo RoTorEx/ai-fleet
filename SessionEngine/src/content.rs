@@ -184,33 +184,34 @@ pub fn parse(text: &str, provider: Provider) -> Content {
         reasoning: metadata(text, "reasoning").or_else(|| metadata(text, "effort")),
     }
 }
-/// What a Kimi Code screen shows. It has no bound transcript, so its visible response stands in
-/// as reply evidence and a trailing provider error as the reason it stopped.
+/// What a Kimi Code screen shows, including dialogue with visible speaker markers.
 #[derive(Default)]
 pub struct Kimi {
     pub state: &'static str,
     /// Response rows above the status row; empty unless the state is known.
     pub screen: String,
     pub error: Option<String>,
+    pub request: Option<String>,
+    pub reply: Option<String>,
 }
 fn kimi_state(text: &str) -> &'static str {
     kimi(text).state
 }
-/// Kimi Code 0.39.x: chrome is distinct from response text and thinking configuration.
+/// Kimi Code's editor and status chrome are distinct from response text and thinking configuration.
 pub fn kimi(text: &str) -> Kimi {
     let state = |state| Kimi {
         state,
         ..Kimi::default()
     };
-    let lines: Vec<_> = text
+    let rows: Vec<_> = text
         .lines()
         .rev()
         .take(24)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .map(str::trim)
         .collect();
+    let lines: Vec<_> = rows.iter().map(|line| line.trim()).collect();
     let choice = |line: &str| {
         let line = line.trim_start_matches(['❯', '●', '○', ' ']);
         let line =
@@ -278,7 +279,9 @@ pub fn kimi(text: &str) -> Kimi {
         .nth(2)
         .copied()
         .filter(|&i| i + 1 == top || lines.get(i + 1).is_some_and(|line| *line == "Todo"));
-    let reply = &lines[..separator.unwrap_or(top)];
+    let end = separator.unwrap_or(top);
+    let reply = &lines[..end];
+    let gutter = &rows[top][..rows[top].len() - rows[top].trim_start().len()];
     // Without a visible separator, rows of bullets alone may be the tail of a tall Todo list with
     // the marker row scrolled off. Then nothing proves the turn is over.
     let marker_row_visible = match separator {
@@ -288,12 +291,16 @@ pub fn kimi(text: &str) -> Kimi {
             .any(|line| !line.is_empty() && !line.starts_with(['●', '○', '✓'])),
     };
     if active {
-        return state("Working");
+        return Kimi {
+            request: kimi_dialogue(&rows[..end], gutter, false).0,
+            ..state("Working")
+        };
     }
     if !marker_row_visible {
         return state("Live · activity unknown");
     }
     let shown: Vec<_> = reply.iter().filter(|line| !line.is_empty()).collect();
+    let (request, reply) = kimi_dialogue(&rows[..end], gutter, true);
     Kimi {
         state: "Waiting for input",
         screen: shown
@@ -307,7 +314,75 @@ pub fn kimi(text: &str) -> Kimi {
             .take(6)
             .find(|line| line.starts_with("Error: ["))
             .map(|line| (**line).to_owned()),
+        request,
+        reply,
     }
+}
+
+fn kimi_dialogue(rows: &[&str], gutter: &str, idle: bool) -> (Option<String>, Option<String>) {
+    // The renderer puts speakers on the editor gutter and indents wrapped lines by two spaces.
+    // A response can outlast the visible prompt, so its preview is useful on its own.
+    let prompt = rows.iter().rposition(|row| {
+        row.strip_prefix(gutter)
+            .is_some_and(|row| row.starts_with("❯ "))
+    });
+    let request = prompt.and_then(|index| kimi_message(&rows[index..], gutter, "❯ "));
+    let reply = idle
+        .then(|| {
+            let rows = &rows[prompt.map_or(0, |i| i + 1)..];
+            let index = rows.iter().rposition(|row| {
+                row.strip_prefix(gutter)
+                    .is_some_and(|row| row.starts_with("● "))
+            })?;
+            kimi_message(&rows[index..], gutter, "● ")
+        })
+        .flatten();
+    (request, reply)
+}
+
+fn kimi_message(rows: &[&str], gutter: &str, marker: &str) -> Option<String> {
+    let first = rows
+        .first()?
+        .strip_prefix(gutter)?
+        .strip_prefix(marker)?
+        .trim();
+    if marker == "● "
+        && [
+            "Ran a command",
+            "Running a command",
+            "Used ",
+            "Using ",
+            "Truncated ",
+            "Read TodoList",
+            "Collected your answers",
+            "Waiting for your input",
+        ]
+        .iter()
+        .any(|prefix| first.starts_with(prefix))
+    {
+        return None;
+    }
+    let mut text = model::safe_text(first);
+    for row in &rows[1..] {
+        if row.trim().is_empty() {
+            continue;
+        }
+        let Some(line) = row
+            .strip_prefix(gutter)
+            .and_then(|line| line.strip_prefix("  "))
+        else {
+            break;
+        };
+        let line = line.trim();
+        if line.starts_with(['⎿', '│', '├', '└']) || line.starts_with("Error: [") {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&model::safe_text(line));
+    }
+    (!text.is_empty()).then_some(text)
 }
 
 /// Antigravity CLI 1.5.x keeps a status bar on the last row: "? for shortcuts" while the prompt
@@ -428,6 +503,35 @@ mod tests {
             content.messages.is_empty(),
             "State evidence cannot invent a transcript"
         );
+    }
+
+    #[test]
+    fn kimi_dialogue_uses_speaker_rows_without_tool_output_or_editor_drafts() {
+        let screen = |body| {
+            format!(
+                "{body}\n ╭──────────────────╮\n │ ❯ draft          │\n ╰──────────────────╯\n auto K2.8 thinking: high"
+            )
+        };
+        let done = kimi(&screen(
+            " ❯ Review the\n   report\n ● Ran a command · $ inspect\n   └ sample tool output\n ● The report is ready.\n   The checks passed.\n  Worked for 3s",
+        ));
+        assert_eq!(done.request.as_deref(), Some("Review the\nreport"));
+        assert_eq!(
+            done.reply.as_deref(),
+            Some("The report is ready.\nThe checks passed.")
+        );
+        let tool_only = kimi(&screen(
+            " ❯ Review the report\n ● Used ReadFile\n   RENDERED TOOL OUTPUT",
+        ));
+        assert!(tool_only.reply.is_none());
+        let clipped = kimi(&screen(
+            "   tail of earlier output\n ● A visible answer.\n  Worked for 3s",
+        ));
+        assert!(clipped.request.is_none());
+        assert_eq!(clipped.reply.as_deref(), Some("A visible answer."));
+        let working = kimi(&screen(" ❯ New task\n ● Still streaming\n 🌖 Working"));
+        assert_eq!(working.request.as_deref(), Some("New task"));
+        assert!(working.reply.is_none());
     }
 
     #[test]
