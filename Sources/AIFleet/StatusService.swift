@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 @preconcurrency import UserNotifications
 
 @MainActor
@@ -29,6 +30,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private var timer: Timer?
     private var task: Task<Void, Never>?
     private let session: URLSession
+    private var kimiProfiles: [String: (endpoint: URL, tokenDigest: SHA256.Digest, identity: ProviderAccountIdentity)] = [:]
     private let connectionCheck: ((ProviderConnection) async -> ProviderStatus)?
     @Published private(set) var signingOutProvider: String?
     @Published private(set) var signOutFailedProvider: String?
@@ -767,29 +769,73 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                     candidates.append(candidate)
                 }
             }
-            if let month = decoded.usages?.tightestMonth, let used = month.usedRatio {
-                candidates.append(LimitCandidate(id: "monthly", label: "1m", remaining: max(0, min(100, Int(((1 - used) * 100).rounded()))),
-                                                 resetAt: parseISO8601(month.resetTime), usedCount: nil, limitCount: nil, unit: nil))
+            if let usages = decoded.usages {
+                if !candidates.contains(where: { durationSeconds(for: $0.label) == 5 * 3600 }),
+                   let short = kimiPlanCandidate(usages.limit5h, id: "rolling-0-5h", label: "5h") {
+                    candidates.append(short)
+                }
+                if !candidates.contains(where: { durationSeconds(for: $0.label) == QuotaPace.weekSeconds }),
+                   let week = kimiPlanCandidate(usages.limit7d, id: "weekly", label: "7d") {
+                    candidates.append(week)
+                }
+                if let month = kimiPlanCandidate(usages.tightestMonth, id: "monthly", label: "1m") {
+                    candidates.append(month)
+                }
             }
             guard let selected = candidates.min(by: { $0.remaining < $1.remaining }) else {
                 return ProviderStatus(id: "kimi", name: "Kimi", state: .ok, detail: "No usage data", lastUpdated: Date())
             }
 
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
+            let measuredAt = Date()
+            let windows = candidates.map(\.providerWindow)
+            let identity = windows.contains { $0.historyPeriod != nil }
+                ? await kimiIdentity(accessToken: token, usagesURL: url, connectionID: connection.id) : nil
             return ProviderStatus(
                 id: "kimi",
                 name: "Kimi",
                 state: state,
                 detail: "\(selected.remaining)% left",
-                lastUpdated: Date(),
+                lastUpdated: measuredAt,
                 remainingPercent: selected.remaining,
                 windowLabel: selected.label,
                 resetAt: selected.resetAt,
-                limitWindows: candidates.map(\.providerWindow)
+                limitWindows: windows,
+                account: identity
             )
         } catch {
             return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network)
         }
+    }
+
+    private func kimiPlanCandidate(_ window: KimiCodeUsageResponse.PlanWindow?, id: String, label: String) -> LimitCandidate? {
+        guard let window, let used = window.usedRatio, used.isFinite else { return nil }
+        let remaining = Int((min(1, max(0, 1 - used)) * 100).rounded())
+        return LimitCandidate(id: id, label: label, remaining: remaining, resetAt: parseISO8601(window.resetTime),
+                              usedCount: nil, limitCount: nil, unit: nil)
+    }
+
+    private func kimiIdentity(accessToken: String, usagesURL: URL, connectionID: String) async -> ProviderAccountIdentity? {
+        let url = usagesURL.deletingLastPathComponent().appendingPathComponent("me")
+        let digest = SHA256.hash(data: Data(accessToken.utf8))
+        if let cached = kimiProfiles[connectionID], cached.endpoint == url, cached.tokenDigest == digest {
+            return cached.identity
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        struct Profile: Decodable {
+            let userId: String
+            let email: String?
+        }
+        guard let (data, response) = try? await session.data(for: request, delegate: KimiProfileRedirectGuard()),
+              let http = response as? HTTPURLResponse, http.url == url, (200..<300).contains(http.statusCode),
+              let profile = try? decoder.decode(Profile.self, from: data), !profile.userId.isEmpty,
+              let host = url.host else { return nil }
+        let identity = ProviderAccountIdentity(email: profile.email, organizationID: nil,
+            organizationName: nil, subscriptionType: nil, providerUserID: "\(host)\u{0}\(profile.userId)")
+        kimiProfiles[connectionID] = (url, digest, identity)
+        return identity
     }
 
     private enum KimiRefreshResult {
@@ -1065,6 +1111,13 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private func parseISO8601(_ value: String?) -> Date? {
         guard let value else { return nil }
         return iso8601Fractional.date(from: value) ?? iso8601.date(from: value)
+    }
+}
+
+private final class KimiProfileRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

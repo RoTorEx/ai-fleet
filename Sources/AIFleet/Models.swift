@@ -220,10 +220,20 @@ struct KimiCodeUsageResponse: Codable {
 
     /// Plans with a monthly allowance report used ratios; the status decoder maps their snake_case keys.
     struct PlanUsages: Codable {
+        let limit5h: PlanWindow?
+        let limit7d: PlanWindow?
         let limitMonthCode: PlanWindow?
         let limitMonthTotal: PlanWindow?
+
+        enum CodingKeys: String, CodingKey {
+            case limit5h = "limit5H"
+            case limit7d = "limit7D"
+            case limitMonthCode, limitMonthTotal
+        }
+
         var tightestMonth: PlanWindow? {
-            [limitMonthCode, limitMonthTotal].compactMap { $0 }.max { ($0.usedRatio ?? 0) < ($1.usedRatio ?? 0) }
+            [limitMonthCode, limitMonthTotal].compactMap { $0 }.filter { $0.usedRatio?.isFinite == true }
+                .max { ($0.usedRatio ?? 0) < ($1.usedRatio ?? 0) }
         }
     }
 

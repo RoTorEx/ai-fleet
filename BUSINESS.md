@@ -182,7 +182,8 @@ subscription charges.
   overview header shows the plotted window's used percentage. A reported
   five-hour account limit appears as an aligned `5h` percentage at the right
   end of the same summary row.
-  Weekly and hourly quota follow the verified account.
+  Weekly or monthly quota and hourly quota use the verified account. Kimi's
+  monthly chart follows its reported subscription reset.
   A current reading is shown when history is unavailable. The local chart
   shows the selected provider's recorded tokens on this Mac across accounts.
   Its info legend explains that scope. Cursor readings appear in a bordered

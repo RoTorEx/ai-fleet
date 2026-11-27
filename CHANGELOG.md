@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Plot the Kimi monthly quota cycle with daily pacing, forecasts and saved account history while keeping the five-hour reading in view.
+- Name the charts Weekly Quota or Monthly Quota, Quota Usage, and Token Spend. Connect changed readings across quota gaps with a dotted line and show both measurements on hover.
+
 - Align weekly quota date labels and grid lines with local midnight while keeping the daily plan tied to the provider reset. Keep flat usage visible through gaps with matching readings and show the last known value when readings differ.
 - Keep the Providers panel open and show a confirmation when Remove is selected from a provider action menu that extends outside the panel.
 - Move Statistics and Integrations into Options, leaving Refresh and Options in the header. Show shortcuts next to Settings and Quit only and place Remove directly below the preceding provider action.

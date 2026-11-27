@@ -88,13 +88,15 @@ The stack labels the account as the quota account and keeps cycle arrows at
 the right. The overview shows the displayed window and used percentage beneath
 its title. Each chart has one summary row. A reported five-hour account limit
 appears as a percentage at the right of that row, with its reset time on hover.
-This layout applies to weekly and current-only views, including a monthly quota
-beside a five-hour quota. An expired or stale percentage reads as the last
-reading. The weekly plot retains its own history.
+This layout applies to weekly, monthly and current-only views. An expired or
+stale percentage reads as the last reading. The quota overview retains its own
+history.
 Additional model limits are labelled separately and use live readings.
 An archived cycle shows its own range and last measured usage. The charts use
-the account-wide weekly limit when present, followed by the longest account
-window. Open in Statistics carries the provider, account and local model
+Kimi's monthly limit when reported. Otherwise they use the account-wide weekly
+limit when present, followed by the longest account window. Quota Usage shows
+the provider name and uses the selected account's readings. Open in Statistics
+carries the provider, account and local model
 and category selection and includes the provider in the visible filter. The plots use a shared axis gutter and fixed heights so changing the
 window width keeps all three charts in view at the default Statistics size.
 Label sizes stay constant. Both hourly plots share a 3-, 5-, or 7-day range
@@ -122,8 +124,8 @@ space below the final axis label on all three plots. The cursor opens a bordered
 card beside the selected mark with the date, local time and readings. The card stays within the plot and clears
 the selected bar and axes. Exact token counts and category shares fit when
 space permits, with compact units at narrow widths.
-The weekly chart has its own cursor.
-Observed daily-plan crossings display a red cross in the weekly plot. Plan and
+The quota overview has its own cursor.
+Observed daily-plan crossings display a red cross in the overview. Plan and
 limit crossings snap within 60 minutes on either side of the point. The two
 hourly charts share the selected hour. Their bars use equal opacity at rest.
 A diagonal hatch marks a partial hour on either plot. Both brighten only the
@@ -140,18 +142,23 @@ share in parentheses. Select one category to inspect it on a scale fitted to its
 The main menu reports remaining quota. The chart labels the used percentage,
 calculated as 100 minus remaining. A current-only limit uses the reading from
 the selected Providers row, marks stale readings and labels unavailable hourly
-history. Kimi's 5h and monthly windows use this state. Weekly history and
-forecasts require a verified weekly window with the corresponding inputs.
+history. Kimi's five-hour window remains a live reading. Weekly and monthly
+history and forecasts require a verified quota window with the corresponding inputs.
 Reported quota is account-wide and reflects activity from devices sharing the
 account. Its percentage and reset time carry no device attribution.
 
 ### Provider quota
 
-Weekly history follows the provider's verified account identity and reported
-window. A window is weekly when the provider reports a seven-day duration or
+Quota history follows the provider's verified account identity and reported
+window. Kimi's managed profile endpoint identifies the login for the same
+credential used to fetch quota. A digest of its region-scoped user ID keeps
+history separate if the login changes. An available profile email must match
+the labelled account. If the profile is unavailable, the current quota remains
+visible. A window is weekly when the provider reports a seven-day duration or
 explicitly identifies a model-specific weekly cap. Model caps retain independent
 observations and appear among the current readings. A shorter or undated model
-quota cannot stand in for an account's weekly one.
+quota cannot stand in for an account's weekly one. The Kimi monthly overview
+uses the tightest reported monthly cap, matching the menu reading.
 
 - Account navigation keeps the quota scoped to the selected account. The
   Providers popover follows that account's chart button and reveals the row
@@ -181,26 +188,31 @@ quota cannot stand in for an account's weekly one.
   chart marks that start with an Early reset line, hatches the unused part of
   the old scheduled cycle across the height of the plot and dashes the plan
   through that part. Hover shows both reset times.
-- The pacing plan has seven steps, one per 24-hour day. Day one allows one
-  seventh of the quota, about 14.3%. The allowance reaches 100% at the start of
-  day seven and holds through reset. The plot spans the provider cycle. The
+- The pacing plan divides the quota across the cycle's days. Weekly cycles
+  have seven 24-hour steps, starting at about 14.3%. Kimi refreshes monthly
+  on the subscription cycle. The API provides the upcoming reset, so the
+  monthly plot estimates the start by subtracting one UTC calendar month.
+  That yields 28–31 daily steps and preserves the reset's clock time. The
+  allowance reaches 100% at the start of the last day and holds through reset.
+  The plot spans the quota cycle. The
   calendar grid and date labels follow the device's local midnights, including
-  daylight-saving transitions. The gray plan steps are 24 hours apart from the
+  daylight-saving transitions. The monthly plot skips labels when space is
+  limited and retains the midnight grid. The gray plan steps are 24 hours apart from the
   cycle start. Headroom is the current day's plan minus observed usage, in
   percentage points. Blue steps show reported cumulative use, with green fill
-  below the plan and red fill above it.
+  below the plan and red fill above it. See [Kimi billing-cycle rules](https://www.kimi.com/en/help/membership/membership-update-rules).
 - A current sample is at most 15 minutes old. That covers three normal Claude
   or saved Codex refresh intervals and fifteen regular polls. If readings on
   both sides of a longer gap agree in the same cycle, the overview stays flat
-  at the reported percentage. If they differ, the overview shows the previous
-  reading as a dashed line through the gap and dates that reading on hover.
+  at the reported percentage. If they differ, a dotted connector joins the
+  measured endpoints and hover lists both values and timestamps.
   These gaps leave hourly coverage unknown. Hover beyond the present time
   shows the plan and available forecasts.
 - Once one hour of the cycle has elapsed, the window projection uses the
   reported cumulative percent divided by elapsed cycle time. After a downward
   correction it waits for an hour of observations. The second projection uses
   two observations about 24 hours apart, with the earlier observation no more
-  than 15 minutes before the target. Keep the weekly chart on a fixed percentage
+  than 15 minutes before the target. Keep the quota overview on a fixed percentage
   scale with the 100% limit at its top edge. A hover shows the observed use or
   each available forecast at that time, along with the budget. The gold
   forecast uses the cycle average and the coral forecast uses the last 24
@@ -215,7 +227,7 @@ quota cannot stand in for an account's weekly one.
   the bar represents observed use in the latest segment. A measured zero and an
   uncovered hour have distinct treatment. The current hour uses a partial bar
   for the elapsed observed portion. The mint bars show measured hourly changes
-  for the selected account. The vertical axis labels the percentage of weekly
+  for the selected account. The vertical axis labels the percentage of its plotted
   quota. Average and median describe completely observed hours in the selected
   range, including measured zeroes. Both appear as horizontal guides, with
   color-matched values left-aligned below the title alongside the sustainable rate. The dashed amber
@@ -224,13 +236,13 @@ quota cannot stand in for an account's weekly one.
 
 ### Local tokens
 
-The On this Mac section uses timestamps from the retained session records.
+Token Spend uses timestamps from the retained session records.
 Its consecutive hour buckets include the current hour and retain
 both occurrences of a repeated local hour at daylight-saving transitions.
 Choose a provider and recorded model, with an input, cache and output breakdown.
-Standard session roots are shared across logins. The local chart is titled
-On this Mac for its provider scope, and its legend identifies the account as
-unknown. Users can change credentials and continue one session, so a session ID
+Standard session roots are shared across logins. The chart groups recordings by
+provider and its legend identifies the source on this Mac. Users can change
+credentials and continue one session, so a session ID
 cannot establish which account handled an individual request. Local counts
 cannot assign a portion of account quota to a machine.
 The cache aggregates up to seven days of token events by their timestamps.

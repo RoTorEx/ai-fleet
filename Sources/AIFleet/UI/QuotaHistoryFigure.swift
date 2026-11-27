@@ -3,13 +3,13 @@ import CoreText
 import SwiftUI
 
 enum QuotaHistoryFigureData {
-    case quota(WeeklyQuotaChart)
+    case quota(QuotaCycleChart)
     case currentQuota(QuotaLimitReading)
     case unsupportedQuota
     case tokens(LocalTokenHistory, series: LocalTokenSeries? = nil)
 }
 
-private extension WeeklyQuotaChart.Forecast.Period {
+private extension QuotaCycleChart.Forecast.Period {
     var strokeStyle: (color: CGColor, dash: [CGFloat], phase: CGFloat) {
         // Equal projections share a path. Complementary dashes leave both colors visible.
         switch self {
@@ -179,9 +179,14 @@ struct QuotaHistoryFigure: View {
     }
 
     private func heading(_ title: String, summary: QuotaHistoryHeaderReadout) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 13, weight: .bold))
+        let label = if let scope = drawing.scope(for: panel) {
+            Text("\(Text(title).bold()) (\(scope))")
+        } else {
+            Text(title).bold()
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            label
+                .font(.system(size: 13))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .padding(.horizontal, 22)
@@ -261,6 +266,7 @@ struct QuotaHistoryDrawing {
     }
 
     private let data: QuotaHistoryFigureData
+    private let provider: StatisticsProvider?
     private let hours: [Hour]
     fileprivate let drawsQuota: Bool
     private let calendar: Calendar
@@ -271,19 +277,20 @@ struct QuotaHistoryDrawing {
     private let hourlyLevels: [(value: Double, label: String)]
     private let hoursDomain: ClosedRange<Date>
     private let clockTicks: [QuotaHourTick]
-    private let weeklyDateTicks: [Date]
+    private let cycleDateTicks: [Date]
     private let hasPartialHours: Bool
     let hasHourlySamples: Bool
 
     init(data: QuotaHistoryFigureData, calendar: Calendar = .current,
-         range: QuotaHistoryRange = .threeDays, otherLimits: [ProviderLimitWindow] = []) {
+         range: QuotaHistoryRange = .threeDays, otherLimits: [ProviderLimitWindow] = [], provider: StatisticsProvider? = nil) {
         self.data = data
+        self.provider = provider
         self.calendar = calendar
         self.otherLimits = otherLimits
         if case .quota(let quota) = data, let cycle = quota.cycleRange {
-            weeklyDateTicks = localDayStarts(in: cycle, calendar: calendar)
+            cycleDateTicks = localDayStarts(in: cycle, calendar: calendar)
         } else {
-            weeklyDateTicks = []
+            cycleDateTicks = []
         }
         let coveredThrough: Date?
         switch data {
@@ -356,7 +363,7 @@ struct QuotaHistoryDrawing {
         ]
     }
 
-    private var weeklyDomain: ClosedRange<Date>? {
+    private var cycleDomain: ClosedRange<Date>? {
         guard case .quota(let quota) = data else { return nil }
         return quota.cycleRange
     }
@@ -404,8 +411,8 @@ struct QuotaHistoryDrawing {
             let used = quota.isHistorical ? quota.latest?.used : (quota.pace.usedPercent ?? quota.latest?.used)
             let stale = [.stale, .unavailable].contains(quota.pace.state)
             let previousReading = !quota.isHistorical && (stale || quota.pace.state == .resetPending)
-            let main = used.map { limitText("7d", used: $0, stale: previousReading, color: Palette.actual) }
-                ?? ReadoutLine("No weekly readings")
+            let main = used.map { limitText(quota.period.summaryLabel, used: $0, stale: previousReading, color: Palette.actual) }
+                ?? ReadoutLine("No \(quota.period.rawValue.lowercased()) readings")
             if quota.isHistorical {
                 let archived = quota.cycleLabel(calendar: calendar) ?? "Archived cycle"
                 return QuotaHistoryHeaderReadout(leading: [main, ReadoutLine(archived)])
@@ -446,21 +453,26 @@ struct QuotaHistoryDrawing {
     }
 
     func accessibilityTitle(for panel: QuotaHistoryPanel) -> String {
-        if panel == .overview { return "Provider quota" }
-        return drawsQuota ? "Hourly provider quota" : "Hourly local tokens"
+        let title = heading(for: panel)
+        return scope(for: panel).map { "\(title) (\($0))" } ?? title
+    }
+
+    fileprivate func scope(for panel: QuotaHistoryPanel) -> String? {
+        if panel == .overview { return "per account" }
+        return drawsQuota ? provider?.title : "per vendor"
     }
 
     fileprivate func heading(for panel: QuotaHistoryPanel) -> String {
         switch (panel, data) {
-        case (.overview, .quota):
-            return "Weekly quota"
+        case (.overview, .quota(let quota)):
+            return "\(quota.period.rawValue) Quota"
         case (.overview, .currentQuota(let reading)):
-            return reading.window.map { "\($0.quotaDisplayLabel) quota" } ?? "Provider quota"
-        case (.overview, .unsupportedQuota): return "Provider quota"
-        case (_, .tokens(_, let series)):
-            return "\(series?.rawValue ?? "Local tokens") per hour on this Mac"
+            return reading.window.map { "\($0.quotaDisplayLabel) Quota" } ?? "Provider Quota"
+        case (.overview, .unsupportedQuota): return "Provider Quota"
+        case (_, .tokens):
+            return "Token Spend"
         case (.hourly, _):
-            return "Account quota used per hour"
+            return "Quota Usage"
         }
     }
 
@@ -496,7 +508,7 @@ struct QuotaHistoryDrawing {
             let hovered = axis.time(at: point.x)
             let snapped = quota.hoverTime(near: hovered)
             if snapped != hovered { return snapped }
-            return weeklyDateTicks.first { abs(axis.x($0) - point.x) <= 1 } ?? hovered
+            return cycleDateTicks.first { abs(axis.x($0) - point.x) <= 1 } ?? hovered
         case .currentQuota(let reading):
             return reading.usedPercent == nil ? nil : reading.measuredAt ?? reading.now
         case .unsupportedQuota, .tokens:
@@ -538,7 +550,7 @@ struct QuotaHistoryDrawing {
         fill(CGRect(origin: .zero, size: canvas), Palette.canvas, in: context)
         switch (panel, data) {
         case (.overview, .quota(let quota)):
-            drawWeek(quota, layout: layout, in: context)
+            drawCycle(quota, layout: layout, in: context)
         case (.overview, .currentQuota(let reading)):
             drawReading(reading, layout: layout, in: context)
         case (_, .unsupportedQuota):
@@ -570,7 +582,7 @@ struct QuotaHistoryDrawing {
                 let column = hourColumn(selectedHour, in: plot)
                 anchor = column.minX...column.maxX
             } else {
-                let x = weeklyDomain.map { PlotAxes(frame: plot, time: $0, maximum: 1).x(selectedTime) } ?? plot.midX
+                let x = cycleDomain.map { PlotAxes(frame: plot, time: $0, maximum: 1).x(selectedTime) } ?? plot.midX
                 drawCursor(at: x, in: plot, context: context)
                 anchor = x...x
             }
@@ -580,7 +592,7 @@ struct QuotaHistoryDrawing {
         context.restoreGState()
     }
 
-    private func drawWeek(_ quota: WeeklyQuotaChart, layout: FigureLayout, in context: CGContext) {
+    private func drawCycle(_ quota: QuotaCycleChart, layout: FigureLayout, in context: CGContext) {
         let plot = layout.plot
         fill(plot, Palette.plot, in: context)
         guard let time = quota.cycleRange, let latest = quota.latest else {
@@ -592,7 +604,13 @@ struct QuotaHistoryDrawing {
 
         let start = time.lowerBound
         let axis = PlotAxes(frame: plot, time: time, maximum: 100)
-        let planDays = (0...WeeklyQuotaPace.dayCount).map { start.addingTimeInterval(Double($0) * WeeklyQuotaPace.daySeconds) }
+        let planDays = (0...QuotaPace.days(in: time)).map { start.addingTimeInterval(Double($0) * QuotaPace.daySeconds) }
+        let labelSpacing = Label("00.00", size: layout.labelSize).width + 6
+        let tickPositions = cycleDateTicks.map(axis.x)
+        let spacing = zip(tickPositions, tickPositions.dropFirst()).map { $1 - $0 }.min() ?? labelSpacing
+        let labelEvery = max(1, Int(ceil(labelSpacing / spacing)))
+        let labeledDates = cycleDateTicks.enumerated().filter { $0.offset.isMultiple(of: labelEvery) }.map(\.element)
+        let minorDates = cycleDateTicks.filter { !labeledDates.contains($0) }
         let levels = stride(from: 0.0, through: 100, by: 20).map { (value: $0, label: String(Int($0))) }
         let ended = quota.earlyResetAt.map { reset in
             let x = axis.x(reset)
@@ -608,7 +626,7 @@ struct QuotaHistoryDrawing {
             for (left, right) in zip(segment, segment.dropFirst()) {
                 let cuts = [left.time] + planDays.filter { left.time < $0 && $0 < right.time } + [right.time]
                 for (from, to) in zip(cuts, cuts.dropFirst()) {
-                    let budget = WeeklyQuotaPace.budget(at: from, cycleStart: start)
+                    let budget = QuotaPace.budget(at: from, in: time)
                     let a = axis.y(Double(left.used))
                     let b = axis.y(budget)
                     let shading = Double(left.used) <= budget ? headroom : overspend
@@ -622,12 +640,12 @@ struct QuotaHistoryDrawing {
         context.addPath(overspend)
         context.setFillColor(Palette.overspend)
         context.fillPath()
-        grid(axis, dates: weeklyDateTicks, levels: levels.map(\.value), in: context)
+        grid(axis, dates: labeledDates, minorDates: minorDates, levels: levels.map(\.value), in: context)
         if let ended { drawHatching(ended, color: Palette.endedCycleHatch, spacing: 6, in: context) }
         context.restoreGState()
         axes(axis, levels: levels, layout: layout, in: context)
         func planPoint(_ date: Date) -> CGPoint {
-            let value = WeeklyQuotaPace.budget(at: date, cycleStart: start)
+            let value = QuotaPace.budget(at: date, in: time)
             let point = axis.point(date, value)
             // The limit rail and the seventh day's plan both represent 100%.
             return CGPoint(x: point.x, y: max(point.y, plot.minY + 1.7))
@@ -643,9 +661,8 @@ struct QuotaHistoryDrawing {
         context.saveGState()
         context.clip(to: plot)
         for (previous, next) in quota.gaps {
-            let used = Double(previous.used)
-            stroke([axis.point(previous.time, used), axis.point(next.time, used)],
-                   Palette.actual, width: 1.2, dash: [2, 3], in: context)
+            stroke([axis.point(previous.time, Double(previous.used)), axis.point(next.time, Double(next.used))],
+                   Palette.actual, width: 1.4, dash: [1.5, 1.5], in: context)
         }
         for segment in quota.segments {
             let points = segment.map { axis.point($0.time, Double($0.used)) }
@@ -668,7 +685,7 @@ struct QuotaHistoryDrawing {
         }
         context.restoreGState()
 
-        drawDateAxis(axis, dates: weeklyDateTicks, layout: layout, calendar: calendar, in: context)
+        drawDateAxis(axis, dates: labeledDates, layout: layout, calendar: calendar, in: context)
         drawLimit(plot, in: context)
         if let reset = quota.earlyResetAt {
             let x = axis.x(reset)
@@ -688,7 +705,7 @@ struct QuotaHistoryDrawing {
         var marks: [LegendKey]
         switch (panel, data) {
         case (.overview, .quota(let quota)):
-            return weeklyLegendSections(quota, limit: limit)
+            return cycleLegendSections(quota, limit: limit)
         case (.overview, .currentQuota(let reading)):
             guard reading.usedPercent != nil else { return [[limit]] }
             let marker = reading.isStale ? LegendKey("Stale reading", Palette.budget, .point)
@@ -717,19 +734,19 @@ struct QuotaHistoryDrawing {
         return [[LegendKey(source, Palette.labels, .none)], marks + statistics]
     }
 
-    private func weeklyLegendSections(_ quota: WeeklyQuotaChart, limit: LegendKey) -> [[LegendKey]] {
-        let step = formattedNumber(WeeklyQuotaPace.budgetStepPercent, fractionDigits: 1)
+    private func cycleLegendSections(_ quota: QuotaCycleChart, limit: LegendKey) -> [[LegendKey]] {
+        let step = quota.cycleRange.map { formattedNumber(100 / Double(QuotaPace.days(in: $0)), fractionDigits: 1) }
         var bands = [
             LegendKey("Below daily plan", Palette.headroom, .block),
             LegendKey("Above daily plan", Palette.overspend, .block)
         ]
         var lines = [
             LegendKey("Measured usage", Palette.actual, .line(1.5)),
-            LegendKey("Daily plan (\(step) percentage points per day)", Palette.budget, .line(1)),
+            LegendKey(step.map { "Daily plan (\($0) percentage points per day)" } ?? "Daily plan", Palette.budget, .line(1)),
             limit
         ]
         if !quota.gaps.isEmpty {
-            lines.insert(LegendKey("Last reading during a gap", Palette.actual, .line(1.2, [2, 3])), at: 1)
+            lines.insert(LegendKey("Change between readings", Palette.actual, .line(1.4, [1.5, 1.5])), at: 1)
         }
         if !quota.planCrossings.isEmpty {
             lines.insert(LegendKey("Daily plan crossed", Palette.limit, .cross), at: 1)
@@ -741,7 +758,7 @@ struct QuotaHistoryDrawing {
             lines.append(LegendKey("Plan after early reset", Palette.budget, .line(1, [3, 3])))
         }
         if !quota.isHistorical, quota.pace.state == .current {
-            for period in WeeklyQuotaChart.Forecast.Period.allCases {
+            for period in QuotaCycleChart.Forecast.Period.allCases {
                 let style = period.strokeStyle
                 let name = period == .day ? "Trailing 24h forecast" : "Cycle-average forecast"
                 let detail: String
@@ -865,7 +882,7 @@ struct QuotaHistoryDrawing {
         switch data {
         case .quota(let quota):
             guard let cycle = quota.cycleRange, cycle.contains(time) else { return nil }
-            return [timestamp] + weekReadout(quota, at: time, cycle: cycle, calendar: calendar)
+            return [timestamp] + cycleReadout(quota, at: time, cycle: cycle, calendar: calendar)
         case .currentQuota(let reading):
             guard let used = reading.usedPercent, time == (reading.measuredAt ?? reading.now) else { return nil }
             let state = reading.isStale ? " used (stale)" : " used"
@@ -914,7 +931,8 @@ struct QuotaHistoryDrawing {
             let coverage = hour.partial ? " (partial hour)" : ""
             let compactCoverage = hour.partial ? " (partial)" : ""
             let percentage = quotaPercent(value)
-            return [ReadoutLine("\(percentage) of weekly quota\(coverage)", compactText: "\(percentage) used\(compactCoverage)")]
+            let period = if case .quota(let chart) = data { chart.period.rawValue.lowercased() } else { "account" }
+            return [ReadoutLine("\(percentage) of \(period) quota\(coverage)", compactText: "\(percentage) used\(compactCoverage)")]
         } else if !hasHourlySamples {
             let compact = if case .quota = data { "Collecting history" } else { "No hourly history" }
             return [ReadoutLine(emptyHoursText, compactText: drawsQuota ? compact : "No recorded tokens")]
@@ -1175,7 +1193,7 @@ func quotaPercent(_ value: Double) -> String {
     "\(formattedNumber(value, fractionDigits: 1))%"
 }
 
-private func weekReadout(_ quota: WeeklyQuotaChart, at date: Date, cycle: ClosedRange<Date>, calendar: Calendar) -> [ReadoutLine] {
+private func cycleReadout(_ quota: QuotaCycleChart, at date: Date, cycle: ClosedRange<Date>, calendar: Calendar) -> [ReadoutLine] {
     let resetLabel = chartTimestamp(cycle.upperBound, calendar: calendar)
     let scheduledReset = ReadoutLine("Scheduled reset \(resetLabel)", compactText: "Reset \(resetLabel)")
     if let reset = quota.earlyResetAt, date >= reset {
@@ -1188,14 +1206,19 @@ private func weekReadout(_ quota: WeeklyQuotaChart, at date: Date, cycle: Closed
     var lines: [ReadoutLine] = []
     if let used = quota.measuredUse(at: date) {
         lines.append(ReadoutLine("\(quotaPercent(Double(used))) used"))
-    } else if let previous = quota.gaps.first(where: { $0.previous.time < date && date < $0.next.time })?.previous
-                ?? quota.latest.flatMap({ $0.time < date && date <= quota.now ? $0 : nil }) {
+    } else if let gap = quota.gap(at: date) {
+        lines.append(ReadoutLine("Change between readings"))
+        for reading in [gap.previous, gap.next] {
+            let used = quotaPercent(Double(reading.used))
+            lines.append(ReadoutLine("\(used) used · \(chartTimestamp(reading.time, calendar: calendar))"))
+        }
+    } else if let previous = quota.latest, previous.time < date, date <= quota.now {
         lines.append(ReadoutLine("Last reading \(quotaPercent(Double(previous.used))) used"))
         lines.append(ReadoutLine("Measured \(chartTimestamp(previous.time, calendar: calendar))"))
     } else if date <= quota.now {
         lines.append(ReadoutLine("No quota sample"))
     }
-    let budget = quotaPercent(WeeklyQuotaPace.budget(at: date, cycleStart: cycle.lowerBound))
+    let budget = quotaPercent(QuotaPace.budget(at: date, in: cycle))
     lines.append(ReadoutLine("Pacing plan \(budget)"))
     let projections = quota.projections(at: date).map { period, used in
         let label = period == .window ? "Cycle forecast" : "24h forecast"
@@ -1206,10 +1229,10 @@ private func weekReadout(_ quota: WeeklyQuotaChart, at date: Date, cycle: Closed
     return lines + projections + [scheduledReset]
 }
 
-private func forecastText(_ forecast: WeeklyQuotaChart.Forecast, latest: WeeklyQuotaObservation) -> String {
+private func forecastText(_ forecast: QuotaCycleChart.Forecast, latest: QuotaObservation) -> String {
     if let exhaustion = forecast.exhaustion {
         let untilLimit = exhaustion.timeIntervalSince(latest.time)
-        return untilLimit > 0 ? "100% in \(WeeklyQuotaPace.countdownText(untilLimit))" : "100% reached"
+        return untilLimit > 0 ? "100% in \(QuotaPace.countdownText(untilLimit))" : "100% reached"
     }
     return "\(quotaPercent(forecast.atReset)) at reset"
 }
