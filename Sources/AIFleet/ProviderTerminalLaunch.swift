@@ -78,7 +78,7 @@ enum ProviderTerminalLaunch {
                 if FileManager.default.isExecutableFile(atPath: url.path), !isShim(url) { return url }
             }
         }
-        return nil
+        return ProviderCatalog.executableURL(for: definition)
     }
 
     static func environment(_ profile: ProviderLaunchProfile, home: URL,
@@ -174,26 +174,67 @@ enum ProviderTerminalLaunch {
         return !explicit && !nativeCommand
     }
 
-    static func plan(_ providerID: String, arguments: [String], home: URL,
-                     environment: [String: String]) throws -> Plan {
+    static func plan(_ providerID: String, arguments: [String], home: URL, environment: [String: String],
+                     explicitProfile: ProviderLaunchProfile? = nil) throws -> Plan {
         guard let executable = nativeExecutable(providerID, environment: environment) else { throw Failure.missingCLI(providerID) }
-        guard shouldRoute(providerID, arguments: arguments, environment: environment), let profile = try read(providerID, home: home) else {
+        let profile = try explicitProfile ?? (shouldRoute(providerID, arguments: arguments, environment: environment)
+            ? read(providerID, home: home) : nil)
+        guard let profile else {
             return Plan(executable: executable, arguments: arguments, environment: environment, profile: nil, directory: nil)
         }
+        guard profile.providerID == providerID else { throw Failure.invalidProfile }
         let directory = try directory(profile, home: home)
         try validateCredentialPaths(profile, home: home)
         return Plan(executable: executable, arguments: arguments,
                     environment: try self.environment(profile, home: home, inheriting: environment), profile: profile, directory: directory)
     }
 
-    static func run(_ providerID: String, arguments: [String]) -> Never {
+    static func validateClaudeLogin(_ plan: Plan, expected: ConnectionIdentity?) throws {
+        let snapshot = ClaudeAuthReader(executableURL: plan.executable, environment: plan.environment).readSnapshot()
+        guard snapshot.auth == .signedIn, let email = snapshot.account?.email, let profile = plan.profile else {
+            throw Failure.invalidProfile
+        }
+        let identity = ConnectionIdentity(email: email, organizationID: snapshot.account?.organizationID)
+        guard identity.email == ConnectionIdentity.normalize(profile.email),
+              expected?.matches(identity) != false else { throw Failure.invalidProfile }
+    }
+
+    private static func validateSavedLogin(_ profile: ProviderLaunchProfile, directory: URL) throws {
+        switch profile.providerID {
+        case "kimi":
+            let path = directory.appendingPathComponent(KimiCodeEnvironment(root: directory).credentialFile)
+            try CodexTerminalLaunch.checkPath(path)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            guard let data = try? Data(contentsOf: path), let login = try? decoder.decode(KimiCodeAuth.self, from: data),
+                  [login.accessToken, login.refreshToken].contains(where: { $0?.isEmpty == false }) else {
+                throw Failure.invalidProfile
+            }
+        case "qwen":
+            let files = QwenAuthReader.credentialFiles.map { directory.appendingPathComponent($0) }
+            guard QwenAuthReader.read(urls: files) == .signedIn else { throw Failure.invalidProfile }
+        case "gemini":
+            let login = GeminiLoginSnapshot.read(home: directory.deletingLastPathComponent())
+            guard login.supported, login.auth == .signedIn || login.canRefresh,
+                  profile.email.isEmpty || login.email.map(ConnectionIdentity.normalize) == ConnectionIdentity.normalize(profile.email) else {
+                throw Failure.invalidProfile
+            }
+        default: break
+        }
+    }
+
+    static func run(_ providerID: String, arguments: [String], explicitProfile: ProviderLaunchProfile? = nil,
+                    expectedIdentity: ConnectionIdentity? = nil) -> Never {
         var marker: URL?
         do {
             let home = FileManager.default.homeDirectoryForCurrentUser, source = ProcessInfo.processInfo.environment
             let info = arguments == ["--fleet-launch-info"]
-            let transition = !info && providerID == "claude" && shouldRoute(providerID, arguments: arguments, environment: source) ? try ProviderTransitionLock(provider: providerID, home: home, exclusive: false) : nil
+            let scoped = explicitProfile != nil || shouldRoute(providerID, arguments: arguments, environment: source)
+            let transition = !info && providerID == "claude" && scoped
+                ? try ProviderTransitionLock(provider: providerID, home: home, exclusive: false) : nil
             defer { withExtendedLifetime(transition) {} }
-            let plan = try plan(providerID, arguments: info ? [] : arguments, home: home, environment: source)
+            let plan = try plan(providerID, arguments: info ? [] : arguments, home: home, environment: source,
+                                explicitProfile: explicitProfile)
             if info {
                 print(String(data: try JSONSerialization.data(withJSONObject: ["providerID": providerID,
                     "accountID": plan.profile?.accountID ?? "native", "email": plan.profile?.email ?? "",
@@ -201,13 +242,10 @@ enum ProviderTerminalLaunch {
                 exit(0)
             }
             if let profile = plan.profile, let directory = plan.directory {
+                if explicitProfile != nil { try validateSavedLogin(profile, directory: directory) }
                 try prepare(profile, home: home)
                 if providerID == "claude", !arguments.prefix(1).elementsEqual(["auth"]) {
-                    let snapshot = ClaudeAuthReader(executableURL: plan.executable, environment: plan.environment).readSnapshot()
-                    guard snapshot.auth == .signedIn,
-                          snapshot.account?.email.map(ConnectionIdentity.normalize) == ConnectionIdentity.normalize(profile.email) else {
-                        throw Failure.invalidProfile
-                    }
+                    try validateClaudeLogin(plan, expected: expectedIdentity)
                 }
                 if arguments.first == "logout" || arguments.first == "login" || arguments.prefix(2).elementsEqual(["auth", "logout"]) || arguments.prefix(2).elementsEqual(["auth", "login"]) {
                     try CodexCredentialSwitch.checkLegacyConsumers(directory)
@@ -252,6 +290,47 @@ final class ProviderLaunchStore: ObservableObject {
 
     func profile(_ providerID: String, accountID: String) -> ProviderLaunchProfile? {
         profiles.first { $0.providerID == providerID && $0.accountID == accountID }
+    }
+
+    func terminalProfile(for account: FleetAccount, providerID: String) throws -> ProviderLaunchProfile {
+        guard ProviderTerminalLaunch.providers.contains(providerID), let connection = account.connection(for: providerID) else {
+            throw ProviderTerminalLaunch.Failure.invalidProfile
+        }
+        let email = ConnectionIdentity.normalize(account.email)
+        let canUseNative = ["claude", "gemini"].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
+        if var saved = profile(providerID, accountID: account.id) {
+            let savedEmail = ConnectionIdentity.normalize(saved.email)
+            guard (!saved.native || canUseNative), savedEmail.isEmpty || savedEmail == email else {
+                throw ProviderTerminalLaunch.Failure.invalidProfile
+            }
+            saved.email = email
+            return saved
+        }
+        guard canUseNative, connection.configDirectory == nil else { throw ProviderTerminalLaunch.Failure.invalidProfile }
+        return ProviderLaunchProfile(providerID: providerID, accountID: account.id, email: email, native: true)
+    }
+
+    func launchInTerminal(accountID: String, connection: ProviderConnection) async {
+        let providerID = connection.providerID
+        do {
+            guard let account = AccountStore.shared.accounts.first(where: { $0.id == accountID }),
+                  account.connection(for: providerID)?.id == connection.id,
+                  let executable = Bundle.main.executableURL else { throw ProviderTerminalLaunch.Failure.invalidProfile }
+            if providerID == "codex" {
+                _ = try CodexMonitoringStore.shared.terminalSelection(for: account)
+            } else {
+                _ = try terminalProfile(for: account, providerID: providerID)
+            }
+            try await AppSettings.shared.terminalApplication.open(executable,
+                arguments: [AccountTerminalLaunch.option, providerID, accountID],
+                name: ProviderCatalog.definition(for: providerID)?.name ?? providerID)
+            if messageAccountID == accountID && messageProviderID == providerID && messageIsError { message = nil }
+        } catch {
+            messageAccountID = accountID
+            messageProviderID = providerID
+            message = error.localizedDescription
+            messageIsError = true
+        }
     }
 
     func installCommandIntegration() {

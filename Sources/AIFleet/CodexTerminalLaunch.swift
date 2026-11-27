@@ -152,7 +152,9 @@ enum CodexTerminalLaunch {
                   url.resolvingSymlinksInPath() != Bundle.main.executableURL?.resolvingSymlinksInPath() else { continue }
             return url
         }
-        return nil
+        let fallback = ProviderCatalog.executableURL(for: ProviderCatalog.codex)
+        guard fallback?.resolvingSymlinksInPath() != Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
+        return fallback
     }
 
     static func isShim(_ url: URL) -> Bool {
@@ -243,10 +245,12 @@ enum CodexTerminalLaunch {
         let routed: Bool
     }
 
-    static func plan(arguments: [String], home: URL, environment: [String: String]) throws -> Plan {
+    static func plan(arguments: [String], home: URL, environment: [String: String],
+                     explicitSelection: CodexLaunchSelection? = nil) throws -> Plan {
         guard let native = nativeExecutable(environment: environment) else { throw Failure.missingCLI }
         let standard = home.appendingPathComponent(".codex")
-        guard shouldRoute(arguments, environment: environment), let selection = try readSelection(home: home) else {
+        let selection = try explicitSelection ?? (shouldRoute(arguments, environment: environment) ? readSelection(home: home) : nil)
+        guard let selection else {
             return Plan(executable: native, arguments: arguments, environment: environment,
                         selection: nil, directory: standard, routed: false)
         }
@@ -303,13 +307,16 @@ enum CodexTerminalLaunch {
     }
 
     static func run(arguments: [String], home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                    environment: [String: String] = ProcessInfo.processInfo.environment) -> Never {
+                    environment: [String: String] = ProcessInfo.processInfo.environment,
+                    explicitSelection: CodexLaunchSelection? = nil) -> Never {
         var marker: URL?
         do {
             let info = arguments == ["--fleet-launch-info"]
-            let transition = !info && shouldRoute(arguments, environment: environment) ? try ProviderTransitionLock(provider: "codex", home: home, exclusive: false) : nil
+            let scoped = explicitSelection != nil || shouldRoute(arguments, environment: environment)
+            let transition = !info && scoped ? try ProviderTransitionLock(provider: "codex", home: home, exclusive: false) : nil
             defer { withExtendedLifetime(transition) {} }
-            let plan = try plan(arguments: info ? [] : arguments, home: home, environment: environment)
+            let plan = try plan(arguments: info ? [] : arguments, home: home, environment: environment,
+                                explicitSelection: explicitSelection)
             if info {
                 let data = try JSONSerialization.data(withJSONObject: [
                     "accountID": plan.selection?.accountID ?? "native", "email": plan.selection?.email ?? "",

@@ -4,6 +4,7 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Launch a signed-in provider directly from its row in the menu. Use that account and the selected terminal for this launch while keeping the default account and running sessions.
 - Poll two independent Codex or private Claude credential homes at a time. Share near-simultaneous reads of the same Codex credential and pause only the affected credential when the provider rate-limits it.
 - Choose System Default or iTerm2 for new terminal integrations in General settings. Connect a new provider to an existing account directly from Add Account by entering its email.
 - Order Options as Integrations, Statistics, Logs, Settings and Quit. Show the native shortcuts for Settings and Quit. Label the charts Weekly Quota / Account and Quota Usage (per vendor).

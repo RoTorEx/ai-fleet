@@ -42,4 +42,28 @@ final class FleetIntegrationsTests: XCTestCase {
             return grist
         }), grist)
     }
+
+    func testTerminalCommandPassesArgumentsLiterallyAndRemovesItself() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("Fleet's fixture \(UUID())")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let executable = folder.appendingPathComponent("test executable")
+        try "#!/bin/sh\nprintf '%s\\n' \"$@\"\n".write(to: executable, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let command = folder.appendingPathComponent("AI Fleet.command")
+        let arguments = ["--fleet-launch-account", "claude", "literal ' $value"]
+        let script = TerminalApplication.commandScript(executable, arguments: arguments)
+        try script.write(to: command, atomically: true, encoding: .utf8)
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [command.path]
+        process.standardOutput = output
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        XCTAssertEqual(String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8),
+                       arguments.joined(separator: "\n") + "\n")
+        XCTAssertFalse(files.fileExists(atPath: command.path))
+    }
 }

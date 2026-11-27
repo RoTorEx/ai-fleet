@@ -186,26 +186,35 @@ final class CodexMonitoringStore: ObservableObject {
         } catch { errorProfileID = profile(for: account)?.id; self.error = error.localizedDescription }
     }
 
+    private func launchTarget(for account: FleetAccount, home: URL) throws -> (selection: CodexLaunchSelection, directory: URL) {
+        let profile = profile(for: account)
+        let standard = home.appendingPathComponent(".codex")
+        let standardIdentity = activeAccountID == account.id
+            ? try? CodexCredentialSwitch.identity(at: standard.appendingPathComponent("auth.json")) : nil
+        let usesStandard = profile == nil || standardIdentity?.email.caseInsensitiveCompare(account.email) == .orderedSame
+        let directory = if let profile, !usesStandard { try self.directory(for: profile) } else { standard }
+        let identity = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
+        guard identity.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw SwitchRecoveryError.identity }
+        return (CodexLaunchSelection(accountID: account.id, profileID: profile?.credentialHomeID ?? profile?.id ?? account.id,
+            email: account.email, workspaceID: identity.accountID, usesStandardHome: usesStandard), directory)
+    }
+
+    func terminalSelection(for account: FleetAccount, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> CodexLaunchSelection {
+        guard let connection = account.connection(for: "codex") else { throw CodexTerminalLaunch.Failure.invalidSelection }
+        let (selection, _) = try launchTarget(for: account, home: home)
+        let identity = ConnectionIdentity(email: selection.email, organizationID: selection.workspaceID)
+        guard connection.verifiedIdentity?.matches(identity) != false else { throw SwitchRecoveryError.identity }
+        return selection
+    }
+
     func switchAccount(_ account: FleetAccount, interactive: Bool = true) {
         guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return }
         do {
-            guard let profile = profile(for: account) else { throw CodexCredentialSwitch.Failure.missingLogin }
+            guard profile(for: account) != nil else { throw CodexCredentialSwitch.Failure.missingLogin }
             let home = FileManager.default.homeDirectoryForCurrentUser
-            let shared = home.appendingPathComponent(".codex/auth.json")
-            let identity = try? CodexCredentialSwitch.identity(at: shared)
-            let usesStandard = activeAccountID == account.id &&
-                identity?.email.caseInsensitiveCompare(account.email) == .orderedSame
-            let directory = usesStandard ? home.appendingPathComponent(".codex") : try self.directory(for: profile)
-            let chosenIdentity = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
-            let selection = CodexLaunchSelection(accountID: account.id, profileID: profile.credentialHomeID ?? profile.id,
-                                                 email: account.email, workspaceID: chosenIdentity.accountID,
-                                                 usesStandardHome: usesStandard)
+            let (selection, directory) = try launchTarget(for: account, home: home)
             let installed = CodexTerminalLaunch.isShim(home.appendingPathComponent(".local/bin/codex"))
-            let validate = {
-                try CodexTerminalLaunch.validateIdentity(selection, directory: directory)
-                let credentials = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
-                guard credentials.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw SwitchRecoveryError.identity }
-            }
+            let validate = { try CodexTerminalLaunch.validateIdentity(selection, directory: directory) }
             if !interactive {
                 // Preserve the supported synchronous next-launch CLI; never show a stop dialog here.
                 let transition = try ProviderTransitionLock(provider: "codex", home: home, exclusive: true)

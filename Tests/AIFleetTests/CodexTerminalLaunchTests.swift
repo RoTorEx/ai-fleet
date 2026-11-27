@@ -109,6 +109,41 @@ final class CodexTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: profile.appendingPathComponent(".fleet-before-shared/skills/original")), "old profile skill")
     }
 
+    @MainActor
+    func testExplicitAccountKeepsDefaultSelectionAndUsesItsSavedWorkspace() throws {
+        let f = try fixture()
+        let suite = "explicit-codex-launch-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let profile = CodexMonitoringProfile(id: f.alpha.profileID, label: "Alpha", accountID: f.alpha.accountID)
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "codex.monitoringProfiles")
+        let root = CodexTerminalLaunch.support(home: f.home).appendingPathComponent("CodexProfiles")
+        let store = CodexMonitoringStore(defaults: defaults, root: root)
+        let alpha = FleetAccount(id: f.alpha.accountID, badgeIndex: 0, name: "Alpha", email: f.alpha.email,
+                                 connections: [.global("codex")])
+        try CodexTerminalLaunch.choose(f.beta, home: f.home, application: f.app, environment: f.environment)
+        let selection = try store.terminalSelection(for: alpha, home: f.home)
+        var environment = f.environment
+        environment["CODEX_HOME"] = f.home.appendingPathComponent(".codex").path
+        environment["OPENAI_API_KEY"] = "other-login"
+        let plan = try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: environment,
+                                               explicitSelection: selection)
+        XCTAssertEqual(plan.directory, try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home))
+        XCTAssertEqual(plan.environment["CODEX_HOME"], plan.directory.path)
+        XCTAssertNil(plan.environment["OPENAI_API_KEY"])
+        XCTAssertTrue(plan.arguments.contains("--no-daemon"))
+        XCTAssertTrue(plan.arguments.contains("forced_chatgpt_workspace_id=\"alpha\""))
+        XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), f.beta)
+
+        let beta = FleetAccount(id: f.beta.accountID, badgeIndex: 1, name: "Beta", email: f.beta.email,
+                                connections: [.global("codex")])
+        XCTAssertTrue(try store.terminalSelection(for: beta, home: f.home).usesStandardHome)
+        try Data(contentsOf: f.home.appendingPathComponent(".codex/auth.json"))
+            .write(to: plan.directory.appendingPathComponent("auth.json"))
+        XCTAssertThrowsError(try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: environment,
+                                                           explicitSelection: selection))
+    }
+
     func testExplicitHomesAndServerCommandsKeepTheirNativeScopeButResumeUsesSelection() throws {
         let f = try fixture()
         try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment)

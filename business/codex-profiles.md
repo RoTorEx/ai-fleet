@@ -8,7 +8,8 @@ ordinary `codex` command uses. Its UI action is Switch, following the
 conversation. Process stopping follows the explicit [Switch recovery](switch-recovery.md) policy. A terminal
 already open needs one initial `rehash` after command integration is installed;
 subsequent selections apply on the next command without reopening the terminal.
-Fleet never creates terminals or starts conversations. Native shared-credential
+Launch in Terminal starts Codex under the chosen row's credentials in the configured
+terminal, without changing the default for ordinary commands. Native shared-credential
 replacement remains an internal recovery path guarded by running-process checks.
 
 The command integration is a Fleet-owned `~/.local/bin/codex` shim invoking the

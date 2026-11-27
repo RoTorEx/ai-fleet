@@ -6,9 +6,14 @@ Switch selects the account for the next ordinary provider command. Codex and
 Claude additionally support explicit wait, graceful-stop and force-quit policies;
 [Switch recovery](switch-recovery.md) owns their scope, defaults and deadlines.
 Next-launch-only mode retains existing sessions and credential homes. Other
-providers retain next-launch-only behavior. No policy migrates an in-flight
-request, opens a terminal or starts a conversation. Sign in connects a login and
+providers retain next-launch-only behavior. Sign in connects a login and
 Sign out remains separate.
+
+Launch in Terminal starts the native CLI for a signed-in Codex, Claude, Kimi,
+Qwen or Gemini row with a bound credential home. It uses the General setting
+for the terminal and leaves the default account and running sessions in place.
+The launcher rechecks Codex and Claude identity and keeps Kimi, Qwen and Gemini
+inside the chosen credential home.
 
 The default selection and lowest-quota recommendation are independent. Neither
 quota measurement nor account sign-in changes the selection automatically.
