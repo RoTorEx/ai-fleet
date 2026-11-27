@@ -63,6 +63,10 @@ struct SettingsView: View {
                     Text("Close on outside click")
                     Text("When off, the menu stays open until Esc, the menu bar icon or the shortcut.")
                 }
+                Picker("Open terminal in", selection: $settings.terminalApplication) {
+                    ForEach(TerminalApplication.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .help("Choose the app used for new terminal commands opened by AI Fleet")
             } header: { Text("Menu") }
 
             Section {

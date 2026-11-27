@@ -2,6 +2,21 @@ import XCTest
 @testable import AIFleet
 
 final class AccountsTests: XCTestCase {
+    func testAccountFormReusesMatchingEmailOnlyForAnUnconnectedProvider() {
+        let account = FleetAccount(id: "existing", badgeIndex: 0, name: "Personal", email: "one@example.test",
+                                   connections: [.global("codex")])
+        let draft = AddAccountSelection(email: " ONE@EXAMPLE.TEST ", accountID: "", accounts: [account])
+        XCTAssertEqual(draft.existingAccount?.id, account.id)
+        XCTAssertTrue(draft.canSubmit(provider: "claude"))
+        XCTAssertFalse(draft.canSubmit(provider: "codex"))
+        XCTAssertFalse(draft.canSubmit(provider: ""))
+        let another = FleetAccount(id: "other", badgeIndex: 1, name: "Other", email: account.email, connections: [])
+        let ambiguous = AddAccountSelection(email: account.email, accountID: "", accounts: [account, another])
+        XCTAssertFalse(ambiguous.canSubmit(provider: "claude"))
+        let explicit = AddAccountSelection(email: "", accountID: another.id, accounts: [account, another])
+        XCTAssertTrue(explicit.canSubmit(provider: "claude"))
+    }
+
     @MainActor
     func testExplicitNativeImportDoesNotRestoreRemovedLinkOnItsPreviousOwner() throws {
         let suite = "restore-native-provider-\(UUID().uuidString)"

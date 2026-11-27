@@ -1,6 +1,19 @@
 import AppKit
 import Foundation
 
+enum TerminalApplication: String, CaseIterable {
+    case systemDefault, iTerm
+
+    var title: String { self == .systemDefault ? "System Default" : "iTerm2" }
+
+    func resolve(defaultApplication: () -> URL?, applicationByID: (String) -> URL?) -> URL? {
+        switch self {
+        case .systemDefault: return defaultApplication() ?? applicationByID("com.apple.Terminal")
+        case .iTerm: return applicationByID("com.googlecode.iterm2")
+        }
+    }
+}
+
 @MainActor
 final class FleetIntegrations {
     enum Integration: String, CaseIterable {
@@ -33,7 +46,7 @@ final class FleetIntegrations {
         switch integration {
         case .lens:
             guard let executable = integration.executable else { throw LaunchError(message: "Lens is not installed.") }
-            try await Self.openLens(executable)
+            try await Self.openLens(executable, using: AppSettings.shared.terminalApplication)
         case .grist:
             if !(await gristIsReady()) { try await startGrist() }
             guard NSWorkspace.shared.open(gristPage) else {
@@ -42,12 +55,8 @@ final class FleetIntegrations {
         }
     }
 
-    private static func openLens(_ executable: URL) async throws {
+    private static func openLens(_ executable: URL, using application: TerminalApplication) async throws {
         let workspace = NSWorkspace.shared
-        guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            throw LaunchError(message: "Terminal is not available.")
-        }
-
         let files = FileManager.default
         let command = files.temporaryDirectory.appendingPathComponent("AI Fleet Lens-\(UUID().uuidString).command")
         let path = executable.path.replacingOccurrences(of: "'", with: "'\\''")
@@ -61,12 +70,17 @@ final class FleetIntegrations {
         do {
             try Data(script.utf8).write(to: command, options: .atomic)
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
+            guard let terminal = application.resolve(defaultApplication: { workspace.urlForApplication(toOpen: command) },
+                applicationByID: workspace.urlForApplication(withBundleIdentifier:)) else {
+                throw LaunchError(message: "\(application == .iTerm ? "iTerm2" : "The default terminal") is not available.")
+            }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             _ = try await workspace.open([command], withApplicationAt: terminal, configuration: configuration)
         } catch {
             try? files.removeItem(at: command)
-            throw LaunchError(message: "Lens could not open in Terminal.")
+            if let failure = error as? LaunchError { throw failure }
+            throw LaunchError(message: "Lens could not open in \(application == .iTerm ? "iTerm2" : "the default terminal").")
         }
     }
 

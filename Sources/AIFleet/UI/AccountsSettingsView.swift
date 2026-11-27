@@ -360,7 +360,32 @@ private struct CodingPlanKeySheet: View {
     }
 }
 
-/// New account by email (it takes the next letter), optionally connecting a provider right away.
+struct AddAccountSelection {
+    let email: String
+    let accountID: String
+    let accounts: [FleetAccount]
+
+    var entersEmail: Bool { accountID.isEmpty }
+
+    var matchingAccounts: [FleetAccount] {
+        let normalized = ConnectionIdentity.normalize(email)
+        guard entersEmail, !normalized.isEmpty else { return [] }
+        return accounts.filter { ConnectionIdentity.normalize($0.email) == normalized }
+    }
+
+    var existingAccount: FleetAccount? {
+        if !entersEmail { return accounts.first { $0.id == accountID } }
+        let matches = matchingAccounts
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func canSubmit(provider: String) -> Bool {
+        if let account = existingAccount { return !provider.isEmpty && account.connection(for: provider) == nil }
+        return entersEmail && email.contains("@") && matchingAccounts.isEmpty
+    }
+}
+
+/// Creates an account or connects another provider to a unique existing email.
 private struct AddAccountSheet: View {
     let providerID: String?
     @Environment(\.dismiss) private var dismiss
@@ -375,19 +400,16 @@ private struct AddAccountSheet: View {
     @State private var targetID = ""
 
     private var trimmed: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var createsAccount: Bool { targetID.isEmpty }
-    private var duplicateEmail: Bool {
-        createsAccount && store.visibleAccounts.contains { ConnectionIdentity.normalize($0.email) == ConnectionIdentity.normalize(trimmed) }
+    private var selection: AddAccountSelection {
+        AddAccountSelection(email: trimmed, accountID: targetID, accounts: store.visibleAccounts)
     }
-    private var target: FleetAccount? { store.visibleAccounts.first { $0.id == targetID } }
+    private var entersEmail: Bool { selection.entersEmail }
+    private var target: FleetAccount? { selection.existingAccount }
     private var alreadyConnected: Bool { !provider.isEmpty && target?.connection(for: provider) != nil }
     private var nextLetter: String {
         FleetAccount(id: "", badgeIndex: store.visibleAccounts.count, name: "", email: "", connections: []).badge
     }
-    private var canSubmit: Bool {
-        if createsAccount { return !trimmed.isEmpty && trimmed.contains("@") && !duplicateEmail }
-        return !provider.isEmpty && !alreadyConnected
-    }
+    private var canSubmit: Bool { selection.canSubmit(provider: provider) }
     private var importable: [ProviderStatus] {
         [service.codex, service.claude].filter { status in
             guard let identity = ConnectionIdentity(status: status) else { return false }
@@ -408,12 +430,13 @@ private struct AddAccountSheet: View {
                         ForEach(store.visibleAccounts) { Text("\($0.badge)  \($0.name)").tag($0.id) }
                     }
                 }
-                if createsAccount {
+                if entersEmail {
                     TextField("Email", text: $email, prompt: Text("name@example.com"))
                     TextField("Name", text: $name, prompt: Text("Optional, e.g. Work"))
+                        .disabled(target != nil)
                 }
                 Picker("Provider", selection: $provider) {
-                    if createsAccount { Text("None for now").tag("") }
+                    if entersEmail { Text("None for now").tag("") }
                     ForEach(ProviderCatalog.all.filter { settings.isEnabled($0.id) }.sorted { $0.name < $1.name }) {
                         Text($0.name).tag($0.id)
                     }
@@ -421,13 +444,16 @@ private struct AddAccountSheet: View {
             }
             .formStyle(.columns)
             Group {
-                if duplicateEmail { Text("An account with this email already exists.") }
+                if selection.matchingAccounts.count > 1 { Text("More than one account uses this email. Connect the provider from its account card.") }
                 else if alreadyConnected { Text("This provider is already connected to that account.") }
-                else if createsAccount { Text("The account becomes \(nextLetter). Drag it in the list to change its letter.") }
+                else if entersEmail, let target {
+                    Text(provider.isEmpty ? "Choose a provider to connect to \(target.badge) \(target.name)."
+                        : "This provider will be connected to \(target.badge) \(target.name).")
+                } else if entersEmail { Text("The account becomes \(nextLetter). Drag it in the list to change its letter.") }
             }
             .font(.caption).foregroundStyle(.secondary)
 
-            if !importable.isEmpty && createsAccount {
+            if !importable.isEmpty && entersEmail && target == nil {
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Or import a terminal login").font(.caption).foregroundStyle(.secondary)
@@ -442,7 +468,7 @@ private struct AddAccountSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(provider.isEmpty ? "Add" : "Add & Sign in", action: submit)
+                Button(target != nil ? "Connect & Sign in" : (provider.isEmpty ? "Add" : "Add & Sign in"), action: submit)
                     .keyboardShortcut(.defaultAction).disabled(!canSubmit)
             }
         }
@@ -455,6 +481,7 @@ private struct AddAccountSheet: View {
     }
 
     private func submit() {
+        guard canSubmit else { return }
         let account: FleetAccount
         if let target { account = target }
         else { account = store.add(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? trimmed : name, email: trimmed) }

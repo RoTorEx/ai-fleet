@@ -2,11 +2,41 @@ import XCTest
 @testable import AIFleet
 
 final class ClaudeQuotaPollerTests: XCTestCase {
+    func testCodexCoalescesNearbyReadsAndBacksOffOnlyTheLimitedCredential() async throws {
+        let suite = "codex-poller-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.codex,
+                                        reuseInterval: QuotaRequestPoller.codexReuseInterval)
+        let start = Date(timeIntervalSince1970: 1000)
+        let good = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: start,
+            remainingPercent: 75, limitWindows: [ProviderLimitWindow(id: "primary", label: "7d", remainingPercent: 75, resetAt: nil)])
+        let ok = QuotaFetchResult(status: good)
+        _ = await poller.status(key: "native-or-saved", now: start) { ok }
+        let reused = await poller.status(key: "native-or-saved", now: start.addingTimeInterval(5)) {
+            XCTFail("A second reader must reuse the same credential's recent measurement")
+            return ok
+        }
+        XCTAssertEqual(reused.lastUpdated, start)
+        let limited = QuotaFetchResult(status: good, rateLimited: true, retryAt: start.addingTimeInterval(900))
+        let stale = await poller.status(key: "native-or-saved", now: start.addingTimeInterval(20)) { limited }
+        XCTAssertEqual(stale.quotaState, .stale)
+        XCTAssertEqual(stale.quotaFailure, .rateLimited)
+        XCTAssertEqual(stale.lastUpdated, start)
+        let other = await poller.status(key: "other-credential", now: start.addingTimeInterval(21)) { ok }
+        XCTAssertTrue(other.hasCurrentQuotaMeasurement)
+        let paused = await poller.status(key: "native-or-saved", now: start.addingTimeInterval(899)) {
+            XCTFail("The server's later retry deadline must be respected")
+            return ok
+        }
+        XCTAssertEqual(paused, stale)
+    }
+
     func testRepeatedMenuRefreshesUseCacheAndCooldownKeepsLastGoodMeasurement() async throws {
         let suite = "claude-poller-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let poller = ClaudeQuotaPoller(defaults: defaults)
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let counts = RequestCount()
         let start = Date(timeIntervalSince1970: 1000)
         let good = try ClaudeQuota.decode(Data(#"{"five_hour":{"utilization":25}}"#.utf8), now: start)
@@ -37,7 +67,7 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         let suite = "claude-poller-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let poller = ClaudeQuotaPoller(defaults: defaults)
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let counts = RequestCount()
         let start = Date(timeIntervalSince1970: 1000)
         let rateLimit = ClaudeQuota.Result(status: ClaudeQuota.unavailable("429"), rateLimited: true)
@@ -45,7 +75,7 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         XCTAssertNil(empty.remainingPercent)
         XCTAssertEqual(empty.state, .ok)
         XCTAssertNotNil(empty.quotaNotice)
-        let restarted = ClaudeQuotaPoller(defaults: defaults)
+        let restarted = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         _ = await restarted.status(key: "work", now: start.addingTimeInterval(60)) { await counts.increment(); return rateLimit }
         _ = await restarted.status(key: "work", now: start.addingTimeInterval(300)) { await counts.increment(); return rateLimit }
         _ = await restarted.status(key: "work", now: start.addingTimeInterval(899)) { await counts.increment(); return rateLimit }
@@ -67,7 +97,7 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         let suite = "claude-poller-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let poller = ClaudeQuotaPoller(defaults: defaults)
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let gate = FetchGate()
         let good = try ClaudeQuota.decode(Data(#"{"five_hour":{"utilization":30}}"#.utf8))
         let first = Task { await poller.status(key: "work") { await gate.wait(); return ClaudeQuota.Result(status: good) } }
@@ -85,9 +115,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         let one = ProviderAccountIdentity(email: "person@example.test", organizationID: "one", organizationName: nil, subscriptionType: "team")
         let two = ProviderAccountIdentity(email: "person@example.test", organizationID: "two", organizationName: nil, subscriptionType: "team")
         let credential = ClaudeQuotaCredential(accessToken: "test-first", expiresAt: nil)
-        let key = ClaudeQuotaPoller.key(profile: profile, identity: one, credential: credential)
-        XCTAssertNotEqual(key, ClaudeQuotaPoller.key(profile: profile, identity: two, credential: credential))
-        XCTAssertNotEqual(key, ClaudeQuotaPoller.key(profile: profile, identity: one, credential: ClaudeQuotaCredential(accessToken: "test-next", expiresAt: nil)))
+        let key = ClaudeQuota.requestKey(profile: profile, identity: one, credential: credential)
+        XCTAssertNotEqual(key, ClaudeQuota.requestKey(profile: profile, identity: two, credential: credential))
+        XCTAssertNotEqual(key, ClaudeQuota.requestKey(profile: profile, identity: one, credential: ClaudeQuotaCredential(accessToken: "test-next", expiresAt: nil)))
         XCTAssertFalse(key.contains("test-first"))
         XCTAssertFalse(key.contains("person@example.test"))
     }

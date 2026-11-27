@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Poll two independent Codex or private Claude credential homes at a time. Share near-simultaneous reads of the same Codex credential and pause only the affected credential when the provider rate-limits it.
+- Choose System Default or iTerm2 for new terminal integrations in General settings. Connect a new provider to an existing account directly from Add Account by entering its email.
+- Order Options as Integrations, Statistics, Logs, Settings and Quit. Show the native shortcuts for Settings and Quit. Label the charts Weekly Quota / Account and Quota Usage (per vendor).
+
 - Plot the Kimi monthly quota cycle with daily pacing, forecasts and saved account history while keeping the five-hour reading in view.
 - Name the charts Weekly Quota or Monthly Quota, Quota Usage, and Token Spend. Connect changed readings across quota gaps with a dotted line and show both measurements on hover.
 

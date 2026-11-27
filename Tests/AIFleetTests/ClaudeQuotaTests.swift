@@ -100,10 +100,10 @@ final class ClaudeQuotaTests: XCTestCase {
 
     func testRetryAfterAcceptsDelayOrHTTPDateAndRejectsInvalidValues() throws {
         let now = Date(timeIntervalSince1970: 100)
-        XCTAssertEqual(ClaudeQuota.retryDate("600", now: now), now.addingTimeInterval(600))
-        XCTAssertEqual(ClaudeQuota.retryDate("0", now: now), now)
-        XCTAssertEqual(ClaudeQuota.retryDate("Tue, 06 Oct 2026 16:00:00 GMT", now: now), Date(timeIntervalSince1970: 1791302400))
-        for value in ["bad", "-1", "nan", "inf"] { XCTAssertNil(ClaudeQuota.retryDate(value, now: now)) }
+        XCTAssertEqual(QuotaFetchResult.retryDate("600", now: now), now.addingTimeInterval(600))
+        XCTAssertEqual(QuotaFetchResult.retryDate("0", now: now), now)
+        XCTAssertEqual(QuotaFetchResult.retryDate("Tue, 06 Oct 2026 16:00:00 GMT", now: now), Date(timeIntervalSince1970: 1791302400))
+        for value in ["bad", "-1", "nan", "inf"] { XCTAssertNil(QuotaFetchResult.retryDate(value, now: now)) }
     }
 
     func testFableDoesNotDriveTheAccountStatusOrLowestQuotaMark() throws {

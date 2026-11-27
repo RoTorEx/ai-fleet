@@ -79,7 +79,11 @@ linked or copied across accounts. Independent account settings remain native;
 this is not a promise that every provider-specific preference is shared. Codex
 has the broader explicit shared-state contract documented in its adapter.
 
-The existing quota loop measures private connections independently. Claude's
+The quota loop measures private connections independently. At most two private
+Claude accounts are checked at the same time, after the standard-login phase.
+Claude's quota endpoint still has a five-minute minimum interval per isolated
+login, even during manual refresh. Fleet checks local CLI authentication before
+reusing a cached quota response. Claude's
 native status and Gemini's server identity must match an expected email before
 quota is attributed. Qwen remains local-auth-only with quota unsupported. Kimi's
 reader retains its documented format/identity limits; isolated launch support
@@ -93,6 +97,11 @@ Terminal session markers bind PID and start identity. Private login/logout refus
 while that home has a registered live consumer; ordinary Switch remains allowed.
 Sign-out clears only the selected profile. Removing an account clears its default
 selection before forgetting metadata, while preserving credentials/history.
+
+An explicit `CLAUDE_CONFIG_DIR` in a shell selects that Claude profile without
+changing Fleet's next-launch default. Each independently opened iTerm2 tab,
+split or window must use the intended iTerm2 profile or set the variable itself.
+Existing shells keep their inherited environment.
 
 ## Verification and sources
 

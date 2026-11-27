@@ -170,7 +170,7 @@ The header shows whether AI Fleet monitoring is Active or Paused, with Refresh
 (⌘R) and Options (⋯) on the right. Click the
 Providers, Agents and Processes tabs or use ← / → to switch. Providers displays a
 `measured/saved` count such as `1/6`.
-Options contains Settings (⌘,), Statistics, Integrations, Logs and Quit (⌘Q).
+Options contains Integrations, Statistics, Logs, Settings (⌘,) and Quit (⌘Q).
 The footer shows the
 last refresh and the version. Hover ⓘ next to the status for the legend, which groups
 Monitoring, Quota (normal/low/critical), Access (ready/sign in/unavailable),
@@ -233,8 +233,9 @@ Detailed usage data remains available in **Statistics**.
 
 Click the menu-bar icon or press `⌘⇧I` to toggle the status view.
 
-Under **Options → Integrations**, Lens opens in a new Terminal window and Grist
-opens in the default browser. Fleet can start an installed Grist on its default
+Under **Options → Integrations**, Lens opens in the terminal selected in
+**Settings → General → Open terminal in**. Choose **System Default** or
+**iTerm2**. Grist opens in the default browser. Fleet can start an installed Grist on its default
 loopback port when it is closed.
 
 **Options → Statistics** (⌘S) has Token Spend and Quota & Usage tabs below the shared
@@ -260,7 +261,7 @@ window with its own account selection.
 Claude, Codex and Kimi list their current limits together and
 plot the primary account quota. A reported five-hour account limit appears on
 the right of the summary row, with its reset time on hover. A current reading
-appears when the primary window has no hourly history. **Weekly Quota** and
+appears when the primary window has no hourly history. **Weekly Quota / Account** and
 Kimi's **Monthly Quota** follow the verified account and its reported cycle.
 **Quota Usage** and **Token Spend** share a 3-, 5- or 7-day range and use the device's
 time zone. Token Spend shows input, cache and output from the selected

@@ -117,21 +117,30 @@ leaving credential directories and history intact. Sign out first to clear login
 
 ## Measurement and accounting
 
-The app checks refresh eligibility every 60 seconds and on panel entry. Profile
-refreshes are spaced 300 seconds apart by default; an explicit Refresh bypasses
-that interval. These app-defined values limit background network and subprocess
-work while retaining timely visibility. Simultaneous refreshes join the current
-scan; login/logout is disabled until it finishes. Profiles are measured serially.
+The app checks profile refresh eligibility every 60 seconds. Profile refreshes
+are spaced at least 300 seconds after the previous sweep by default. An explicit
+Refresh bypasses that interval. An in-progress sweep handles repeated refresh
+requests. Login/logout is disabled until it finishes. Fleet measures at most
+two distinct credential homes at once to limit simultaneous requests and native
+subprocesses. Each result is published when its home finishes. Aliases of the
+same home share one measurement.
 Unconnected profiles never launch app-server. Startup reloads metadata and
 refreshes actual credentials, rather than presenting old measurements as fresh.
 
 The profile's native account/usage/read request supplies all-time tokens and
 provider-reported daily buckets. It can renew its own native auth as needed.
-The existing quota reader then reads that same home's credentials and fetches
+The quota reader uses that same home's credentials and fetches
 main 5h/7d quota windows. Token and quota availability are independent. Identity
 is checked before and after measurement; changing or unavailable identity
 suppresses the token result rather than attaching another account's total.
 401 or missing credentials requires sign-in; transport errors do not invent quota.
+The standard-login monitor and the profile monitor join in-flight quota
+requests for the same bearer credential and workspace. They reuse a result for
+up to 10 seconds from the start of its request so a manual refresh does not
+immediately repeat a closely timed measurement. A 429 pauses that credential
+for at least five minutes, doubles retries up to one hour, and honors a later
+Retry-After. The last successful quota stays visible as stale with its original
+timestamp. Another credential retains its own request schedule.
 
 All-time tokens use the account lifetime value. Period totals sum only the
 provider-reported dates in the selected range and explicitly identify that source;

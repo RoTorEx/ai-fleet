@@ -30,6 +30,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private var timer: Timer?
     private var task: Task<Void, Never>?
     private let session: URLSession
+    private let codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
     private var kimiProfiles: [String: (endpoint: URL, tokenDigest: SHA256.Digest, identity: ProviderAccountIdentity)] = [:]
     private let connectionCheck: ((ProviderConnection) async -> ProviderStatus)?
     @Published private(set) var signingOutProvider: String?
@@ -228,15 +229,16 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     func refresh(manual: Bool = false) {
         guard SwitchCoordinator.shared.active.isEmpty else { return }
         guard signingOutProvider == nil, !ProviderLaunchStore.shared.busy else { return }
-        let previous = task
-        previous?.cancel()
+        if isRefreshing {
+            if manual { isManualRefresh = true }
+            return
+        }
         let id = UUID()
         refreshID = id
-        isManualRefresh = manual || (isManualRefresh && isRefreshing)
+        isManualRefresh = manual
         isRefreshing = true
         task = Task { @MainActor in
             defer { if refreshID == id { isRefreshing = false; isManualRefresh = false } }
-            await previous?.value
             guard !Task.isCancelled else { return }
             lastError = nil
             let connections = ProviderCatalog.all.filter { !$0.executableNames.isEmpty }.map { ProviderConnection.global($0.id) }
@@ -255,11 +257,19 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                       let original = AccountStore.shared.accounts.first(where: { $0.id == profile.accountID })?.connection(for: profile.providerID) else { return nil }
                 return (source, original)
             }
-            for (connection, original) in privateConnections {
-                let result = await checkConnection(connection)
-                guard !Task.isCancelled else { return }
+            @MainActor func applyPrivateStatus(connection: ProviderConnection, original: ProviderConnection, result: ProviderStatus) {
                 let expected = AccountStore.shared.accounts.first { $0.connection(for: connection.providerID)?.id == connection.id }?.email
                 applyScopedStatus(result, connection: connection, expectedEmail: expected, presentation: original)
+            }
+            let claudeConnections = privateConnections.filter { $0.0.providerID == "claude" }
+            await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0) }) { pair, result in
+                applyPrivateStatus(connection: pair.0, original: pair.1, result: result)
+            }
+            guard !Task.isCancelled else { return }
+            for (connection, original) in privateConnections where connection.providerID != "claude" {
+                let result = await checkConnection(connection)
+                guard !Task.isCancelled else { return }
+                applyPrivateStatus(connection: connection, original: original, result: result)
             }
             CodexMonitoringStore.shared.observeSharedLogin(codex, accounts: AccountStore.shared.accounts)
             processDrainNotifications()
@@ -417,8 +427,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             if let quotaSession {
                 status = await ClaudeQuota.fetch(credential: credential, session: quotaSession)
             } else {
-                let key = ClaudeQuotaPoller.key(profile: profile, identity: snapshot.account, credential: credential)
-                status = await ClaudeQuotaPoller.shared.status(key: key) {
+                let key = ClaudeQuota.requestKey(profile: profile, identity: snapshot.account, credential: credential)
+                status = await QuotaRequestPoller.claude.status(key: key) {
                     await ClaudeQuota.request(credential: credential)
                 }
             }
@@ -903,10 +913,14 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         guard let credentials = readCodexCredentials(connection: connection) else {
             return Self.unavailableStatus(for: ProviderCatalog.codex)
         }
-        return await fetchCodexStatus(credentials: credentials).withAccount(credentials.identity)
+        // The same authorization can be measured by both the native and saved profile schedules.
+        let source = (credentials.accountID ?? "") + "\u{0}" + credentials.accessToken
+        let key = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+        let status = await codexQuotaPoller.status(key: key) { await self.fetchCodexStatus(credentials: credentials) }
+        return status.withAccount(credentials.identity)
     }
 
-    private func fetchCodexStatus(credentials: (accessToken: String, accountID: String?, identity: ProviderAccountIdentity?)) async -> ProviderStatus {
+    private func fetchCodexStatus(credentials: (accessToken: String, accountID: String?, identity: ProviderAccountIdentity?)) async -> QuotaFetchResult {
         let url = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
         var request = URLRequest(url: url)
         request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
@@ -919,9 +933,16 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                    return Self.unavailableStatus(for: ProviderCatalog.codex)
+                    return QuotaFetchResult(status: Self.unavailableStatus(for: ProviderCatalog.codex))
                 }
-                return ProviderStatus(id: "codex", name: "Codex", state: .offline, detail: "Unavailable", lastUpdated: Date())
+                if let http = response as? HTTPURLResponse, http.statusCode == 429 {
+                    let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Quota update paused",
+                                                lastUpdated: nil, quotaFailure: .rateLimited)
+                    return QuotaFetchResult(status: status, rateLimited: true,
+                        retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+                }
+                return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .offline,
+                                         detail: "Unavailable", lastUpdated: Date()))
             }
             let decoded = try decoder.decode(CodexUsageResponse.self, from: data)
             let candidates = [
@@ -932,11 +953,12 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                     window.flatMap { codexLimitCandidate(from: $0, id: id) }
                 }
             guard let selected = candidates.min(by: { $0.remaining < $1.remaining }) else {
-                return ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "No limit data", lastUpdated: Date())
+                return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
+                                         detail: "No limit data", lastUpdated: Date()))
             }
 
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
-            return ProviderStatus(
+            return QuotaFetchResult(status: ProviderStatus(
                 id: "codex",
                 name: "Codex",
                 state: state,
@@ -946,9 +968,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 windowLabel: selected.label,
                 resetAt: selected.resetAt,
                 limitWindows: candidates.map(\.providerWindow)
-            )
+            ))
         } catch {
-            return ProviderStatus(id: "codex", name: "Codex", state: .offline, detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network)
+            return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .offline,
+                detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network))
         }
     }
 

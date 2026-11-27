@@ -5,6 +5,18 @@ import XCTest
 
 final class MenuContractTests: XCTestCase {
     @MainActor
+    func testOptionsNativeItemsHaveTheRequestedOrderAndShortcuts() {
+        let view = AIFleetMenuView(openSettings: {}, openStatistics: {}, openLogs: {},
+                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
+        let owner = view.optionsActions()
+        let items = owner.makeMenu().items
+        XCTAssertEqual(items.map(\.title), ["Integrations", "Statistics", "Logs", "Settings…", "Quit"])
+        XCTAssertEqual(items.map(\.keyEquivalent), ["", "", "", ",", "q"])
+        XCTAssertEqual(items[0].submenu?.items.map(\.title), ["Lens", "Grist"])
+        XCTAssertEqual(items.suffix(2).map(\.keyEquivalentModifierMask), [.command, .command])
+    }
+
+    @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
         let suite = "stage5-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

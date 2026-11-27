@@ -37,7 +37,7 @@ func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
     @Published var kimiEnabled: Bool {
         didSet { defaults.set(kimiEnabled, forKey: "provider.kimi.enabled") }
@@ -83,6 +83,9 @@ final class AppSettings: ObservableObject {
     @Published var hideSignedOutAccounts: Bool {
         didSet { defaults.set(hideSignedOutAccounts, forKey: "menu.hideSignedOutAccounts") }
     }
+    @Published var terminalApplication: TerminalApplication {
+        didSet { defaults.set(terminalApplication.rawValue, forKey: "terminal.application") }
+    }
     @Published var analyticsAutoRefreshEnabled: Bool {
         didSet { defaults.set(analyticsAutoRefreshEnabled, forKey: "analytics.autoRefresh.enabled") }
     }
@@ -97,7 +100,8 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    private init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         kimiEnabled = defaults.object(forKey: "provider.kimi.enabled") as? Bool ?? true
         codexEnabled = defaults.object(forKey: "provider.codex.enabled") as? Bool ?? true
         claudeEnabled = defaults.object(forKey: "provider.claude.enabled") as? Bool ?? true
@@ -114,6 +118,7 @@ final class AppSettings: ObservableObject {
         notificationSoundIDs = defaults.dictionary(forKey: "notify.soundSelections") as? [String: String] ?? [:]
         menuClosesOnOutsideClick = defaults.object(forKey: "menu.closesOnOutsideClick") as? Bool ?? true
         hideSignedOutAccounts = defaults.bool(forKey: "menu.hideSignedOutAccounts")
+        terminalApplication = defaults.string(forKey: "terminal.application").flatMap(TerminalApplication.init(rawValue:)) ?? .systemDefault
         analyticsAutoRefreshEnabled = defaults.object(forKey: "analytics.autoRefresh.enabled") as? Bool ?? true
         if defaults.object(forKey: "analytics.autoRefresh.minutes") != nil {
             analyticsRefreshMinutes = Self.normalizedRefreshMinutes(
