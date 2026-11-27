@@ -848,6 +848,45 @@ final class QuotaHistoryTests: XCTestCase {
         }
     }
 
+    func testMeasuredExhaustionDrawsACrossAtTheCeilingAndSnapsToTheReading() throws {
+        let reset = base.addingTimeInterval(QuotaPace.weekSeconds - 4 * hour)
+        let exhausted = base.addingTimeInterval(hour)
+        let now = exhausted.addingTimeInterval(20 * 60)
+        var history = QuotaHistory()
+        for minute in stride(from: 0, through: 80, by: 10) {
+            let time = base.addingTimeInterval(Double(minute * 60))
+            history.observe([report("a", at: time, reset: reset, used: time < exhausted ? 93 : 100)], now: time)
+        }
+        let latest = report("a", at: now, reset: reset, used: 100)
+        let chart = QuotaCycleChart(report: latest, window: latest.limits[0], history: history, now: now)
+        XCTAssertEqual(chart.limitCrossings, [exhausted])
+        XCTAssertEqual(chart.hoverTime(near: exhausted.addingTimeInterval(-300)), exhausted)
+        let figure = QuotaHistoryDrawing(data: .quota(chart))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: exhausted).contains("Quota limit reached"))
+
+        let size = CGSize(width: 480, height: QuotaHistoryPanel.overview.height)
+        let width = Int(size.width * 2), height = Int(size.height * 2)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 2, y: -2)
+        figure.draw(.overview, in: context, size: size)
+        let start = try XCTUnwrap(chart.cycleStart)
+        let x = Int((44 + 416 * exhausted.timeIntervalSince(start) / QuotaPace.weekSeconds) * 2)
+        let y = Int((size.height - QuotaHistoryPanel.overview.axisHeight - QuotaHistoryPanel.overview.plotHeight) * 2)
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        // Sample the arm above the axis. The horizontal limit rail cannot satisfy this check.
+        XCTAssertTrue((x - 6...x + 6).contains { column in
+            (y - 6...y - 2).contains { row in
+                let offset = (row * width + column) * 4
+                return Int(pixels[offset]) - Int(pixels[offset + 1]) > 110
+            }
+        })
+        let firstReading = QuotaCycleChart(report: latest, window: latest.limits[0], history: QuotaHistory(), now: now)
+        XCTAssertEqual(firstReading.limitCrossings, [now])
+    }
+
     func testClockGridUsesMidnightAndFixedLocalHoursAcrossDaylightSaving() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Warsaw"))

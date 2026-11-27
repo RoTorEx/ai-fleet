@@ -126,7 +126,9 @@ card beside the selected mark with the date, local time and readings. The card s
 the selected bar and axes. Exact token counts and category shares fit when
 space permits, with compact units at narrow widths.
 The quota overview has its own cursor.
-Observed daily-plan crossings display a red cross in the overview. Plan and
+Observed daily-plan crossings display a red cross in the overview. A measured
+100% reading at the start of each exhausted stretch displays the same cross on
+the quota ceiling, including when the first saved reading was exhausted. Plan and
 limit crossings snap within 60 minutes on either side of the point. The two
 hourly charts share the selected hour. Their bars use equal opacity at rest.
 A diagonal hatch marks a partial hour on either plot. Both brighten only the

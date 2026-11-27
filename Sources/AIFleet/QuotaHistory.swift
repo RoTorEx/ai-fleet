@@ -187,6 +187,7 @@ struct QuotaCycleChart {
     let now: Date
     let latest: QuotaObservation?
     let planCrossings: [Date]
+    let limitCrossings: [Date]
     private let crossingTimes: [Date]
     private let anchorTimes: [Date]
     var sustainablePerHour: Double? { pace.sustainablePercentPerDay.map { $0 / 24 } }
@@ -310,11 +311,12 @@ struct QuotaCycleChart {
             forecasts = []
         }
         planCrossings = Self.crossings(in: segments, cycle: cycle)
-        let limits = segments.compactMap { segment -> Date? in
-            guard let first = segment.first, first.used < 100 else { return nil }
-            return segment.first { $0.used == 100 }?.time
+        limitCrossings = displayed.indices.compactMap { index -> Date? in
+            let reading = displayed[index]
+            guard reading.used == 100, index == 0 || displayed[index - 1].used < 100 else { return nil }
+            return reading.time
         }
-        crossingTimes = planCrossings + limits + forecasts.compactMap(\.exhaustion)
+        crossingTimes = planCrossings + limitCrossings + forecasts.compactMap(\.exhaustion)
         anchorTimes = segments.compactMap { $0.count == 1 ? $0.first?.time : nil } + [latest?.time].compactMap { $0 }
         hours = Self.hourlyUsage(samples, window: UsageHours(now: now, calendar: calendar, range: range), now: now)
     }

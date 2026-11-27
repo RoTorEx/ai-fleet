@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Mark measured quota exhaustion with a red cross at 100% in the quota overview.
+
 ## [1.7.9] - 2026-11-27
 
 - Show captured Kimi requests and replies in the shared agent notification format.
