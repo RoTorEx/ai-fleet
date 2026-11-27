@@ -468,8 +468,15 @@ final class CodexMonitoringStore: ObservableObject {
         refreshing = true
         let profiles = self.profiles
         refreshTask = Task {
+            var byHome: [URL: [CodexMonitoringProfile]] = [:]
+            var homes: [URL] = []
+            defer {
+                self.lastRefresh = Date()
+                self.refreshing = false
+                self.refreshTask = nil
+            }
             for profile in profiles {
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled else { return }
                 do {
                     let directory = try self.measurementDirectory(for: profile)
                     // An unconnected profile must not launch app-server or create credentials.
@@ -478,25 +485,33 @@ final class CodexMonitoringStore: ObservableObject {
                                                                        usage: nil, usageError: nil)
                         continue
                     }
-                    let result = await self.measure(directory)
-                    guard !Task.isCancelled else { break }
-                    // Failed auth never inherits an old account's tokens; transport failure is explicit.
-                    self.results[profile.id] = result
-                    if let active = self.activeAccountID, profile.accountID == active {
-                        let saved = try self.directory(for: profile)
-                        let expected = try CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json")).email
-                        try CodexCredentialSwitch.checkpoint(shared: directory, saved: saved, expectedEmail: expected)
-                    }
+                    if byHome[directory] == nil { homes.append(directory) }
+                    byHome[directory, default: []].append(profile)
                 } catch {
-                    self.results.removeValue(forKey: profile.id)
-                    self.error = error.localizedDescription
-                    self.errorProfileID = profile.id
+                    self.recordMeasurementError(error, profile: profile)
                 }
             }
-            self.lastRefresh = Date()
-            self.refreshing = false
-            self.refreshTask = nil
+            await QuotaRefreshBatch.run(homes, measure: self.measure) { directory, result in
+                for profile in byHome[directory] ?? [] {
+                    self.results[profile.id] = result
+                    guard let active = self.activeAccountID, profile.accountID == active else { continue }
+                    do {
+                        let saved = try self.directory(for: profile)
+                        guard directory != saved else { continue }
+                        let expected = try CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json")).email
+                        try CodexCredentialSwitch.checkpoint(shared: directory, saved: saved, expectedEmail: expected)
+                    } catch {
+                        self.recordMeasurementError(error, profile: profile)
+                    }
+                }
+            }
         }
+    }
+
+    private func recordMeasurementError(_ error: Error, profile: CodexMonitoringProfile) {
+        results.removeValue(forKey: profile.id)
+        self.error = error.localizedDescription
+        errorProfileID = profile.id
     }
 
     private func save() {

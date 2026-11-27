@@ -146,7 +146,7 @@ enum GeminiQuota {
         guard let response = response as? HTTPURLResponse else { throw RequestFailure(code: 0, retryAt: nil) }
         guard response.statusCode == 200 else {
             throw RequestFailure(code: response.statusCode,
-                                 retryAt: ClaudeQuota.retryDate(response.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+                                 retryAt: QuotaFetchResult.retryDate(response.value(forHTTPHeaderField: "Retry-After"), now: Date()))
         }
         guard let value = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw RequestFailure(code: 0, retryAt: nil)

@@ -13,6 +13,7 @@ struct AIFleetMenuView: View {
     @State private var isLegendShown = false
     @State private var openingIntegration = false
     @State private var integrationError: String?
+    @State private var optionsFrame: CGRect = .zero
     // Owned here so the Processes tab shows its count; scans only while the menu is open.
     @StateObject private var processes = CodexProcessesService()
     @StateObject private var quotaPopover = MenuQuotaHistory()
@@ -214,29 +215,32 @@ struct AIFleetMenuView: View {
     }
 
     private var optionsMenu: some View {
-        Menu {
-            Button("Settings…") { openSettings() }.keyboardShortcut(",")
-            Button("Statistics", action: openStatistics)
-            Menu("Integrations") {
-                ForEach(FleetIntegrations.Integration.allCases, id: \.self) { integration in
-                    Button(integration.rawValue) { openIntegration(integration) }
-                        .disabled(integration.executable == nil)
-                }
+        HeaderIconButton(systemName: "ellipsis.circle", help: "Options", action: showOptions)
+            .background(GeometryReader { geometry in
+                Color.clear
+                    .onAppear { optionsFrame = geometry.frame(in: .global) }
+                    .onChange(of: geometry.frame(in: .global)) { optionsFrame = $0 }
+            })
+    }
+
+    private func showOptions() {
+        let menu = optionsActions()
+        withExtendedLifetime(menu) { menu.popUp(below: optionsFrame) }
+    }
+
+    func optionsActions() -> ActionMenu {
+        let integrations = FleetIntegrations.Integration.allCases.map { integration in
+            ActionMenu.Item(title: integration.rawValue, enabled: integration.executable != nil) {
+                openIntegration(integration)
             }
-            .disabled(openingIntegration)
-            Button("Logs", action: openLogs)
-            Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
-        } label: {
-            headerSymbol("ellipsis.circle")
-                .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(FleetPalette.muted)
-        .fixedSize()
-        .help("Options")
-        .accessibilityLabel("Options")
+        return ActionMenu(items: [
+            .init(title: "Integrations", enabled: !openingIntegration, children: integrations) {},
+            .init(title: "Statistics", action: openStatistics),
+            .init(title: "Logs", action: openLogs),
+            .init(title: "Settings…", shortcut: ",", action: openSettings),
+            .init(title: "Quit", shortcut: "q") { NSApplication.shared.terminate(nil) }
+        ])
     }
 
     private func openIntegration(_ integration: FleetIntegrations.Integration) {
@@ -837,6 +841,8 @@ final class ActionMenu: NSObject {
         var enabled = true
         /// A small secondary information line instead of a command.
         var detail = false
+        var shortcut = ""
+        var children: [Item]? = nil
         let action: () -> Void
 
         static func info(_ title: String) -> Item { Item(title: title, enabled: false, detail: true) {} }
@@ -844,6 +850,7 @@ final class ActionMenu: NSObject {
 
     private let items: [Item?]
     private let fontSize: CGFloat?
+    private var actions: [() -> Void] = []
     private var selectedAction: (() -> Void)?
 
     init(items: [Item?], fontSize: CGFloat? = nil) {
@@ -854,24 +861,7 @@ final class ActionMenu: NSObject {
     /// Opens below `frame` (SwiftUI global coordinates of the menu panel), so another
     /// click on the same name lands outside the menu and simply closes it.
     func popUp(below frame: CGRect) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        if let fontSize { menu.font = .menuFont(ofSize: fontSize) }
-        for (index, item) in items.enumerated() {
-            guard let item else {
-                menu.addItem(.separator())
-                continue
-            }
-            let menuItem = NSMenuItem(title: item.title, action: #selector(run(_:)), keyEquivalent: "")
-            menuItem.target = self
-            menuItem.tag = index
-            menuItem.isEnabled = item.enabled
-            if item.detail {
-                menuItem.attributedTitle = NSAttributedString(string: item.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
-            }
-            menu.addItem(menuItem)
-        }
+        let menu = makeMenu()
         let app = NSApplication.shared
         if let panel = app.currentEvent?.window as? FleetMenuPanel ?? app.keyWindow as? FleetMenuPanel {
             panel.popUpActionMenu(menu, below: frame)
@@ -884,8 +874,41 @@ final class ActionMenu: NSObject {
         action?()
     }
 
+    func makeMenu() -> NSMenu {
+        actions.removeAll()
+        return makeMenu(items)
+    }
+
+    private func makeMenu(_ entries: [Item?]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let fontSize { menu.font = .menuFont(ofSize: fontSize) }
+        for item in entries {
+            guard let item else {
+                menu.addItem(.separator())
+                continue
+            }
+            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: item.shortcut)
+            if let children = item.children {
+                menuItem.submenu = makeMenu(children.map(Optional.some))
+            } else {
+                menuItem.action = #selector(run(_:))
+                menuItem.target = self
+                menuItem.tag = actions.count
+                actions.append(item.action)
+            }
+            menuItem.isEnabled = item.enabled
+            if item.detail {
+                menuItem.attributedTitle = NSAttributedString(string: item.title, attributes: [
+                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+            }
+            menu.addItem(menuItem)
+        }
+        return menu
+    }
+
     @objc private func run(_ sender: NSMenuItem) {
-        selectedAction = items[sender.tag]?.action
+        selectedAction = actions[sender.tag]
     }
 }
 

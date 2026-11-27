@@ -241,11 +241,13 @@ subscription charges.
   The switch is off by default. Accounts with an unknown login stay visible.
   Sign-in progress and errors add one detail line below it; a manual refresh spins the
   Refresh icon (the 60-second quota poll stays quiet) instead of replacing the status.
-  Integrations opens the installed Lens in color in a new Terminal window or
-  Grist in the default browser. Grist starts on demand at its local port if
+  Integrations opens the installed Lens in color in the terminal selected in
+  General settings or Grist in the default browser. The terminal choices are
+  System Default and iTerm2. System Default follows the handler for shell
+  command files. Grist starts on demand at its local port if
   needed. Each integration stays disabled when its executable is unavailable.
-  The native Options menu contains Settings…, Statistics, the Integrations
-  submenu, Logs and Quit. Only Settings and Quit display keyboard shortcuts in
+  The native Options menu contains the Integrations submenu, Statistics, Logs,
+  Settings… and Quit in that order. Only Settings and Quit display keyboard shortcuts in
   this menu. Logs owns statistics source diagnostics and current app issues.
   Statistics displays usage and quota data.
   The menu grows to 80% of the screen's visible

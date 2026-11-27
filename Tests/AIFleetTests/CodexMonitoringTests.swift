@@ -5,6 +5,42 @@ import XCTest
 
 final class CodexMonitoringTests: XCTestCase {
     @MainActor
+    func testCodexReadsAtMostTwoHomesAndMeasuresAliasesOnce() async throws {
+        let directory = try root()
+        let suite = "codex-parallel-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let homes = (0..<3).map { _ in UUID().uuidString }
+        let profiles = (homes + [homes[0]]).map { home in
+            CodexMonitoringProfile(id: UUID().uuidString, label: "Fixture", credentialHomeID: home)
+        }
+        defaults.set(try JSONEncoder().encode(profiles), forKey: "codex.monitoringProfiles")
+        for home in homes {
+            let folder = directory.appendingPathComponent(home)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("fixture".utf8).write(to: folder.appendingPathComponent("auth.json"))
+        }
+        var started: [String] = []
+        var running = 0
+        var peak = 0
+        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { folder in
+            let home = folder.lastPathComponent
+            started.append(home)
+            running += 1
+            peak = max(peak, running)
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            running -= 1
+            let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date(), remainingPercent: 50)
+            return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+        })
+        store.refresh(force: true)
+        for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(peak, 2)
+        XCTAssertEqual(started.sorted(), homes.sorted())
+        XCTAssertEqual(Set(store.results.keys), Set(profiles.map(\.id)))
+    }
+
+    @MainActor
     func testBlockedSwitchPreservesCredentialsAndScopesCompactNoticeToTargetAccount() throws {
         let root = try root()
         let suite = "blocked-switch-\(UUID().uuidString)"

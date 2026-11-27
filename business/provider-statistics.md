@@ -94,8 +94,9 @@ history.
 Additional model limits are labelled separately and use live readings.
 An archived cycle shows its own range and last measured usage. The charts use
 Kimi's monthly limit when reported. Otherwise they use the account-wide weekly
-limit when present, followed by the longest account window. Quota Usage shows
-the provider name and uses the selected account's readings. Open in Statistics
+limit when present, followed by the longest account window. Weekly Quota /
+Account shows the selected weekly cycle. Quota Usage (per vendor) uses the
+selected account's readings, as explained in its legend. Open in Statistics
 carries the provider, account and local model
 and category selection and includes the provider in the visible filter. The plots use a shared axis gutter and fixed heights so changing the
 window width keeps all three charts in view at the default Statistics size.

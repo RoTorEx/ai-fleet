@@ -21,7 +21,9 @@ Settings → Accounts lists every account as a block: drag handle, letter, name
 (and email when it differs), then its connected providers with status and their
 Sign In/Switch/Sign Out buttons. Add Account asks for an email and optional name,
 and may connect a provider immediately or import a confirmed terminal login. Each
-account's Connect Provider menu lists its unconnected enabled providers; Edit…
+account's Connect Provider menu lists its unconnected enabled providers. In
+Add Account, a unique matching email and a new provider connect that provider
+to the existing account without changing its badge or name. Edit…
 renames it (email only while no provider is connected). Remove Account… and
 Disconnect… always ask for confirmation. Cancel creates nothing. Existing account IDs, associations, and labels remain
 stored when hidden; provider visibility controls do not log out or delete data.

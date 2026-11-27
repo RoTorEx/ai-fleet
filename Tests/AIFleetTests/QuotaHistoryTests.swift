@@ -170,7 +170,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertNil(live.measuredUse(at: oldTime))
         XCTAssertEqual(live.hours.count, 168)
         let liveHeading = QuotaHistoryDrawing(data: .quota(live)).accessibilityDetails(for: .overview, selectedTime: nil)
-        XCTAssertEqual(liveHeading, "Weekly Quota")
+        XCTAssertEqual(liveHeading, "Weekly Quota / Account")
         XCTAssertEqual(live.cycleReset(offset: 1), oldReset)
         XCTAssertTrue(try XCTUnwrap(live.cycleLabel(calendar: .current)).contains(":"))
         let prior = QuotaCycleChart(report: current, window: current.limits[0], history: history,
@@ -184,7 +184,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(prior.hours.map(\.percentagePoints), live.hours.map(\.percentagePoints))
         XCTAssertEqual(prior.sustainablePerHour, live.sustainablePerHour)
         let drawing = QuotaHistoryDrawing(data: .quota(prior))
-        XCTAssertEqual(drawing.accessibilityDetails(for: .overview, selectedTime: nil), "Weekly Quota")
+        XCTAssertEqual(drawing.accessibilityDetails(for: .overview, selectedTime: nil), "Weekly Quota / Account")
         XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: oldTime).contains(". 89.0% used."))
         let resetDetails = drawing.accessibilityDetails(for: .overview, selectedTime: base)
         XCTAssertTrue(resetDetails.contains("Early reset"))

@@ -95,7 +95,7 @@ enum GLMCodingPlan {
         }
         if http.statusCode == 429 {
             return .init(status: unavailable("Quota requests limited", reason: .rateLimited),
-                         retryAt: ClaudeQuota.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+                         retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
         }
         if http.statusCode == 401 || http.statusCode == 403 {
             return .init(status: unavailable("Z.ai Coding Plan access denied", auth: .accessDenied))

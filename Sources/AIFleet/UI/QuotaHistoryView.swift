@@ -112,8 +112,7 @@ struct QuotaHistoryView: View {
                     : nil
                 let otherLimits = target.quotaWindows.filter { $0.id != target.primaryQuotaWindow?.id }
                 let quota = quotaData.map {
-                    QuotaHistoryDrawing(data: $0, calendar: calendar, range: range, otherLimits: otherLimits,
-                                        provider: target.provider)
+                    QuotaHistoryDrawing(data: $0, calendar: calendar, range: range, otherLimits: otherLimits)
                 }
                 let cycle: QuotaCycleChart? = if case .quota(let chart)? = quotaData { chart } else { nil }
                 VStack(alignment: .leading, spacing: stackSpacing) {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct ClaudeQuotaCredential {
@@ -134,26 +135,16 @@ enum ClaudeQuota {
         let limits: [Limit]?
     }
 
-    struct Result {
-        let status: ProviderStatus
-        var rateLimited = false
-        var retryAt: Date? = nil
+    typealias Result = QuotaFetchResult
+
+    static func requestKey(profile: ClaudeProfile, identity: ProviderAccountIdentity?, credential: ClaudeQuotaCredential) -> String {
+        // No raw tokens, emails, or organization IDs are stored as cache keys.
+        let source = profile.statusID + "\n" + (identity?.scope ?? "unknown") + "\n" + credential.accessToken
+        return SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     static func fetch(credential: ClaudeQuotaCredential, session: URLSession = liveSession) async -> ProviderStatus {
         await request(credential: credential, session: session).status
-    }
-
-    static func retryDate(_ value: String?, now: Date) -> Date? {
-        guard let value else { return nil }
-        if let seconds = TimeInterval(value.trimmingCharacters(in: .whitespaces)), seconds.isFinite, seconds >= 0 {
-            return now.addingTimeInterval(seconds)
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        return formatter.date(from: value)
     }
 
     static func request(credential: ClaudeQuotaCredential, session: URLSession = liveSession) async -> Result {
@@ -172,7 +163,7 @@ enum ClaudeQuota {
             case 403: return Result(status: unavailable("Signed in · quota access denied", reason: .accessDenied))
             case 429:
                 return Result(status: unavailable("Signed in · quota update paused", state: .ok, reason: .rateLimited), rateLimited: true,
-                              retryAt: retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+                              retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
             default: return Result(status: unavailable("Quota unavailable"))
             }
         } catch {

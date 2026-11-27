@@ -266,7 +266,6 @@ struct QuotaHistoryDrawing {
     }
 
     private let data: QuotaHistoryFigureData
-    private let provider: StatisticsProvider?
     private let hours: [Hour]
     fileprivate let drawsQuota: Bool
     private let calendar: Calendar
@@ -282,9 +281,8 @@ struct QuotaHistoryDrawing {
     let hasHourlySamples: Bool
 
     init(data: QuotaHistoryFigureData, calendar: Calendar = .current,
-         range: QuotaHistoryRange = .threeDays, otherLimits: [ProviderLimitWindow] = [], provider: StatisticsProvider? = nil) {
+         range: QuotaHistoryRange = .threeDays, otherLimits: [ProviderLimitWindow] = []) {
         self.data = data
-        self.provider = provider
         self.calendar = calendar
         self.otherLimits = otherLimits
         if case .quota(let quota) = data, let cycle = quota.cycleRange {
@@ -458,14 +456,17 @@ struct QuotaHistoryDrawing {
     }
 
     fileprivate func scope(for panel: QuotaHistoryPanel) -> String? {
-        if panel == .overview { return "per account" }
-        return drawsQuota ? provider?.title : "per vendor"
+        if panel == .overview {
+            if case .quota(let cycle) = data, cycle.period == .weekly { return nil }
+            return "per account"
+        }
+        return "per vendor"
     }
 
     fileprivate func heading(for panel: QuotaHistoryPanel) -> String {
         switch (panel, data) {
         case (.overview, .quota(let quota)):
-            return "\(quota.period.rawValue) Quota"
+            return quota.period == .weekly ? "Weekly Quota / Account" : "Monthly Quota"
         case (.overview, .currentQuota(let reading)):
             return reading.window.map { "\($0.quotaDisplayLabel) Quota" } ?? "Provider Quota"
         case (.overview, .unsupportedQuota): return "Provider Quota"
