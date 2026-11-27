@@ -12,6 +12,45 @@ enum TerminalApplication: String, CaseIterable {
         case .iTerm: return applicationByID("com.googlecode.iterm2")
         }
     }
+
+    private struct LaunchError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    @MainActor
+    func open(_ executable: URL, arguments: [String] = [], name: String, forceColor: Bool = false) async throws {
+        let workspace = NSWorkspace.shared
+        let files = FileManager.default
+        let command = files.temporaryDirectory.appendingPathComponent("AI Fleet-\(UUID().uuidString).command")
+        let script = Self.commandScript(executable, arguments: arguments, forceColor: forceColor)
+        let terminalName = self == .iTerm ? "iTerm2" : "the default terminal"
+        do {
+            try Data(script.utf8).write(to: command, options: .atomic)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
+            guard let terminal = resolve(defaultApplication: { workspace.urlForApplication(toOpen: command) },
+                applicationByID: workspace.urlForApplication(withBundleIdentifier:)) else {
+                throw LaunchError(message: "Could not find \(terminalName).")
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            _ = try await workspace.open([command], withApplicationAt: terminal, configuration: configuration)
+        } catch {
+            try? files.removeItem(at: command)
+            if let failure = error as? LaunchError { throw failure }
+            throw LaunchError(message: "\(name) could not open in \(terminalName).")
+        }
+    }
+
+    static func commandScript(_ executable: URL, arguments: [String], forceColor: Bool = false) -> String {
+        let invocation = ([executable.path] + arguments).map(ClaudeProfileLaunch.shellQuote).joined(separator: " ")
+        return """
+        #!/bin/sh
+        /bin/rm -f -- "$0"
+        cd "$HOME" || exit 1
+        \(forceColor ? "unset NO_COLOR\n" : "")exec \(invocation)
+        """ + "\n"
+    }
 }
 
 @MainActor
@@ -46,41 +85,12 @@ final class FleetIntegrations {
         switch integration {
         case .lens:
             guard let executable = integration.executable else { throw LaunchError(message: "Lens is not installed.") }
-            try await Self.openLens(executable, using: AppSettings.shared.terminalApplication)
+            try await AppSettings.shared.terminalApplication.open(executable, name: integration.rawValue, forceColor: true)
         case .grist:
             if !(await gristIsReady()) { try await startGrist() }
             guard NSWorkspace.shared.open(gristPage) else {
                 throw LaunchError(message: "The browser could not open Grist.")
             }
-        }
-    }
-
-    private static func openLens(_ executable: URL, using application: TerminalApplication) async throws {
-        let workspace = NSWorkspace.shared
-        let files = FileManager.default
-        let command = files.temporaryDirectory.appendingPathComponent("AI Fleet Lens-\(UUID().uuidString).command")
-        let path = executable.path.replacingOccurrences(of: "'", with: "'\\''")
-        let script = """
-        #!/bin/sh
-        /bin/rm -f -- "$0"
-        cd "$HOME" || exit 1
-        unset NO_COLOR
-        exec '\(path)'
-        """ + "\n"
-        do {
-            try Data(script.utf8).write(to: command, options: .atomic)
-            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
-            guard let terminal = application.resolve(defaultApplication: { workspace.urlForApplication(toOpen: command) },
-                applicationByID: workspace.urlForApplication(withBundleIdentifier:)) else {
-                throw LaunchError(message: "\(application == .iTerm ? "iTerm2" : "The default terminal") is not available.")
-            }
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = true
-            _ = try await workspace.open([command], withApplicationAt: terminal, configuration: configuration)
-        } catch {
-            try? files.removeItem(at: command)
-            if let failure = error as? LaunchError { throw failure }
-            throw LaunchError(message: "Lens could not open in \(application == .iTerm ? "iTerm2" : "the default terminal").")
         }
     }
 

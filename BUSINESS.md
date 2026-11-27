@@ -83,8 +83,9 @@ subscription charges.
   terminal integration, or the standard credential account before setup. Selection changes the launch preference; next-launch-only mode retains running
   sessions. Codex and Claude additionally support explicit stopping policies
   described in [Switch recovery](business/switch-recovery.md).
-  Shared credential replacement remains a guarded internal recovery path. Fleet
-  never creates terminals or agent sessions. Independent saved Codex logins retain their
+  Shared credential replacement remains a guarded internal recovery path.
+  Launch in Terminal opens the selected row's CLI in the configured terminal,
+  preserving the default account and running sessions. Independent saved Codex logins retain their
   own quota and normal colors. Signing into one does not switch running sessions
   or change their shared CLI authorization. Claude, Kimi, Qwen and Gemini use account-specific launch profiles under the
   [universal Switch contract](business/provider-switching.md); native browser login

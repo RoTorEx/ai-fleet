@@ -733,7 +733,7 @@ struct ProviderLimitRow: View {
             || accounts.signingInProviderID != nil || codexProfiles.authenticatingID != nil
     }
 
-    /// Native menu below the name: email, (plan), separator, Sign in or Sign out, then Switch to.
+    /// The native menu acts on the provider and account from this row.
     private func showActions() {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
@@ -799,6 +799,13 @@ struct ProviderLimitRow: View {
             }
         }
         if !entry.isSetup {
+            if AccountTerminalLaunch.supports(status.providerID) {
+                let canLaunch = !busy && status.authentication == .signedIn && !SwitchCoordinator.shared.active.contains(status.providerID)
+                    && (entry.usesAccountLogin || (try? providerLaunch.terminalProfile(for: entry.account, providerID: status.providerID)) != nil)
+                items.append(.init(title: "Launch in Terminal", enabled: canLaunch) {
+                    Task { await providerLaunch.launchInTerminal(accountID: entry.account.id, connection: entry.connection) }
+                })
+            }
             items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing && !SwitchCoordinator.shared.active.contains(status.providerID)) {
                 if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
             })

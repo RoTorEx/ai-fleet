@@ -64,6 +64,54 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertThrowsError(try ProviderTerminalLaunch.prepare(badHome, home: root))
     }
 
+    @MainActor
+    func testExplicitClaudeLaunchChecksTheChosenAccountWhileKeepingTheNativeDefault() throws {
+        let home = try root(), suite = "explicit-claude-launch-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let native = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
+                                           email: "native@example.test", native: true)
+        let saved = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
+            email: "saved@example.test", native: false, credentialHomeID: UUID().uuidString)
+        defaults.set(try JSONEncoder().encode([saved]), forKey: ProviderTerminalLaunch.defaultsKey)
+        let store = ProviderLaunchStore(defaults: defaults, home: home)
+        let bin = home.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let executable = bin.appendingPathComponent("claude")
+        try """
+        #!/bin/sh
+        [ "$1 $2" = "auth status" ] || exit 1
+        if [ -z "$CLAUDE_CONFIG_DIR" ]; then
+            printf '%s\\n' '{"loggedIn":true,"email":"native@example.test"}'
+        else
+            printf '%s\\n' '{"loggedIn":true,"email":"saved@example.test","orgId":"saved-org"}'
+        fi
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let shell = ["PATH": bin.path + ":/usr/bin:/bin"]
+        try ProviderTerminalLaunch.choose(native, home: home, application: home, environment: shell)
+        let account = FleetAccount(id: saved.accountID, badgeIndex: 1, name: "Saved", email: saved.email, connections: [.global("claude")])
+        let target = try store.terminalProfile(for: account, providerID: "claude")
+        let overrides = shell.merging(["CLAUDE_CONFIG_DIR": "/other/home", "ANTHROPIC_API_KEY": "other-login"]) { _, override in override }
+        let plan = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: overrides,
+                                                   explicitProfile: target)
+        XCTAssertEqual(plan.environment["CLAUDE_CONFIG_DIR"], try ProviderTerminalLaunch.directory(saved, home: home).path)
+        XCTAssertNil(plan.environment["ANTHROPIC_API_KEY"])
+        try ProviderTerminalLaunch.validateClaudeLogin(plan, expected: .init(email: saved.email, organizationID: "saved-org"))
+        XCTAssertThrowsError(try ProviderTerminalLaunch.validateClaudeLogin(plan,
+            expected: .init(email: saved.email, organizationID: "other-org")))
+        XCTAssertEqual(try ProviderTerminalLaunch.read("claude", home: home), native)
+        XCTAssertTrue(store.selected.isEmpty)
+
+        let nativeAccount = FleetAccount(id: native.accountID, badgeIndex: 0, name: "Native", email: native.email,
+                                        connections: [.global("claude")])
+        let nativeTarget = try store.terminalProfile(for: nativeAccount, providerID: "claude")
+        let nativePlan = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: overrides,
+                                                         explicitProfile: nativeTarget)
+        XCTAssertNil(nativePlan.environment["CLAUDE_CONFIG_DIR"])
+        try ProviderTerminalLaunch.validateClaudeLogin(nativePlan, expected: nil)
+    }
+
     func testSwitchForEveryProviderAffectsOnlyNextInvocationAndPreservesExistingProcess() throws {
         let root = try root()
         let bin = root.appendingPathComponent("native-bin")

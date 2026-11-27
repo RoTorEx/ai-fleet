@@ -8,6 +8,9 @@ struct AIFleetApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
+        if CommandLine.arguments.dropFirst().first == AccountTerminalLaunch.option {
+            AccountTerminalLaunch.run(Array(CommandLine.arguments.dropFirst(2)))
+        }
         if CommandLine.arguments.dropFirst().first == "--fleet-provider" {
             let args = Array(CommandLine.arguments.dropFirst(2))
             guard let provider = args.first, ProviderTerminalLaunch.providers.contains(provider) else { exit(1) }

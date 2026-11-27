@@ -238,7 +238,11 @@ Under **Options → Integrations**, Lens opens in the terminal selected in
 **iTerm2**. Grist opens in the default browser. Fleet can start an installed Grist on its default
 loopback port when it is closed.
 
-**Options → Statistics** (⌘S) has Token Spend and Quota & Usage tabs below the shared
+Click a connected provider's row and choose **Launch in Terminal** to start its
+CLI under that account. The action uses the same terminal setting and keeps the
+default account for future commands.
+
+**Options → Statistics** has Token Spend and Quota & Usage tabs below the shared
 provider filters and `7d`, `30d`, `90d`, and all-time ranges. Option-click a chip
 to see one provider. Token Spend includes summary cards, By provider with each
 provider's share of selected tokens, Models, Days and Activity. Kimi reads `wire.jsonl`
