@@ -79,10 +79,6 @@ struct AIFleetMenuView: View {
                         Rectangle().fill(FleetPalette.divider).frame(height: 1)
                     }
                     LegendSection()
-                    if !accountSummaries.isEmpty {
-                        Rectangle().fill(FleetPalette.divider).frame(height: 1)
-                        AccountsLegendSection(accounts: accountSummaries)
-                    }
                 }
                     .frame(maxWidth: 330, alignment: .leading)
                     .padding(12)
@@ -133,24 +129,6 @@ struct AIFleetMenuView: View {
         menuConnectionMark(entry, lowestID: lowestConnectionID)
     }
 
-    /// Saved accounts by badge with their email and each provider's plan.
-    private var accountSummaries: [AccountsLegendSection.Account] {
-        var order: [String] = []
-        var byID: [String: AccountsLegendSection.Account] = [:]
-        for entry in connections where !entry.isSetup && !entry.account.badge.isEmpty {
-            let id = entry.account.id
-            if byID[id] == nil {
-                order.append(id)
-                let email = entry.status.account?.email ?? entry.account.email
-                byID[id] = .init(badge: entry.account.badge, email: email, providers: [])
-            }
-            let plan = entry.status.account?.planLabel
-            byID[id]?.providers.append(plan.map { "\(entry.status.name) (\($0))" } ?? entry.status.name)
-        }
-        // Badges are Greek letters, so code-point order is alphabetical: α, β, γ, δ…
-        return order.compactMap { byID[$0] }.sorted { $0.badge < $1.badge }
-    }
-
     /// ⓘ glows vermilion for errors and amber for warnings; info-only notes keep it still.
     private var attentionColor: Color? {
         switch MenuStatusNote.attention(in: statusNotes) {
@@ -192,11 +170,13 @@ struct AIFleetMenuView: View {
                     Text(detail).font(.system(size: 11))
                         .foregroundColor(operationStatus.failed ? FleetPalette.warning : FleetPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if codexProfiles.authenticatingID != nil || accounts.codexSigningIn || accounts.signingInProviderID == "antigravity" {
+                    if codexProfiles.authenticatingID != nil || accounts.codexSigningIn
+                        || accounts.signingInProviderID != nil || providerLaunch.signingIn != nil {
                         Button("Cancel") {
                             if codexProfiles.authenticatingID != nil { codexProfiles.cancelAuthentication() }
                             else if accounts.codexSigningIn { accounts.cancelCodexSignIn() }
-                            else { accounts.cancelAntigravitySignIn() }
+                            else if accounts.signingInProviderID != nil { accounts.cancelProviderSignIn() }
+                            else { providerLaunch.cancelSignIn() }
                         }
                         .buttonStyle(.link).font(.system(size: 11))
                     }
@@ -289,6 +269,10 @@ struct AIFleetMenuView: View {
             signing = "Signing out \(ProviderCatalog.definition(for: provider)?.name ?? provider)…"
         } else if let provider = accounts.signingInProviderID {
             signing = "Signing in \(ProviderCatalog.definition(for: provider)?.name ?? provider)…"
+        } else if let pending = providerLaunch.signingIn {
+            let name = ProviderCatalog.definition(for: pending.providerID)?.name ?? pending.providerID
+            let badge = accounts.accounts.first { $0.id == pending.accountID }?.badge
+            signing = "Signing in \(name)\(badge.map { " (\($0))" } ?? "")…"
         } else {
             signing = accounts.codexSigningIn ? "Signing in Codex…" : nil
         }
@@ -1138,34 +1122,25 @@ struct LegendSection: View {
     }
 }
 
-struct AccountsLegendSection: View {
-    struct Account: Hashable {
-        let badge: String
-        let email: String
-        var providers: [String]
-    }
-    let accounts: [Account]
+struct MenuIconButton<Icon: View>: View {
+    let width: CGFloat
+    let height: CGFloat
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    @State private var isHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Accounts")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(FleetPalette.label)
-            ForEach(accounts, id: \.self) { account in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(account.badge).fontWeight(.semibold)
-                        Text(account.email.isEmpty ? "email unknown" : account.email)
-                            .foregroundColor(account.email.isEmpty ? FleetPalette.muted : FleetPalette.value)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    ForEach(account.providers, id: \.self) { provider in
-                        Text("• " + provider).foregroundColor(FleetPalette.muted).padding(.leading, 14)
-                    }
-                }
-            }
+        Button(action: action) {
+            icon()
+                .frame(width: width, height: height)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(isHovered ? 0.10 : 0))
+                )
+                .contentShape(Rectangle())
         }
-        .font(.system(size: 10.5, weight: .medium))
+        .buttonStyle(PlainButtonStyle())
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -1174,22 +1149,11 @@ struct HeaderIconButton: View {
     let help: String
     var spinning = false
     let action: () -> Void
-    @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            icon
-                .frame(width: 22, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.10 : 0))
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PlainButtonStyle())
-        .help(help)
-        .accessibilityLabel(help)
-        .onHover { isHovered = $0 }
+        MenuIconButton(width: 22, height: 22, action: action) { icon }
+            .help(help)
+            .accessibilityLabel(help)
     }
 
     @ViewBuilder private var icon: some View {

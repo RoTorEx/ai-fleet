@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import AIFleet
@@ -38,6 +39,61 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: credentials), "existing native login")
         XCTAssertTrue(store.selected.isEmpty, "Sign in must not select the account for new commands")
         XCTAssertEqual(ProviderLaunchStore(defaults: defaults, home: root).profile("kimi", accountID: account.id), profile)
+    }
+
+    @MainActor
+    func testCancellingClaudeSignInReapsItsProcessAndKeepsTheSavedProfile() async throws {
+        let root = try root(), suite = "cancel-claude-login-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Saved",
+                                   email: "fixture@example.test", connections: [.global("claude")])
+        let saved = ProviderLaunchProfile(providerID: "claude", accountID: account.id, email: account.email,
+                                          native: false, credentialHomeID: UUID().uuidString)
+        defaults.set(try JSONEncoder().encode([saved]), forKey: ProviderTerminalLaunch.defaultsKey)
+        defaults.set(["claude": account.id], forKey: "terminal.providerSelections")
+        let store = ProviderLaunchStore(defaults: defaults, home: root)
+        defer { store.cancelSignIn() }
+        let executable = root.appendingPathComponent("fixture-claude")
+        try """
+        #!/bin/sh
+        test "$1 $2" = 'auth login' || exit 2
+        trap '' TERM
+        printf '%s\\n' "$$" > "$CLAUDE_CONFIG_DIR/login-pid"
+        exec /bin/sleep 30
+
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        store.signIn(account, providerID: "claude", executable: executable)
+        XCTAssertEqual(store.signingIn, .init(accountID: account.id, providerID: "claude"))
+        var pending = saved
+        pending.credentialHomeID = try XCTUnwrap(defaults.string(forKey: "accounts.pendingClaude.\(account.id)"))
+        let pidFile = try ProviderTerminalLaunch.directory(pending, home: root).appendingPathComponent("login-pid")
+        let startDeadline = Date().addingTimeInterval(5)
+        var observedPID: Int32?
+        while observedPID == nil, Date() < startDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            observedPID = (try? String(contentsOf: pidFile)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        let pid = try XCTUnwrap(observedPID)
+        store.cancelSignIn()
+        let cancelDeadline = Date().addingTimeInterval(3)
+        while store.busy, Date() < cancelDeadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(store.busy)
+        XCTAssertNil(store.signingIn)
+        XCTAssertFalse(store.messageIsError)
+        XCTAssertEqual(kill(pid, 0), -1, "The owned CLI must exit even when it ignores SIGTERM")
+        XCTAssertEqual(store.profile("claude", accountID: account.id), saved)
+        XCTAssertEqual(store.selected["claude"], account.id)
+
+        store.signIn(account, providerID: "claude", executable: executable)
+        XCTAssertEqual(store.signingIn, .init(accountID: account.id, providerID: "claude"))
+        store.cancelSignIn()
+        let retryDeadline = Date().addingTimeInterval(3)
+        while store.busy, Date() < retryDeadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(store.busy)
+        XCTAssertEqual(try String(contentsOf: pidFile).trimmingCharacters(in: .whitespacesAndNewlines), String(pid),
+                       "Cancelling before the retry starts must skip the native command")
     }
 
     func testReservedDefaultProfilesCanLaunchButArbitraryIdentifiersRemainRejected() throws {
