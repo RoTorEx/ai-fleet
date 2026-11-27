@@ -66,6 +66,8 @@ final class FleetMenuPanel: NSPanel {
 
     let hostingView: NSView
     private var glassView: NSView?
+    private var trackingActionMenu = false
+    private var pendingOutsideDismissal: (() -> Void)?
 
     init(content: NSView) {
         hostingView = content
@@ -114,6 +116,30 @@ final class FleetMenuPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    func popUpActionMenu(_ menu: NSMenu, below frame: CGRect) {
+        trackingActionMenu = true
+        let selected: Bool
+        if frame.isEmpty {
+            selected = menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        } else {
+            let y = hostingView.isFlipped ? frame.maxY + 3 : hostingView.bounds.height - frame.maxY - 3
+            selected = menu.popUp(positioning: nil, at: NSPoint(x: frame.minX, y: y), in: hostingView)
+        }
+        trackingActionMenu = false
+        let dismiss = pendingOutsideDismissal
+        pendingOutsideDismissal = nil
+        if !selected { dismiss?() }
+    }
+
+    func handleOutsideClick(dismiss: @escaping () -> Void) {
+        if trackingActionMenu {
+            // A native menu item can be outside the panel. Let tracking resolve the click first.
+            pendingOutsideDismissal = dismiss
+        } else {
+            dismiss()
+        }
+    }
 
     func layout(contentSize: NSSize, below anchor: NSRect, in visibleFrame: NSRect) {
         setFrame(Self.frame(contentSize: contentSize, below: anchor, in: visibleFrame), display: true)
@@ -418,11 +444,9 @@ final class StatusBarController: NSObject {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, AppSettings.shared.menuClosesOnOutsideClick,
-                      !self.isMouseOverStatusButton else { return }
-                self.dismissOnOutsideClick()
-            }
+            guard let self, AppSettings.shared.menuClosesOnOutsideClick,
+                  NSApplication.shared.modalWindow == nil, !self.isMouseOverStatusButton else { return }
+            self.dismissOnOutsideClick()
         }
 
         localEventMonitor = NSEvent.addLocalMonitorForEvents(
@@ -502,8 +526,11 @@ final class StatusBarController: NSObject {
     }
 
     private func dismissOnOutsideClick() {
-        lastOutsideDismissal = Date()
-        closePanel()
+        panel.handleOutsideClick { [weak self] in
+            guard let self else { return }
+            self.lastOutsideDismissal = Date()
+            self.closePanel()
+        }
     }
 
     /// Screen-space check: status-item clicks may arrive with a window the

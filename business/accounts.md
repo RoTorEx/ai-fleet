@@ -136,9 +136,11 @@ second click on the name closes it. The menu lists the email, then the plan in
 parentheses, a separator, Sign in or Sign out, then Switch to (Set up connection
 for setup rows).
 Remove… follows Switch in the provider-name menu (and remains available when
-Switch is hidden). It asks for confirmation and removes only that provider link
-through the same scoped disconnect flow as Settings. It preserves credentials,
-history and running sessions. An explicitly removed native link stays removed
+Switch is hidden). The native menu can extend below the Providers panel. Choosing
+Remove… opens a confirmation above the panel, which stays open after Cancel or
+Remove. Confirming removes only that provider link through the same scoped
+disconnect flow as Settings. It preserves credentials, history and running
+sessions. An explicitly removed native link stays removed
 across refresh and restart; an explicit native import or reconnect restores it.
 Removing the last saved connection leaves a setup row for an enabled provider.
 Every Providers row shows its account scope in parentheses. The setup row shows

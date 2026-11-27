@@ -43,6 +43,58 @@ final class MenuContractTests: XCTestCase {
     }
 
     @MainActor
+    func testNativeActionMenuResolvesOutsideClicksBeforeClosingProviders() {
+        let panel = FleetMenuPanel(content: NSView())
+        let row = CGRect(x: 24, y: 260, width: 100, height: 14)
+        var dismissals = 0
+        for selected in [true, false] {
+            let menu = ActionMenuTrackingFixture {
+                panel.handleOutsideClick { dismissals += 1 }
+                XCTAssertEqual(dismissals, 0, "The click may be over a native menu command")
+                return selected
+            }
+            panel.popUpActionMenu(menu, below: row)
+            XCTAssertEqual(dismissals, selected ? 0 : 1)
+        }
+        panel.handleOutsideClick { dismissals += 1 }
+        XCTAssertEqual(dismissals, 2, "Regular outside clicks still close the panel")
+    }
+
+    @MainActor
+    func testProviderRemovalConfirmationIsAboveThePanelAndRequiresRemove() throws {
+        let app = NSApplication.shared
+        let panel = FleetMenuPanel(content: NSView())
+        panel.setFrame(CGRect(x: 100, y: 100, width: 354, height: 300), display: false)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+
+        for (title, confirmed) in [("Cancel", false), ("Remove", true)] {
+            let click = Timer(timeInterval: 0.1, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    func button(in view: NSView) -> NSButton? {
+                        if let button = view as? NSButton, button.title == title { return button }
+                        return view.subviews.lazy.compactMap(button(in:)).first
+                    }
+                    guard let window = app.modalWindow, let content = window.contentView,
+                          let response = button(in: content) else {
+                        XCTFail("Provider removal must present a native confirmation with \(title)")
+                        app.abortModal()
+                        return
+                    }
+                    XCTAssertTrue(window.isVisible)
+                    XCTAssertGreaterThan(window.level.rawValue, panel.level.rawValue)
+                    response.performClick(nil)
+                }
+            }
+            RunLoop.main.add(click, forMode: .modalPanel)
+            XCTAssertEqual(confirmProviderRemoval("Claude", badge: "β"), confirmed)
+            click.invalidate()
+            XCTAssertTrue(panel.isVisible)
+        }
+    }
+
+    @MainActor
     func testMarksUseProviderNameMetricsWithoutIncreasingLineHeight() {
         let reference = NSHostingView(rootView: Text("Codex").font(.system(size: 12, weight: .medium)))
         let expected = reference.fittingSize.height
@@ -171,6 +223,21 @@ final class MenuContractTests: XCTestCase {
         let mapped = ProviderConnection.global("claude").status(from: status).withAccount(nil)
         XCTAssertEqual(mapped.quotaFailureReason, .rateLimited)
         XCTAssertEqual(MenuConnectionState(status: mapped).detail, "Quota requests limited")
+    }
+}
+
+private final class ActionMenuTrackingFixture: NSMenu {
+    let track: () -> Bool
+
+    init(track: @escaping () -> Bool) {
+        self.track = track
+        super.init(title: "Provider actions")
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool {
+        track()
     }
 }
 
