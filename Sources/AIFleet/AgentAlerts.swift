@@ -71,7 +71,7 @@ struct AgentAlert: Identifiable, Equatable {
 
     /// Captured text as a dialogue, each turn its own paragraph. A finished reply answers a
     /// request, so both are shown; a question, blocker or approval is the agent speaking alone.
-    /// Empty for providers without a transcript.
+    /// Empty when neither the provider nor its linked pane supplied dialogue.
     var lines: [String] {
         let request = reason == .replyReady ? clipped(session.request, limit: Self.requestLimit) : nil
         let reply = clipped(session.answer, limit: request == nil ? Self.replyLimit : Self.dialogueReplyLimit)

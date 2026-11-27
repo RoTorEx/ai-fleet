@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show captured Kimi requests and replies in the shared agent notification format.
+
 ## [1.7.8] - 2026-11-27
 
 - Launch a signed-in provider directly from its row in the menu. Use that account and the selected terminal for this launch while keeping the default account and running sessions.

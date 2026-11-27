@@ -75,11 +75,19 @@ final class AgentSessionsTests: XCTestCase {
 
     private func alert(_ reason: AgentNotificationReason, title: String = "⠂ Fix sign-in (codex)", tab: String? = "Authentication",
                        pane: Int = 0, text: String = "", namedWindow: Bool = false,
-                       project: String = "/work/Thira") throws -> AgentAlert {
+                       project: String = "/work/Thira", provider: String = "codex") throws -> AgentAlert {
         let tabField = tab.map { #""tab":"\#($0)","# } ?? ""
-        let row = #"{"id":"7-10","provider":"codex","project":"\#(project)","title":"\#(title)","state":"Opened","explanation":"",\#(text)"location":{"id":"pane","window":"Work","window_named":\#(namedWindow),\#(tabField)"tab_index":2,"pane_index":\#(pane)}}"#
+        let row = #"{"id":"7-10","provider":"\#(provider)","project":"\#(project)","title":"\#(title)","state":"Opened","explanation":"",\#(text)"location":{"id":"pane","window":"Work","window_named":\#(namedWindow),\#(tabField)"tab_index":2,"pane_index":\#(pane)}}"#
         let session = try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))
         return AgentAlert(id: "a", session: session, reason: reason, date: Date())
+    }
+
+    func testKimiReplyUsesTheSharedDialogueAndMessageVisibilitySetting() throws {
+        let done = try alert(.replyReady, title: "Review (kimi)", text: #""request":"Review the report","answer":"The report is ready.","#,
+                             namedWindow: true, provider: "kimi")
+        XCTAssertEqual(done.text(showText: true), FleetNotificationText(title: "✅ Kimi · Thira", subtitle: "Review",
+            body: "👤: Review the report\n\n🤖: The report is ready.\n\nWork — tab 3"))
+        XCTAssertEqual(done.text(showText: false).body, "Work — tab 3")
     }
 
     func testAlertLeadsWithGlyphAndProviderThenNamesTheSessionAndEndsWithThePlace() throws {

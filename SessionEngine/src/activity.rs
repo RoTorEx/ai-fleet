@@ -35,9 +35,8 @@ pub struct Observation {
     pub settling: bool,
 }
 impl Observation {
-    /// Kimi has no transcript: its visible response is the reply evidence, and a provider error
-    /// closing it is a blocker. Whether its status row vanishes between steps is unverified, so
-    /// one idle sample alone does not end the turn.
+    /// Kimi uses the linked pane's visible response as reply evidence. A provider error is a
+    /// blocker. One idle sample alone does not end the turn.
     fn kimi(text: &str) -> Self {
         let screen = content::kimi(text);
         let state = match screen.state {
@@ -54,10 +53,10 @@ impl Observation {
             } else {
                 Attention::None
             },
-            request: None,
+            request: screen.request,
             model: None,
             reasoning: None,
-            last_message: screen.error,
+            last_message: screen.error.or(screen.reply),
             settling: true,
         }
     }
@@ -249,6 +248,10 @@ impl Progress {
         };
         let now = SystemTime::now();
         if let Some(o) = observation {
+            if o.settling && o.state == State::Working && !self.working {
+                self.request = None;
+                self.requested_at = None;
+            }
             if !self.native_metadata
                 && self.observed
                 && (self
@@ -488,6 +491,35 @@ mod tests {
             p.last_message.as_deref(),
             Some("Error: [provider.api_error] 429 You've reached your 5-hour usage limit.")
         );
+    }
+
+    #[test]
+    fn kimi_finished_turn_keeps_its_own_request_when_the_prompt_scrolls_off() {
+        let observe = |p: &mut Progress, body| {
+            let screen = format!(
+                "{body}\n╭──────────────────╮\n╰──────────────────╯\nauto K2.8 thinking: high"
+            );
+            p.observe(
+                Some(&Observation::parse(&screen, process::Provider::Kimi)),
+                false,
+            );
+        };
+        let mut progress = Progress::default();
+        observe(&mut progress, "❯ Review the report\n🌖 Working");
+        for _ in 0..2 {
+            observe(&mut progress, "● The report is ready.\n Worked for 3s");
+        }
+        assert_eq!(progress.label(), "New reply");
+        assert_eq!(progress.request.as_deref(), Some("Review the report"));
+        assert_eq!(progress.text(), Some("The report is ready."));
+
+        observe(&mut progress, "🌖 Working");
+        for _ in 0..2 {
+            observe(&mut progress, "● The changes are verified.\n Worked for 8s");
+        }
+        assert_eq!(progress.label(), "New reply");
+        assert_eq!(progress.request, None);
+        assert_eq!(progress.text(), Some("The changes are verified."));
     }
     #[test]
     fn transcript_reply_counts_when_its_marker_is_above_the_sampled_rows() {
