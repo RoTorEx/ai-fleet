@@ -31,17 +31,17 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertFalse(reading.isStale)
         let drawing = QuotaHistoryDrawing(data: data, otherLimits: [session])
         let summary = drawing.headerReadout(for: .overview, colorScheme: .dark)
-        XCTAssertEqual(summary.leading.map(\.text), ["Monthly 74.0% used"])
-        XCTAssertEqual(summary.fiveHour?.text, "5h 0.0% used")
+        XCTAssertEqual(summary.leading.map(\.text), ["Monthly 74% used"])
+        XCTAssertEqual(summary.fiveHour?.text, "5h 0% used")
         XCTAssertEqual(drawing.accessibilityDetails(for: .overview, selectedTime: nil), "Monthly Quota")
-        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: base).hasSuffix(". 74.0% used"))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: base).hasSuffix(". 74% used"))
         XCTAssertTrue(drawing.accessibilityDetails(for: .hourly, selectedTime: nil).contains("Hourly history unavailable"))
 
         let shortOnly = QuotaHistoryDrawing(data: .currentQuota(QuotaLimitReading(
             window: session, measuredAt: base, now: base, markedStale: false)))
         let shortSummary = shortOnly.headerReadout(for: .overview, colorScheme: .dark)
         XCTAssertTrue(shortSummary.leading.isEmpty)
-        XCTAssertEqual(shortSummary.fiveHour?.text, "5h 0.0% used")
+        XCTAssertEqual(shortSummary.fiveHour?.text, "5h 0% used")
     }
 
     func testScopeAndTimestampKeepAccountsAndModelCapsIndependent() throws {
@@ -146,10 +146,10 @@ final class QuotaHistoryTests: XCTestCase {
                 return QuotaHistoryDrawing(data: data, otherLimits: [short]).headerReadout(for: .overview, colorScheme: .dark)
             }
             let active = summary(at: base)
-            XCTAssertEqual(active.leading.map(\.text), ["7d 82.0% used"])
-            XCTAssertEqual(active.fiveHour?.text, "5h 5.0% used")
+            XCTAssertEqual(active.leading.map(\.text), ["7d 82% used"])
+            XCTAssertEqual(active.fiveHour?.text, "5h 5% used")
             XCTAssertEqual(active.fiveHour?.help, "Resets \(chartTimestamp(shortReset, calendar: .current))")
-            XCTAssertEqual(summary(at: shortReset).fiveHour?.text, "5h 5.0% used (last reading)")
+            XCTAssertEqual(summary(at: shortReset).fiveHour?.text, "5h 5% used (last reading)")
             XCTAssertNil(summary(at: base, displayedReset: oldReset).fiveHour)
         }
     }
@@ -185,7 +185,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(prior.sustainablePerHour, live.sustainablePerHour)
         let drawing = QuotaHistoryDrawing(data: .quota(prior))
         XCTAssertEqual(drawing.accessibilityDetails(for: .overview, selectedTime: nil), "Weekly Quota / Account")
-        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: oldTime).contains(". 89.0% used."))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: oldTime).contains(". 89% used."))
         let resetDetails = drawing.accessibilityDetails(for: .overview, selectedTime: base)
         XCTAssertTrue(resetDetails.contains("Early reset"))
         XCTAssertTrue(resetDetails.contains("Scheduled reset"))
@@ -383,8 +383,8 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(atReset.map { $0.used }, chart.forecasts.map(\.atReset))
         let drawing = QuotaHistoryDrawing(data: .quota(chart))
         let readout = drawing.accessibilityDetails(for: .overview, selectedTime: base.addingTimeInterval(20 * hour))
-        XCTAssertTrue(readout.contains("Window average 52.3% projected"))
-        XCTAssertTrue(readout.contains("Trailing 24h 53.8% projected"))
+        XCTAssertTrue(readout.contains("Window average 52.35% projected"))
+        XCTAssertTrue(readout.contains("Trailing 24h 53.83% projected"))
         XCTAssertEqual(try XCTUnwrap(chart.sustainablePerHour), 57.0 / 76, accuracy: 1e-8)
         let stale = QuotaCycleChart(report: current, window: current.limits[0], history: history, now: base.addingTimeInterval(hour))
         XCTAssertEqual(stale.pace.state, .stale)
@@ -641,27 +641,32 @@ final class QuotaHistoryTests: XCTestCase {
         let now = try XCTUnwrap(latest.fetchedAt)
         let chart = QuotaCycleChart(report: latest, window: latest.limits[0], history: decoded, now: now)
         XCTAssertEqual(decoded, history)
-        XCTAssertEqual(chart.measuredUse(at: base.addingTimeInterval(hour / 2)), 36.25)
+        let middle = base.addingTimeInterval(hour / 2)
+        XCTAssertEqual(chart.measuredUse(at: middle), 36.25)
         let drawing = QuotaHistoryDrawing(data: .quota(chart))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: base).contains("36% used"))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: middle).contains("36.25% used"))
         XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: now).contains("36.5% used"))
         XCTAssertTrue(drawing.accessibilityDetails(for: .hourly, selectedTime: base).contains("0.5% of weekly quota"))
+        XCTAssertEqual(quotaPercent(36.257), "36.26%")
+        XCTAssertEqual(quotaPercent(0.004), "<0.01%")
     }
 
     func testSavedWholePercentStillDecodesAndNearFullDoesNotLookExhausted() throws {
         struct LegacyObservation: Decodable { let used: Int }
         let old = try JSONDecoder().decode(QuotaObservation.self, from: Data(#"{"time":100,"reset":200,"used":36}"#.utf8))
         XCTAssertEqual(old.used, 36)
-        let almostFull = QuotaObservation(time: old.time, reset: old.reset, used: 99.96)
+        let almostFull = QuotaObservation(time: old.time, reset: old.reset, used: 99.996)
         let encoded = try JSONEncoder().encode(almostFull)
         _ = try JSONDecoder().decode(LegacyObservation.self, from: encoded)
-        XCTAssertEqual(try JSONDecoder().decode(QuotaObservation.self, from: encoded).used, 99.96)
+        XCTAssertEqual(try JSONDecoder().decode(QuotaObservation.self, from: encoded).used, 99.996)
 
         let reset = base.addingTimeInterval(5 * QuotaPace.daySeconds)
         let measured = report("a", at: base, reset: reset, used: almostFull.used)
         let chart = QuotaCycleChart(report: measured, window: measured.limits[0], history: QuotaHistory(), now: base)
         XCTAssertTrue(chart.limitCrossings.isEmpty)
         XCTAssertTrue(QuotaHistoryDrawing(data: .quota(chart))
-            .accessibilityDetails(for: .overview, selectedTime: base).contains(">99.9% used"))
+            .accessibilityDetails(for: .overview, selectedTime: base).contains(">99.99% used"))
     }
 
     func testHourlyQuotaStatisticsUseCompleteHoursIncludingZero() {
@@ -686,10 +691,10 @@ final class QuotaHistoryTests: XCTestCase {
         let drawing = QuotaHistoryDrawing(data: .quota(chart))
         let cursor = base.addingTimeInterval(175 * 60)
         let readout = drawing.accessibilityDetails(for: .hourly, selectedTime: cursor)
-        XCTAssertTrue(readout.hasSuffix(". 3.0% of weekly quota"))
-        XCTAssertTrue(drawing.headerMetrics(for: .hourly).map(\.label).starts(with: ["Average 4.0%", "Median 3.0%"]))
+        XCTAssertTrue(readout.hasSuffix(". 3% of weekly quota"))
+        XCTAssertTrue(drawing.headerMetrics(for: .hourly).map(\.label).starts(with: ["Average 4%", "Median 3%"]))
         let partial = drawing.accessibilityDetails(for: .hourly, selectedTime: now)
-        XCTAssertTrue(partial.contains("14.0% of weekly quota (partial hour)"))
+        XCTAssertTrue(partial.contains("14% of weekly quota (partial hour)"))
     }
 
     func testCompactChartsKeepTheCapAndDrawTheMeasuredHour() throws {
@@ -743,7 +748,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(sharedTime, base.addingTimeInterval(-2 * hour))
         let timestamp = chartHour(sharedTime, calendar: .current)
         XCTAssertTrue(figure.accessibilityDetails(for: .hourly, selectedTime: sharedTime)
-            .hasPrefix(timestamp + ". 3.0% of weekly quota"))
+            .hasPrefix(timestamp + ". 3% of weekly quota"))
         let bucket = try XCTUnwrap(Calendar.current.dateInterval(of: .hour, for: sharedTime)?.start)
         var snapshot = UsageAnalyticsSnapshot.empty
         snapshot.statisticsRevision = UsageAnalyticsSnapshot.currentRevision
@@ -761,7 +766,7 @@ final class QuotaHistoryTests: XCTestCase {
         let actualX = 44 + 416 * (1 - 123.0 / 168)
         let selected = try XCTUnwrap(figure.selection(at: CGPoint(x: actualX, y: CGFloat(46 + weeklyShift)),
                                                        in: overview, panel: .overview))
-        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: selected).contains("56.0% used"))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: selected).contains("56% used"))
         XCTAssertNil(chart.measuredUse(at: base.addingTimeInterval(hour)))
         XCTAssertEqual(chart.projections(at: base.addingTimeInterval(hour)).map { $0.period }, [.window])
 
@@ -1027,8 +1032,8 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertGreaterThan(stepPixel, red(at: column + 4, y: 132) + 50)
         let before = drawing.accessibilityDetails(for: .overview, selectedTime: secondDay.addingTimeInterval(-1))
         let after = drawing.accessibilityDetails(for: .overview, selectedTime: secondDay)
-        XCTAssertTrue(before.contains("Pacing plan 14.3%"))
-        XCTAssertTrue(after.contains("Pacing plan 28.6%"))
+        XCTAssertTrue(before.contains("Pacing plan 14.29%"))
+        XCTAssertTrue(after.contains("Pacing plan 28.57%"))
     }
 
     func testWeeklyGapsShowTheLastReadingAndJoinUnchangedReadings() throws {
@@ -1054,11 +1059,11 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertFalse(figure.hasHourlySamples)
         let gapDetail = figure.accessibilityDetails(for: .overview, selectedTime: changedGap)
         XCTAssertTrue(gapDetail.contains("Change between readings"))
-        XCTAssertTrue(gapDetail.contains("60.0% used · \(chartTimestamp(base, calendar: .current))"))
-        XCTAssertTrue(gapDetail.contains("65.0% used · \(chartTimestamp(base.addingTimeInterval(hour), calendar: .current))"))
+        XCTAssertTrue(gapDetail.contains("60% used · \(chartTimestamp(base, calendar: .current))"))
+        XCTAssertTrue(gapDetail.contains("65% used · \(chartTimestamp(base.addingTimeInterval(hour), calendar: .current))"))
         XCTAssertEqual(chart.hoverTime(near: changedGap), changedGap)
-        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: unchangedGap).contains(". 65.0% used."))
-        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: now).contains("Last reading 65.0% used"))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: unchangedGap).contains(". 65% used."))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: now).contains("Last reading 65% used"))
         let future = figure.accessibilityDetails(for: .overview, selectedTime: now.addingTimeInterval(hour))
         XCTAssertTrue(future.contains("Window average"))
         XCTAssertFalse(future.contains("No quota sample"))
@@ -1133,7 +1138,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertNil(resetHour.percentagePoints)
         XCTAssertEqual(resetHour.partialPercentagePoints, 8)
         let readout = QuotaHistoryDrawing(data: .quota(chart)).accessibilityDetails(for: .hourly, selectedTime: base)
-        XCTAssertTrue(readout.contains("8.0% of weekly quota (partial hour)"))
+        XCTAssertTrue(readout.contains("8% of weekly quota (partial hour)"))
     }
 
     func testAStaleTokenSnapshotExplainsAnUnscannedHour() {

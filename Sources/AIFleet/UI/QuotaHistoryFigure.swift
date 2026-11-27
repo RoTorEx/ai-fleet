@@ -332,7 +332,7 @@ struct QuotaHistoryDrawing {
         let scale = HourlyChartScale(measuredMaximum: maximum, minimum: isQuota ? 1 : 10)
         hourlyScale = scale
         hourlyLevels = scale.levels.map { value in
-            let label = isQuota ? "\(formattedNumber(value, fractionDigits: scale.maximum >= 10 ? 0 : 1))%"
+            let label = isQuota ? quotaPercent(value)
                 : compactCount(Int(min(value, Double(Int.max / 2))), trimsTrailingZeros: true)
             return (value: value, label: label)
         }
@@ -746,7 +746,9 @@ struct QuotaHistoryDrawing {
     }
 
     private func cycleLegendSections(_ quota: QuotaCycleChart, limit: LegendKey) -> [[LegendKey]] {
-        let step = quota.cycleRange.map { formattedNumber(100 / Double(QuotaPace.days(in: $0)), fractionDigits: 1) }
+        let step = quota.cycleRange.map {
+            formattedNumber(100 / Double(QuotaPace.days(in: $0)), fractionDigits: 2, minimumFractionDigits: 0)
+        }
         var bands = [
             LegendKey("Below daily plan", Palette.headroom, .block),
             LegendKey("Above daily plan", Palette.overspend, .block)
@@ -919,7 +921,7 @@ struct QuotaHistoryDrawing {
             let rows = tokenSeries.compactMap { series in
                 series.count(in: totals).map { count in
                     let share = total > 0 ? Double(count) * 100 / Double(total) : 0
-                    let percent = share > 0 && share < 0.1 ? "<" + quotaPercent(0.1) : quotaPercent(share)
+                    let percent = share > 0 && share < 0.1 ? "<0.1%" : "\(formattedNumber(share, fractionDigits: 1))%"
                     let shortName = series == .uncachedInput ? "Uncached" : series.rawValue
                     let number = groupedInteger(count)
                     let compact = count.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))

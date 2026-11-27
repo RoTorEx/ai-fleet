@@ -185,7 +185,7 @@ enum ClaudeQuota {
         let remaining = selected?.remainingPercent
         return ProviderStatus(id: "claude", name: "Claude",
                               state: remaining.map { $0 <= 10 ? .limited : .ok } ?? .ok,
-                              detail: remaining.map { "\(quotaPercent($0, trimsTrailingZero: true)) left" } ?? "Signed in · no account quota data",
+                              detail: remaining.map { "\(quotaPercent($0)) left" } ?? "Signed in · no account quota data",
                               lastUpdated: now, remainingPercent: remaining, windowLabel: selected?.label,
                               resetAt: selected?.resetAt, limitWindows: windows,
                               quotaState: remaining == 0 ? .exhausted : .available)

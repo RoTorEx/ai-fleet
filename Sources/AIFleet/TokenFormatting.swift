@@ -78,7 +78,7 @@ func groupedInteger(_ value: Int) -> String {
     return formatter.string(from: NSNumber(value: value)) ?? String(value)
 }
 
-func formattedNumber(_ value: Double, fractionDigits: Int) -> String {
+func formattedNumber(_ value: Double, fractionDigits: Int, minimumFractionDigits: Int? = nil) -> String {
     let formatter = NumberFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.numberStyle = .decimal
@@ -87,16 +87,16 @@ func formattedNumber(_ value: Double, fractionDigits: Int) -> String {
     formatter.groupingSize = 3
     formatter.secondaryGroupingSize = 3
     formatter.decimalSeparator = "."
-    formatter.minimumFractionDigits = fractionDigits
+    formatter.minimumFractionDigits = minimumFractionDigits ?? fractionDigits
     formatter.maximumFractionDigits = fractionDigits
     return formatter.string(from: NSNumber(value: value)) ?? String(value)
 }
 
-func quotaPercent(_ value: Double, trimsTrailingZero: Bool = false) -> String {
-    let amount = formattedNumber(value, fractionDigits: 1)
-    if value > 0, amount == "0.0" { return "<0.1%" }
-    if value < 100, amount == "100.0" { return ">99.9%" }
-    return (trimsTrailingZero && amount.hasSuffix(".0") ? String(amount.dropLast(2)) : amount) + "%"
+func quotaPercent(_ value: Double) -> String {
+    let amount = formattedNumber(value, fractionDigits: 2, minimumFractionDigits: 0)
+    if value > 0, amount == "0" { return "<0.01%" }
+    if value < 100, amount == "100" { return ">99.99%" }
+    return amount + "%"
 }
 
 func compactCount(_ value: Int, trimsTrailingZeros: Bool = false) -> String {

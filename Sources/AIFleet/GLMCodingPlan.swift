@@ -155,7 +155,7 @@ enum GLMCodingPlan {
             return unavailable("GLM Coding Plan reported no limits", auth: .signedIn, account: account)
         }
         return ProviderStatus(id: providerID, name: "GLM", state: lowest.remainingPercent <= 10 ? .limited : .ok,
-            detail: "\(quotaPercent(lowest.remainingPercent, trimsTrailingZero: true)) left",
+            detail: "\(quotaPercent(lowest.remainingPercent)) left",
             lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: ordered, account: account)
     }
