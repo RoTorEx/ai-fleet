@@ -33,10 +33,27 @@ struct CodexAccountUsageReader {
     var profileDirectory: URL? = nil
 
     func read(fetchedAt: Date = Date()) throws -> CodexAccountUsage {
-        try CodexCredentialAccess.perform(scope: profileDirectory?.standardizedFileURL.path ?? "native") { try readExclusively(fetchedAt: fetchedAt) }
+        let response = try exchange(#"{"method":"account/usage/read","id":1}"#)
+        return try decode(response: response, fetchedAt: fetchedAt, calendar: calendar)
     }
 
-    private func readExclusively(fetchedAt: Date) throws -> CodexAccountUsage {
+    func refreshAuthentication() throws {
+        let response = try exchange(#"{"method":"account/read","id":1,"params":{"refreshToken":true}}"#)
+        guard let reply = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+              reply["result"] is [String: Any] else {
+            throw CodexAccountUsageReaderError.invalidResponse
+        }
+    }
+
+    private func exchange(_ request: String) throws -> Data {
+        try NativeQuotaWork.run {
+            try CodexCredentialAccess.perform(scope: profileDirectory?.standardizedFileURL.path ?? "native") {
+                try exchangeExclusively(request)
+            }
+        }
+    }
+
+    private func exchangeExclusively(_ request: String) throws -> Data {
         guard let executableURL else { throw CodexAccountUsageReaderError.codexUnavailable }
 
         let process = Process()
@@ -89,7 +106,7 @@ struct CodexAccountUsageReader {
         let requests = [
             #"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"ai_fleet","title":"AI Fleet","version":"1.0.0"}}}"#,
             #"{"method":"initialized","params":{}}"#,
-            #"{"method":"account/usage/read","id":1}"#
+            request
         ].joined(separator: "\n") + "\n"
         inputPipe.fileHandleForWriting.write(Data(requests.utf8))
 
@@ -99,7 +116,7 @@ struct CodexAccountUsageReader {
         guard let response = collector.currentResponse() else {
             throw CodexAccountUsageReaderError.invalidResponse
         }
-        return try decode(response: response, fetchedAt: fetchedAt, calendar: calendar)
+        return response
     }
 
     func decode(response: Data, fetchedAt: Date, calendar: Calendar) throws -> CodexAccountUsage {

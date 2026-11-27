@@ -292,6 +292,12 @@ subscription charges.
   `10 seconds`, terminating the owned CLI process so a hung check cannot stall
   subsequent provider refreshes. This bound is shorter than the polling period;
   timeout is an unknown auth state, not proof that sign-in is missing.
+  Fleet reuses a verified Claude identity for up to `300 seconds` when the same
+  profile and native executable still have the same unexpired OAuth credential
+  in the same source. The credential is re-read before reuse. Login, logout,
+  server rejection, expiry, a changed credential or manual Refresh require native
+  verification. One shared slot bounds the native Claude and Codex quota workers
+  while HTTP polls retain independent account concurrency.
 - Automatic Codex, Claude, Kimi and Qwen analytics refresh is enabled by default once per local day at
   `12:00`. The user can disable it or choose any minute of the day in Settings.
   A daily cadence limits disk and CPU use while keeping historical reporting

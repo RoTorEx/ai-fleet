@@ -5,6 +5,42 @@ import XCTest
 
 final class CodexMonitoringTests: XCTestCase {
     @MainActor
+    func testAccountReportsWaitForTheirOwnRequestAndSurviveAnOrdinaryQuotaRefresh() async throws {
+        let directory = try root()
+        let suite = "codex-report-cadence-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var requests: [Bool] = []
+        let email = "fixture@example.test"
+        let owner = CodexCredentialSwitch.Identity(email: email, accountID: "fixture-workspace")
+        let expected = usage(110)
+        let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date())
+        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { _, includeReports in
+            requests.append(includeReports)
+            return CodexMonitoringResult(status: status, usage: includeReports ? expected : nil, usageError: nil,
+                usageIdentity: includeReports ? owner : nil)
+        })
+        let profile = store.add(label: "Fixture")
+        let home = try store.directory(for: profile)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let claims = try JSONSerialization.data(withJSONObject: ["email": email]).base64EncodedString()
+        let auth = try JSONSerialization.data(withJSONObject: ["tokens": ["access_token": "fixture",
+            "id_token": "x.\(claims).y", "account_id": owner.accountID]])
+        try auth.write(to: home.appendingPathComponent("auth.json"))
+
+        store.refresh(force: true)
+        store.refreshReports()
+        for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(requests, [false, true])
+        XCTAssertEqual(store.results[profile.id]?.usage, expected)
+
+        store.refresh(force: true)
+        for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(requests, [false, true, false])
+        XCTAssertEqual(store.results[profile.id]?.usage, expected)
+    }
+
+    @MainActor
     func testCodexReadsAtMostTwoHomesAndMeasuresAliasesOnce() async throws {
         let directory = try root()
         let suite = "codex-parallel-\(UUID().uuidString)"
@@ -23,7 +59,7 @@ final class CodexMonitoringTests: XCTestCase {
         var started: [String] = []
         var running = 0
         var peak = 0
-        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { folder in
+        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { folder, _ in
             let home = folder.lastPathComponent
             started.append(home)
             running += 1
@@ -214,7 +250,7 @@ final class CodexMonitoringTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var measured: [String] = []
-        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { directory in
+        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { directory, _ in
             measured.append(directory.lastPathComponent)
             let marker = try! String(contentsOf: directory.appendingPathComponent("auth.json"))
             let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Measured", lastUpdated: Date(),
@@ -273,7 +309,7 @@ final class CodexMonitoringTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = CodexMonitoringStore(defaults: defaults, root: root,
-            measure: { _ in XCTFail("Must not read redirected credentials"); fatalError() },
+            measure: { _, _ in XCTFail("Must not read redirected credentials"); fatalError() },
             authenticate: { _, _, _ in XCTFail("Must not launch native auth") })
         let profile = store.add(label: "Redirected")
         let directory = try store.directory(for: profile)
@@ -334,7 +370,7 @@ final class CodexMonitoringTests: XCTestCase {
         let suite = "monitor-ui-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { _ in
+        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { _, _ in
             CodexMonitoringResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
                 detail: "Measured", lastUpdated: Date(), remainingPercent: 25,
                 limitWindows: [ProviderLimitWindow(id: "primary", label: "5h", remainingPercent: 90, resetAt: Date()),

@@ -7,6 +7,7 @@ import CryptoKit
 final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = StatusService()
     private static let kimiCodeClientID = "17e5f671-d194-4dfb-9706-5516cb48c098"
+    private static let claudeAuthorization = ClaudeQuotaAuthorization()
 
     @Published var kimi: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.kimi)
     @Published var codex: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.codex)
@@ -246,7 +247,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             var results: [ProviderStatus] = []
             await withTaskGroup(of: ProviderStatus.self) { group in
                 for connection in connections {
-                    group.addTask { await self.checkConnection(connection) }
+                    group.addTask { await self.checkConnection(connection, forceClaudeAuth: manual) }
                 }
                 for await result in group { results.append(result) }
             }
@@ -262,7 +263,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 applyScopedStatus(result, connection: connection, expectedEmail: expected, presentation: original)
             }
             let claudeConnections = privateConnections.filter { $0.0.providerID == "claude" }
-            await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0) }) { pair, result in
+            await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0, forceClaudeAuth: manual) }) { pair, result in
                 applyPrivateStatus(connection: pair.0, original: pair.1, result: result)
             }
             guard !Task.isCancelled else { return }
@@ -279,6 +280,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     func joinRefreshBeforeAccountAuth() async {
         task?.cancel()
         await task?.value
+    }
+
+    static func invalidateClaudeQuota(directory: String?) {
+        claudeAuthorization.invalidate(directory: directory)
     }
 
     func applyScopedStatus(_ result: ProviderStatus, connection: ProviderConnection, expectedEmail: String?,
@@ -316,6 +321,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         task?.cancel()
         await task?.value
         task = nil
+        if providerID == "claude" { Self.invalidateClaudeQuota(directory: nil) }
         let replacement: ProviderStatus
         do {
             try await Task.detached(priority: .userInitiated) { try logout.signOut(providerID) }.value
@@ -384,7 +390,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         grok = results.first { $0.providerID == "grok" } ?? Self.initialStatus(for: ProviderCatalog.grok)
     }
 
-    private func checkConnection(_ connection: ProviderConnection) async -> ProviderStatus {
+    private func checkConnection(_ connection: ProviderConnection, forceClaudeAuth: Bool = false) async -> ProviderStatus {
         if let connectionCheck { return await connectionCheck(connection) }
         guard let provider = ProviderCatalog.definition(for: connection.providerID) else {
             return connection.status(from: LocalProviderAuth.unknown.status(for: ProviderCatalog.claude))
@@ -400,7 +406,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             } ?? FileManager.default.homeDirectoryForCurrentUser)
         case "antigravity": result = await AntigravityQuota.check()
         case "claude":
-            result = await Self.checkClaudeProfile(connection.claudeProfile, executableURL: ProviderCatalog.executableURL(for: provider))
+            result = await Self.checkClaudeProfile(connection.claudeProfile, executableURL: ProviderCatalog.executableURL(for: provider),
+                                                   forceAuth: forceClaudeAuth)
         case "codex": result = await checkCodex(connection: connection)
         case "kimi": result = await checkKimi(connection: connection)
         case "grok": result = GrokAuthReader.read(connection.credentialURL()!).status(for: provider)
@@ -415,11 +422,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     static func checkClaudeProfile(_ profile: ClaudeProfile, executableURL: URL?,
-                                   quotaSession: URLSession? = nil) async -> ProviderStatus {
-        let (snapshot, resolution) = await Task.detached(priority: .utility) {
-            let snapshot = ClaudeAuthReader(executableURL: executableURL, environment: profile.environment()).readSnapshot()
-            return (snapshot, ClaudeQuotaCredential.resolve(snapshot: snapshot, profile: profile))
-        }.value
+                                   quotaSession: URLSession? = nil, forceAuth: Bool = false) async -> ProviderStatus {
+        let (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL,
+                                                                    force: forceAuth || quotaSession != nil)
         let status: ProviderStatus
         if snapshot.auth != .signedIn {
             status = snapshot.auth.status(for: ProviderCatalog.claude)
@@ -434,6 +439,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             }
         } else {
             status = ClaudeQuota.unavailable(resolution.detail, reason: resolution.reason)
+        }
+        if status.authentication == .signInRequired {
+            claudeAuthorization.reject(profile, executable: executableURL, resolution: resolution)
         }
         // A failed usage endpoint does not undo a successful native auth check.
         // Only an explicit credential rejection invalidates the confirmed login.

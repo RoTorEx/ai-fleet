@@ -138,7 +138,7 @@ final class AccountProviderPresentationTests: XCTestCase {
         accounts.attachGlobal("codex", to: personal.id)
         accounts.attachGlobal("codex", to: work.id)
         accounts.attachGlobal("claude", to: third.id)
-        let measure: (URL) async -> CodexMonitoringResult = { directory in
+        let measure: (URL, Bool) async -> CodexMonitoringResult = { directory, _ in
             let email = try! String(contentsOf: directory.appendingPathComponent("auth.json"))
             return CodexMonitoringResult(status: self.status(email, remaining: email == personal.email ? 87 : 24),
                                          usage: nil, usageError: nil)
@@ -277,7 +277,7 @@ final class AccountProviderPresentationTests: XCTestCase {
         let accounts = AccountStore(defaults: defaults)
         let account = accounts.add(email: "work@example.test")
         accounts.attachGlobal("codex", to: account.id)
-        let codex = CodexMonitoringStore(defaults: defaults, root: root, measure: { _ in
+        let codex = CodexMonitoringStore(defaults: defaults, root: root, measure: { _, _ in
             CodexMonitoringResult(status: self.status("personal@example.test", remaining: 99),
                 usage: CodexAccountUsage(lifetimeTokens: 1234, peakDailyTokens: nil, longestRunningTurnSeconds: nil,
                     currentStreakDays: nil, longestStreakDays: nil, daily: [], fetchedAt: Date()), usageError: nil)

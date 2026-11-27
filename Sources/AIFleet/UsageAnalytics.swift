@@ -364,7 +364,7 @@ final class UsageAnalyticsService: ObservableObject {
     func refreshAccountUsage() {
         // Reports are measured by the identity-bound account service, not an anonymous default CLI.
         guard selectedProviders.contains(.codex), SwitchCoordinator.shared.active.isEmpty else { return }
-        CodexMonitoringStore.shared.refresh()
+        CodexMonitoringStore.shared.refreshReports()
     }
 
     func startDailyRefreshSchedule() {

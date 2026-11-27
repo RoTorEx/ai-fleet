@@ -2,6 +2,49 @@ import XCTest
 @testable import AIFleet
 
 final class ClaudeQuotaTests: XCTestCase {
+    @MainActor
+    func testQuotaAuthorizationReusesOnlyTheVerifiedCredentialAndScope() async {
+        final class Fixture: @unchecked Sendable {
+            private let lock = NSLock()
+            private var inspections = 0
+            private var token = "initial"
+            private var source = ClaudeQuotaCredential.Resolution.Source.file
+
+            var count: Int { lock.withLock { inspections } }
+            func change(token: String, source: ClaudeQuotaCredential.Resolution.Source) {
+                lock.withLock { self.token = token; self.source = source }
+            }
+            func inspect() -> ClaudeAuthSnapshot {
+                lock.withLock { inspections += 1 }
+                return ClaudeAuthSnapshot(auth: .signedIn, authMethod: "claude.ai",
+                    account: ProviderAccountIdentity(email: "fixture@example.test", organizationID: "org",
+                                                     organizationName: nil, subscriptionType: nil))
+            }
+            func credential() -> ClaudeQuotaCredential.Resolution {
+                lock.withLock { .init(credential: .init(accessToken: token, expiresAt: nil), detail: "", source: source) }
+            }
+        }
+        let fixture = Fixture()
+        let memo = ClaudeQuotaAuthorization(inspect: { _, _ in fixture.inspect() }, resolve: { _, _ in fixture.credential() })
+        let named = ClaudeProfile(id: "named", name: "Named", configDirectory: "/fixture")
+        let now = Date(timeIntervalSince1970: 1_000)
+        let executable = URL(fileURLWithPath: "/fixture/claude")
+        _ = await memo.check(.current, executable: executable, now: now)
+        _ = await memo.check(.current, executable: executable, now: now.addingTimeInterval(60))
+        XCTAssertEqual(fixture.count, 1)
+        _ = await memo.check(named, executable: executable, now: now.addingTimeInterval(60))
+        XCTAssertEqual(fixture.count, 2)
+        fixture.change(token: "initial", source: .keychain)
+        _ = await memo.check(.current, executable: executable, now: now.addingTimeInterval(120))
+        fixture.change(token: "rotated", source: .keychain)
+        let (_, resolved) = await memo.check(.current, executable: executable, now: now.addingTimeInterval(180))
+        XCTAssertEqual(fixture.count, 4)
+        memo.reject(.current, executable: executable, resolution: resolved)
+        _ = await memo.check(.current, executable: executable, now: now.addingTimeInterval(240))
+        _ = await memo.check(.current, executable: executable, now: now.addingTimeInterval(540))
+        XCTAssertEqual(fixture.count, 6)
+    }
+
     func testExpiredCredentialExplainsMissingLimitsWithoutPretendingTheCLIIsSignedOut() {
         let now = Date(timeIntervalSince1970: 100)
         let expired = ClaudeQuotaCredential.decodeResolution(

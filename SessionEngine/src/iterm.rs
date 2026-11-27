@@ -1,12 +1,6 @@
-use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
-use std::{
-    io::{BufRead, BufReader, Write},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::ffi::CStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
@@ -23,6 +17,7 @@ pub struct Pane {
     pub pane_index: usize,
     pub name: String,
 }
+
 #[derive(Deserialize)]
 pub struct Observed {
     pub texts: Vec<Option<String>>,
@@ -31,116 +26,63 @@ pub struct Observed {
     pub titles: Vec<Option<String>>,
     pub focused: Option<String>,
 }
-const SCRIPT: &str = include_str!("iterm.js");
-struct Helper {
-    child: Child,
-    input: ChildStdin,
-    replies: mpsc::Receiver<String>,
-    reader: Option<thread::JoinHandle<()>>,
+
+#[cfg(target_os = "macos")]
+fn call<T: DeserializeOwned>(operation: &CStr, arguments: &impl Serialize) -> Result<T> {
+    use std::ffi::{CString, c_char};
+    unsafe extern "C" {
+        fn fleet_iterm_call(operation: *const c_char, arguments: *const c_char) -> *mut c_char;
+    }
+
+    #[derive(Deserialize)]
+    struct Response<T> {
+        value: Option<T>,
+        error: Option<String>,
+    }
+
+    let arguments = CString::new(serde_json::to_vec(arguments)?)?;
+    // The native bridge consumes these two terminated strings during the call
+    // and returns a newly allocated, terminated JSON response.
+    let output = unsafe { fleet_iterm_call(operation.as_ptr(), arguments.as_ptr()) };
+    if output.is_null() {
+        bail!("No response from the native iTerm2 bridge");
+    }
+    let response: serde_json::Result<Response<T>> =
+        serde_json::from_slice(unsafe { CStr::from_ptr(output) }.to_bytes());
+    unsafe { libc::free(output.cast()) };
+    let response = response?;
+    if let Some(value) = response.value {
+        return Ok(value);
+    }
+    bail!(
+        "{}",
+        response.error.as_deref().unwrap_or("iTerm2 request failed")
+    );
 }
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(h) = self.reader.take() {
-            let _ = h.join();
-        }
-    }
+
+#[cfg(not(target_os = "macos"))]
+fn call<T: DeserializeOwned>(_: &CStr, _: &impl Serialize) -> Result<T> {
+    bail!("iTerm2 discovery requires macOS");
 }
-#[derive(Default)]
-pub struct Client {
-    helper: Option<Helper>,
+
+pub fn panes(devices: &[u32]) -> Result<Vec<Pane>> {
+    call(c"list", &devices)
 }
-impl Client {
-    fn call(&mut self, args: &[&str]) -> Result<String> {
-        if self.helper.is_none() {
-            let mut child = Command::new("/usr/bin/osascript")
-                .args(["-l", "JavaScript", "-e", SCRIPT, "server"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .context("Cannot start iTerm2 helper")?;
-            let input = child.stdin.take().unwrap();
-            let output = child.stdout.take().unwrap();
-            let (tx, replies) = mpsc::channel();
-            let reader = thread::spawn(move || {
-                for line in BufReader::new(output).lines() {
-                    match line {
-                        Ok(s) => {
-                            if tx.send(s).is_err() {
-                                break;
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
-            self.helper = Some(Helper {
-                child,
-                input,
-                replies,
-                reader: Some(reader),
-            });
-        }
-        let result = (|| -> Result<String> {
-            let helper = self.helper.as_mut().unwrap();
-            writeln!(helper.input, "{}", serde_json::to_string(args)?)?;
-            helper.input.flush()?;
-            helper
-                .replies
-                .recv_timeout(Duration::from_secs(5))
-                .context("iTerm2 helper stopped or timed out")
-        })();
-        let line = match result {
-            Ok(s) => s,
-            Err(e) => {
-                self.helper.take();
-                return Err(e);
-            }
-        };
-        let response: serde_json::Value =
-            serde_json::from_str(&line).context("Invalid iTerm2 helper response")?;
-        if response["ok"] != true {
-            bail!(
-                "{}",
-                response["error"]
-                    .as_str()
-                    .unwrap_or("iTerm2 request failed")
-            );
-        }
-        Ok(response["value"]
-            .as_str()
-            .context("Invalid iTerm2 result")?
-            .to_owned())
+
+pub fn observe(panes: &[Pane]) -> Result<Observed> {
+    if panes.is_empty() {
+        return Ok(Observed {
+            texts: vec![],
+            titles: vec![],
+            focused: None,
+        });
     }
-    pub fn warm(&mut self) -> Result<()> {
-        self.call(&["ping"])?;
-        Ok(())
+    call(c"observe", &panes)
+}
+
+pub fn jump(pane: &Pane) -> Result<()> {
+    if !call::<bool>(c"jump", pane)? {
+        bail!("Selected pane could not be confirmed");
     }
-    pub fn panes(&mut self) -> Result<Vec<Pane>> {
-        Ok(serde_json::from_str(&self.call(&["list"])?)?)
-    }
-    pub fn observe(&mut self, panes: &[Pane]) -> Result<Observed> {
-        Ok(serde_json::from_str(
-            &self.call(&["observe", &serde_json::to_string(panes)?])?,
-        )?)
-    }
-    fn pane_call(&mut self, action: &str, pane: &Pane) -> Result<String> {
-        self.call(&[
-            action,
-            &pane.id,
-            &pane.tty,
-            &pane.root_pid.to_string(),
-            &pane.window_id.to_string(),
-            &pane.tab_index.to_string(),
-            &pane.pane_index.to_string(),
-        ])
-    }
-    pub fn jump(&mut self, pane: &Pane) -> Result<()> {
-        if self.pane_call("jump", pane)?.trim() != pane.id {
-            bail!("Selected pane could not be confirmed");
-        }
-        Ok(())
-    }
+    Ok(())
 }

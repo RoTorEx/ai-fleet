@@ -127,7 +127,6 @@ fn observe_activity(
 /// Display-only timing from the same panes and PID/start checks as the pinned reader.
 fn read_activity(
     sessions: &[model::Session],
-    terminal: &mut iterm::Client,
 ) -> anyhow::Result<(activity::Snapshot, HashMap<String, SystemTime>)> {
     let table = process::scan()?;
     let valid: Vec<_> = sessions
@@ -139,7 +138,7 @@ fn read_activity(
         })
         .collect();
     let panes: Vec<_> = valid.iter().filter_map(|s| s.location.clone()).collect();
-    let observed = terminal.observe(&panes)?;
+    let observed = iterm::observe(&panes)?;
     let claude: Vec<_> = valid
         .iter()
         .copied()
@@ -302,7 +301,7 @@ fn main() {
                         || changed
                         || last_activity.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
                     {
-                        let (snapshot, starts) = read_activity(&found, &mut collector.terminal)?;
+                        let (snapshot, starts) = read_activity(&found)?;
                         working_starts = starts;
                         let sampled = apply(snapshot, &found, &mut states);
                         last_activity = Some(Instant::now());
@@ -344,16 +343,13 @@ fn main() {
                     result.unwrap_or_else(|e| json!({"kind":"snapshot", "error":e.to_string()})),
                 );
             }
-            // EOF closes the worker and drops/reaps the owned JXA helper.
+            // EOF closes the scan worker after its bounded native request.
         })
     };
     let jump = {
         let output = output.clone();
         let sessions = sessions.clone();
         thread::spawn(move || {
-            let mut terminal = iterm::Client::default();
-            // Warm Jump independently; scans never hold this channel.
-            let _ = terminal.warm();
             for request in jump_rx {
                 let selected = sessions
                     .lock()
@@ -363,7 +359,7 @@ fn main() {
                     .cloned();
                 let result = selected
                     .ok_or_else(|| anyhow::anyhow!("Session exited; refresh Agents"))
-                    .and_then(|s| model::jump_with(&s, &mut terminal));
+                    .and_then(|s| model::jump(&s));
                 emit(
                     &output,
                     request.request_id,

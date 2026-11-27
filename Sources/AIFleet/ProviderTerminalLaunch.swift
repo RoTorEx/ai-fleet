@@ -428,6 +428,7 @@ final class ProviderLaunchStore: ObservableObject {
             Task {
                 defer { busy = false; StatusService.shared.refresh() }
                 await StatusService.shared.joinRefreshBeforeAccountAuth()
+                if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) {
                     LocalCommandReader.read(executableURL: executable, arguments: ProviderCatalog.loginArguments(for: providerID),
                                             timeout: 600, environment: environment)
@@ -482,6 +483,7 @@ final class ProviderLaunchStore: ObservableObject {
             busy = true
             Task {
                 await StatusService.shared.joinRefreshBeforeAccountAuth()
+                if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) { () -> String? in
                     do {
                         if ["claude", "kimi"].contains(providerID) {

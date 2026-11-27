@@ -15,7 +15,7 @@ struct CodexProfilesView: View {
                 Text("Codex accounts").font(.headline)
                 Spacer()
                 if store.refreshing { ProgressView().controlSize(.small) }
-                Button("Refresh") { store.refresh(force: true); refreshNative() }
+                Button("Refresh") { store.refreshReports(force: true); refreshNative() }
                     .disabled(store.refreshing || store.authenticatingID != nil)
             }
             Text("Each letter identifies an account. Sign in once per account to keep its limits available.")
@@ -52,7 +52,7 @@ struct CodexProfilesView: View {
                  : "Tokens: provider-reported dates for this period. Their day boundary may differ from this Mac's local session history.")
                 .font(.caption).foregroundColor(.secondary)
         }
-        .onAppear { store.synchronizeAccounts(accounts); store.refresh() }
+        .onAppear { store.synchronizeAccounts(accounts); store.refreshReports() }
     }
 
     private func row(label: String, status: ProviderStatus?, usage: CodexAccountUsage?, error: String?) -> some View {

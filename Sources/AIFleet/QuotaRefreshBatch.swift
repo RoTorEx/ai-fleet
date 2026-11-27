@@ -1,5 +1,15 @@
 import Foundation
 
+/// Automatic quota checks can share HTTP concurrency while their native CLI
+/// children take turns. The caller runs this on a background thread.
+enum NativeQuotaWork {
+    private static let lock = NSLock()
+
+    static func run<T>(_ work: () throws -> T) rethrows -> T {
+        try lock.withLock(work)
+    }
+}
+
 /// Keeps subprocess and network bursts bounded while applying results as each account finishes.
 @MainActor
 enum QuotaRefreshBatch {

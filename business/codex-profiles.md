@@ -122,19 +122,26 @@ The app checks profile refresh eligibility every 60 seconds. Profile refreshes
 are spaced at least 300 seconds after the previous sweep by default. An explicit
 Refresh bypasses that interval. An in-progress sweep handles repeated refresh
 requests. Login/logout is disabled until it finishes. Fleet measures at most
-two distinct credential homes at once to limit simultaneous requests and native
-subprocesses. Each result is published when its home finishes. Aliases of the
+two distinct credential homes at once to limit simultaneous requests. One slot is
+shared by native monitoring commands across Codex and Claude. Each result is
+published when its home finishes. Aliases of the
 same home share one measurement.
 Unconnected profiles never launch app-server. Startup reloads metadata and
 refreshes actual credentials, rather than presenting old measurements as fresh.
 
-The profile's native account/usage/read request supplies all-time tokens and
-provider-reported daily buckets. It can renew its own native auth as needed.
-The quota reader uses that same home's credentials and fetches
-main 5h/7d quota windows. Token and quota availability are independent. Identity
+The quota reader uses that home's credentials and fetches main 5h/7d quota
+windows. On a 401 with a known local identity, Fleet requests a native
+account/read refresh for that home once and retries quota after checking its
+identity. Missing or still-rejected credentials require sign-in.
+
+The native account/usage/read request supplies all-time tokens and
+provider-reported daily buckets when Statistics requests the account report.
+The report is reusable for five minutes and the report's Refresh button can
+request fresh totals. Ordinary quota refreshes retain the report and its
+timestamp for an unchanged profile identity. Token and quota availability are independent. Identity
 is checked before and after measurement; changing or unavailable identity
 suppresses the token result rather than attaching another account's total.
-401 or missing credentials requires sign-in; transport errors do not invent quota.
+Transport errors leave quota unavailable.
 The standard-login monitor and the profile monitor join in-flight quota
 requests for the same bearer credential and workspace. They reuse a result for
 up to 10 seconds from the start of its request so a manual refresh does not

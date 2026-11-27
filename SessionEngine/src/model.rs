@@ -30,7 +30,6 @@ fn linked(process: &Process, pane: &Pane, table: &[Process]) -> bool {
 }
 
 pub struct Collector {
-    pub terminal: iterm::Client,
     panes: Vec<Pane>,
     error: Option<String>,
     identities: Vec<(u32, u64)>,
@@ -41,7 +40,6 @@ pub struct Collector {
 impl Collector {
     pub fn new(metadata_seconds: u64) -> Self {
         Self {
-            terminal: iterm::Client::default(),
             panes: vec![],
             error: None,
             identities: vec![],
@@ -53,6 +51,14 @@ impl Collector {
     pub fn scan(&mut self, force: bool) -> Result<Vec<Session>> {
         let table = process::scan()?;
         let agents = process::agents(&table);
+        if agents.is_empty() {
+            self.panes.clear();
+            self.error = None;
+            self.identities.clear();
+            self.last_metadata = None;
+            self.roots.clear();
+            return Ok(vec![]);
+        }
         let mut ids: Vec<_> = agents.iter().map(|p| (p.pid, p.started)).collect();
         ids.sort_unstable();
         if force
@@ -61,7 +67,8 @@ impl Collector {
                 .last_metadata
                 .is_none_or(|t| t.elapsed() >= self.metadata_interval)
         {
-            match self.terminal.panes() {
+            let devices: Vec<_> = agents.iter().map(|process| process.tty).collect();
+            match iterm::panes(&devices) {
                 Ok(p) => {
                     self.panes = p;
                     self.error = None;
@@ -75,11 +82,6 @@ impl Collector {
             self.roots.clear();
         }
         self.identities = ids;
-        if agents.is_empty()
-            && let Some(e) = self.error.as_ref()
-        {
-            bail!("{e}");
-        }
         Ok(assemble(
             &table,
             &agents,
@@ -176,8 +178,8 @@ pub fn validate(selected: &Session) -> Result<&Pane> {
     Ok(pane)
 }
 
-pub fn jump_with(selected: &Session, terminal: &mut iterm::Client) -> Result<()> {
-    terminal.jump(validate(selected)?)
+pub fn jump(selected: &Session) -> Result<()> {
+    iterm::jump(validate(selected)?)
 }
 
 pub(crate) fn valid_identity(selected: &Session, pane: &Pane, table: &[Process]) -> bool {
