@@ -298,7 +298,7 @@ struct QuotaHistoryDrawing {
             tokenSeries = []
             hours = quota.hours.map { hour in
                 Hour(start: hour.start,
-                     parts: (hour.percentagePoints ?? hour.partialPercentagePoints).map { [Double($0)] },
+                     parts: (hour.percentagePoints ?? hour.partialPercentagePoints).map { [$0] },
                      partial: hour.partialPercentagePoints != nil)
             }
         case .currentQuota(let reading):
@@ -445,9 +445,9 @@ struct QuotaHistoryDrawing {
         return summary
     }
 
-    private func limitText(_ label: String, used: Int, stale: Bool, color: CGColor? = nil, help: String? = nil) -> ReadoutLine {
+    private func limitText(_ label: String, used: Double, stale: Bool, color: CGColor? = nil, help: String? = nil) -> ReadoutLine {
         let note = stale ? " (last reading)" : ""
-        return ReadoutLine("\(label) \(quotaPercent(Double(used))) used\(note)", color: stale ? nil : color, help: help)
+        return ReadoutLine("\(label) \(quotaPercent(used)) used\(note)", color: stale ? nil : color, help: help)
     }
 
     func accessibilityTitle(for panel: QuotaHistoryPanel) -> String {
@@ -640,9 +640,9 @@ struct QuotaHistoryDrawing {
                 let cuts = [left.time] + planDays.filter { left.time < $0 && $0 < right.time } + [right.time]
                 for (from, to) in zip(cuts, cuts.dropFirst()) {
                     let budget = QuotaPace.budget(at: from, in: time)
-                    let a = axis.y(Double(left.used))
+                    let a = axis.y(left.used)
                     let b = axis.y(budget)
-                    let shading = Double(left.used) <= budget ? headroom : overspend
+                    let shading = left.used <= budget ? headroom : overspend
                     shading.addRect(CGRect(x: axis.x(from), y: min(a, b), width: axis.x(to) - axis.x(from), height: abs(a - b)))
                 }
             }
@@ -668,11 +668,11 @@ struct QuotaHistoryDrawing {
         context.saveGState()
         context.clip(to: plot)
         for (previous, next) in quota.gaps {
-            stroke([axis.point(previous.time, Double(previous.used)), axis.point(next.time, Double(next.used))],
+            stroke([axis.point(previous.time, previous.used), axis.point(next.time, next.used)],
                    Palette.actual, width: 1.4, dash: [1.5, 1.5], in: context)
         }
         for segment in quota.segments {
-            let points = segment.map { axis.point($0.time, Double($0.used)) }
+            let points = segment.map { axis.point($0.time, $0.used) }
             if points.count == 1, let point = points.first {
                 context.setFillColor(Palette.actual)
                 context.fillEllipse(in: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
@@ -684,7 +684,7 @@ struct QuotaHistoryDrawing {
             let endpoint = forecast.plotEndpoint(reset: latest.reset)
             guard endpoint.time > latest.time else { continue }
             let style = forecast.period.strokeStyle
-            stroke([axis.point(latest.time, Double(latest.used)), axis.point(endpoint.time, endpoint.used)],
+            stroke([axis.point(latest.time, latest.used), axis.point(endpoint.time, endpoint.used)],
                    style.color, width: 1.2, dash: style.dash, phase: style.phase, in: context)
         }
         for crossing in quota.planCrossings {
@@ -806,7 +806,7 @@ struct QuotaHistoryDrawing {
             return
         }
 
-        let y = axis.y(Double(used))
+        let y = axis.y(used)
         if used == 100 {
             drawCross(at: CGPoint(x: plot.midX, y: y), radius: 3, color: Palette.limit, in: context)
             return
@@ -906,7 +906,7 @@ struct QuotaHistoryDrawing {
         case .currentQuota(let reading):
             guard let used = reading.usedPercent, time == (reading.measuredAt ?? reading.now) else { return nil }
             let state = reading.isStale ? " used (stale)" : " used"
-            let value = ReadoutLine(quotaPercent(Double(used)) + state)
+            let value = ReadoutLine(quotaPercent(used) + state)
             return used == 100 ? [timestamp, value, ReadoutLine("Quota limit reached", color: Palette.limit)] : [timestamp, value]
         case .unsupportedQuota, .tokens:
             return nil
@@ -1221,10 +1221,6 @@ private func drawHatching(_ rect: CGRect, color: CGColor, spacing: CGFloat = 4, 
     context.restoreGState()
 }
 
-func quotaPercent(_ value: Double) -> String {
-    "\(formattedNumber(value, fractionDigits: 1))%"
-}
-
 private func cycleReadout(_ quota: QuotaCycleChart, at date: Date, cycle: ClosedRange<Date>, calendar: Calendar) -> [ReadoutLine] {
     let resetLabel = chartTimestamp(cycle.upperBound, calendar: calendar)
     let scheduledReset = ReadoutLine("Scheduled reset \(resetLabel)", compactText: "Reset \(resetLabel)")
@@ -1237,15 +1233,15 @@ private func cycleReadout(_ quota: QuotaCycleChart, at date: Date, cycle: Closed
     }
     var lines: [ReadoutLine] = []
     if let used = quota.measuredUse(at: date) {
-        lines.append(ReadoutLine("\(quotaPercent(Double(used))) used"))
+        lines.append(ReadoutLine("\(quotaPercent(used)) used"))
     } else if let gap = quota.gap(at: date) {
         lines.append(ReadoutLine("Change between readings"))
         for reading in [gap.previous, gap.next] {
-            let used = quotaPercent(Double(reading.used))
+            let used = quotaPercent(reading.used)
             lines.append(ReadoutLine("\(used) used · \(chartTimestamp(reading.time, calendar: calendar))"))
         }
     } else if let previous = quota.latest, previous.time < date, date <= quota.now {
-        lines.append(ReadoutLine("Last reading \(quotaPercent(Double(previous.used))) used"))
+        lines.append(ReadoutLine("Last reading \(quotaPercent(previous.used)) used"))
         lines.append(ReadoutLine("Measured \(chartTimestamp(previous.time, calendar: calendar))"))
     } else if date <= quota.now {
         lines.append(ReadoutLine("No quota sample"))

@@ -22,7 +22,7 @@ final class AccountProviderPresentationTests: XCTestCase {
     }
 
     func testArrowsAndSwitchDistinguishSelectedAccountsFromOtherSavedLogins() {
-        func row(_ id: String, provider: String = "codex", remaining: Int,
+        func row(_ id: String, provider: String = "codex", remaining: Double,
                  current: Bool?, auth: ProviderStatus.Authentication = .signedIn,
                  quota: ProviderStatus.QuotaState = .available) -> MenuAccountConnection {
             let connection = ProviderConnection.global(provider)
@@ -82,7 +82,7 @@ final class AccountProviderPresentationTests: XCTestCase {
     }
 
     func testQuotaAvailabilityRequiresCurrentMeasurementRatherThanLogin() {
-        func measured(_ remaining: Int?, auth: ProviderStatus.Authentication = .signedIn,
+        func measured(_ remaining: Double?, auth: ProviderStatus.Authentication = .signedIn,
                       quota: ProviderStatus.QuotaState) -> ProviderStatus {
             ProviderStatus(id: "fixture", name: "Fixture", state: .ok, detail: "Fixture", lastUpdated: Date(),
                 remainingPercent: remaining, authentication: auth, quotaState: quota)
@@ -95,7 +95,7 @@ final class AccountProviderPresentationTests: XCTestCase {
         XCTAssertEqual(quotaAvailabilityText([]), "none installed")
     }
 
-    private func status(_ email: String, remaining: Int) -> ProviderStatus {
+    private func status(_ email: String, remaining: Double) -> ProviderStatus {
         ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Measured", lastUpdated: Date(),
             remainingPercent: remaining,
             limitWindows: [ProviderLimitWindow(id: "secondary", label: "7d", remainingPercent: remaining, resetAt: nil)],

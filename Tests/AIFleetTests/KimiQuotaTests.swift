@@ -25,7 +25,7 @@ final class KimiQuotaTests: XCTestCase {
         }
 
         let status = await service.checkKimi(connection: connection)
-        XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [75, 20])
+        XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [74.5, 19.5])
         let first = try target(status)
         let report = try XCTUnwrap(first.report)
         let month = try XCTUnwrap(first.primaryQuotaWindow)
@@ -39,13 +39,13 @@ final class KimiQuotaTests: XCTestCase {
             return XCTFail("A verified monthly quota should open a cycle chart")
         }
         XCTAssertEqual(chart.period, .monthly)
-        XCTAssertEqual(chart.latest?.used, 80)
+        XCTAssertEqual(chart.latest?.used, 80.5)
         XCTAssertEqual(chart.cycleRange?.upperBound, month.resetAt)
         let drawing = QuotaHistoryDrawing(data: .quota(chart), otherLimits: status.limitWindows.filter { $0.id != month.id })
         XCTAssertEqual(drawing.accessibilityTitle(for: .overview), "Monthly Quota (per account)")
         let summary = drawing.headerReadout(for: .overview, colorScheme: .dark)
-        XCTAssertEqual(summary.leading.map(\.text), ["1m 80.0% used"])
-        XCTAssertEqual(summary.fiveHour?.text, "5h 25.0% used")
+        XCTAssertEqual(summary.leading.map(\.text), ["1m 80.5% used"])
+        XCTAssertEqual(summary.fiveHour?.text, "5h 25.5% used")
 
         try Data(#"{"access_token":"fixture-two"}"#.utf8).write(to: auth)
         let next = try target(await service.checkKimi(connection: connection))
@@ -106,10 +106,12 @@ private final class KimiMonthlyProtocol: URLProtocol {
         switch (url.host, url.path) {
         case ("api.kimi.com", "/coding/v1/usages"):
             body = """
-            {"usages": {
+            {"limits": [{"window": {"duration": 5, "time_unit": "TIME_UNIT_HOUR"},
+                         "detail": {"limit": 200, "used": 51}}],
+             "usages": {
                 "limit_5h": {"used_ratio": 0.25},
                 "limit_month_code": {"used_ratio": 0.6, "reset_time": "\(Self.reset)"},
-                "limit_month_total": {"used_ratio": 0.8, "reset_time": "\(Self.reset)"}
+                "limit_month_total": {"used_ratio": 0.805, "reset_time": "\(Self.reset)"}
             }}
             """
         case ("api.kimi.com", "/coding/v1/me"):

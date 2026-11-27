@@ -72,7 +72,7 @@ final class QuotaHistoryTests: XCTestCase {
         let oldTime = base.addingTimeInterval(-48 * hour)
         let oldReset = base.addingTimeInterval(-24 * hour)
         let currentReset = base.addingTimeInterval(72 * hour)
-        func weekly(_ remaining: Int, reset: Date) -> [ProviderLimitWindow] {
+        func weekly(_ remaining: Double, reset: Date) -> [ProviderLimitWindow] {
             [ProviderLimitWindow(id: "weekly", label: "7d", remainingPercent: remaining, resetAt: reset)]
         }
         let previous = try target(.codex, id: "a", windows: weekly(19, reset: oldReset), now: oldTime,
@@ -308,9 +308,9 @@ final class QuotaHistoryTests: XCTestCase {
         for minute in stride(from: 0, through: Int(now.timeIntervalSince(window.start) / 60), by: 10) {
             let time = window.start.addingTimeInterval(Double(minute) * 60)
             if minute % 60 == 20 && (minute / 60) % 17 < 6 { used += 1 + (minute / 60) % 3 }
-            history.observe([report("preview", at: time, reset: reset, used: min(used, 96))], now: time)
+            history.observe([report("preview", at: time, reset: reset, used: Double(min(used, 96)))], now: time)
         }
-        let current = report("preview", at: now, reset: reset, used: min(used, 96))
+        let current = report("preview", at: now, reset: reset, used: Double(min(used, 96)))
         let quota = QuotaCycleChart(report: current, window: current.limits[0], history: history, now: now,
                                      calendar: calendar, range: .sevenDays)
         XCTAssertTrue(quota.hours.prefix(24).contains { ($0.percentagePoints ?? 0) > 0 })
@@ -612,7 +612,8 @@ final class QuotaHistoryTests: XCTestCase {
 
     func testTheFirstPartialHourShowsOnlyItsObservedIncrease() throws {
         let reset = base.addingTimeInterval(76 * hour)
-        let observations = [(10, 40), (20, 42), (30, 43)].map { minute, used in
+        let readings: [(Int, Double)] = [(10, 40), (20, 42), (30, 43)]
+        let observations = readings.map { minute, used in
             report("a", at: base.addingTimeInterval(Double(minute * 60)), reset: reset, used: used)
         }
         var history = QuotaHistory()
@@ -627,13 +628,49 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertTrue(chart.hours.dropLast().allSatisfy { $0.partialPercentagePoints == nil })
     }
 
+    func testFractionalQuotaSurvivesHistoryAndReachesBothChartReadouts() throws {
+        let reset = base.addingTimeInterval(5 * QuotaPace.daySeconds)
+        let readings = (0...4).map { index in
+            report("a", at: base.addingTimeInterval(Double(index) * hour / 4),
+                   reset: reset, used: 36 + Double(index) / 8)
+        }
+        var history = QuotaHistory()
+        for reading in readings { history.observe([reading], now: try XCTUnwrap(reading.fetchedAt)) }
+        let decoded = try JSONDecoder().decode(QuotaHistory.self, from: JSONEncoder().encode(history))
+        let latest = try XCTUnwrap(readings.last)
+        let now = try XCTUnwrap(latest.fetchedAt)
+        let chart = QuotaCycleChart(report: latest, window: latest.limits[0], history: decoded, now: now)
+        XCTAssertEqual(decoded, history)
+        XCTAssertEqual(chart.measuredUse(at: base.addingTimeInterval(hour / 2)), 36.25)
+        let drawing = QuotaHistoryDrawing(data: .quota(chart))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .overview, selectedTime: now).contains("36.5% used"))
+        XCTAssertTrue(drawing.accessibilityDetails(for: .hourly, selectedTime: base).contains("0.5% of weekly quota"))
+    }
+
+    func testSavedWholePercentStillDecodesAndNearFullDoesNotLookExhausted() throws {
+        struct LegacyObservation: Decodable { let used: Int }
+        let old = try JSONDecoder().decode(QuotaObservation.self, from: Data(#"{"time":100,"reset":200,"used":36}"#.utf8))
+        XCTAssertEqual(old.used, 36)
+        let almostFull = QuotaObservation(time: old.time, reset: old.reset, used: 99.96)
+        let encoded = try JSONEncoder().encode(almostFull)
+        _ = try JSONDecoder().decode(LegacyObservation.self, from: encoded)
+        XCTAssertEqual(try JSONDecoder().decode(QuotaObservation.self, from: encoded).used, 99.96)
+
+        let reset = base.addingTimeInterval(5 * QuotaPace.daySeconds)
+        let measured = report("a", at: base, reset: reset, used: almostFull.used)
+        let chart = QuotaCycleChart(report: measured, window: measured.limits[0], history: QuotaHistory(), now: base)
+        XCTAssertTrue(chart.limitCrossings.isEmpty)
+        XCTAssertTrue(QuotaHistoryDrawing(data: .quota(chart))
+            .accessibilityDetails(for: .overview, selectedTime: base).contains(">99.9% used"))
+    }
+
     func testHourlyQuotaStatisticsUseCompleteHoursIncludingZero() {
         let now = base.addingTimeInterval(250 * 60)
         let reset = base.addingTimeInterval(48 * hour)
         var history = QuotaHistory()
         for minute in stride(from: 30, through: 250, by: 10) {
             let time = base.addingTimeInterval(Double(minute * 60))
-            let used = switch minute {
+            let used: Double = switch minute {
             case 30: 0
             case 40..<130: 15
             case 130..<190: 18
@@ -891,7 +928,7 @@ final class QuotaHistoryTests: XCTestCase {
         let cycle = try XCTUnwrap(QuotaPeriod.monthly.cycle(endingAt: base))
         let plan = cycle.lowerBound.addingTimeInterval(3 * QuotaPace.daySeconds)
         let exhausted = plan.addingTimeInterval(5 * QuotaPace.daySeconds)
-        func observation(at date: Date, used: Int) -> StatisticsProviderReport {
+        func observation(at date: Date, used: Double) -> StatisticsProviderReport {
             StatisticsProviderReport(provider: "kimi", accountID: "fixture",
                 identity: ConnectionIdentity(email: "fixture@example.test", organizationID: nil, providerUserID: "fixture"),
                 fetchedAt: date, accountUsage: nil,
@@ -996,7 +1033,8 @@ final class QuotaHistoryTests: XCTestCase {
 
     func testWeeklyGapsShowTheLastReadingAndJoinUnchangedReadings() throws {
         let reset = base.addingTimeInterval(6 * QuotaPace.daySeconds)
-        let readings = [(0, 60), (1, 65), (8, 65)].map { hours, used in
+        let samples: [(Int, Double)] = [(0, 60), (1, 65), (8, 65)]
+        let readings = samples.map { hours, used in
             report("a", at: base.addingTimeInterval(Double(hours) * hour), reset: reset, used: used)
         }
         var history = QuotaHistory()
@@ -1052,11 +1090,11 @@ final class QuotaHistoryTests: XCTestCase {
         let oldReset = base.addingTimeInterval(3.5 * hour)
         let newReset = oldReset.addingTimeInterval(QuotaPace.weekSeconds)
         var history = QuotaHistory()
-        func record(_ minute: Int, used: Int, reset: Date) {
+        func record(_ minute: Int, used: Double, reset: Date) {
             let time = base.addingTimeInterval(Double(minute * 60))
             history.observe([report("a", at: time, reset: reset, used: used)], now: time)
         }
-        let firstHour = [20, 21, 21, 27, 27, 27, 27]
+        let firstHour: [Double] = [20, 21, 21, 27, 27, 27, 27]
         for (index, used) in firstHour.enumerated() { record(index * 10, used: used, reset: oldReset) }
         record(120, used: 28, reset: oldReset)
         for minute in stride(from: 130, through: 200, by: 10) { record(minute, used: 22, reset: oldReset) }
@@ -1081,7 +1119,7 @@ final class QuotaHistoryTests: XCTestCase {
     func testHourWithAnEarlyResetKeepsTheObservedNewCycleUsage() throws {
         let oldReset = base.addingTimeInterval(48 * hour)
         let newReset = base.addingTimeInterval(QuotaPace.weekSeconds + 2 * 60)
-        let readings = [(0, 97), (1, 99), (2, 0), (10, 2), (20, 3), (30, 5), (40, 6), (50, 8), (60, 8)]
+        let readings: [(Int, Double)] = [(0, 97), (1, 99), (2, 0), (10, 2), (20, 3), (30, 5), (40, 6), (50, 8), (60, 8)]
         var history = QuotaHistory()
         for (minute, used) in readings {
             let time = base.addingTimeInterval(Double(minute * 60))
@@ -1260,7 +1298,7 @@ final class QuotaHistoryTests: XCTestCase {
         XCTAssertEqual(output.headerMetrics(for: .hourly).map(\.label), ["Average 20/h", "Median 0/h"])
     }
 
-    private func report(_ id: String, at date: Date, reset: Date, used: Int, modelUsed: Int? = nil,
+    private func report(_ id: String, at date: Date, reset: Date, used: Double, modelUsed: Double? = nil,
                         state: ProviderStatus.QuotaState = .available) -> StatisticsProviderReport {
         var windows = [ProviderLimitWindow(id: "weekly", label: "7d", remainingPercent: 100 - used, resetAt: reset)]
         if let modelUsed {

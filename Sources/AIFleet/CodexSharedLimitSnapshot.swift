@@ -4,7 +4,7 @@ import Foundation
 struct CodexSharedLimitSnapshot: Codable {
     let email: String
     let measuredAt: Date
-    let remaining: Int
+    let remaining: Double
     let windows: [ProviderLimitWindow]
 
     init?(status: ProviderStatus) {

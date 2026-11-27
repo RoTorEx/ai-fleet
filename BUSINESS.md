@@ -266,7 +266,8 @@ subscription charges.
   login. Account notes and errors live in the status card's Status section; missing
   limits use ? and gray even when a CLI login is configured. See Accounts for the full contract.
 - Remaining-quota color states in the compact menu are red at `10%` or below,
-  amber from `11%` through `25%` inclusive, and normal at `26%` or above.
+  amber above `10%` through `25%`, and normal above `25%`.
+  Thresholds compare the measured percentage before formatting the display.
   The boundaries make the warning band more visible before an account becomes
   critically low; they apply consistently to both provider rows and individual
   quota windows.

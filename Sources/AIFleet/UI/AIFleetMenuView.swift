@@ -959,11 +959,12 @@ struct LimitWindowLine: View {
             Text(windowValueText)
                 .font(limitWindowFont)
                 .foregroundColor(windowColor)
-                .frame(width: 34, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: 42, alignment: .trailing)
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)
-                .padding(.leading, 16)
+                .padding(.leading, 8)
 
             Spacer(minLength: 0)
         }
@@ -1006,7 +1007,7 @@ struct LimitWindowLine: View {
         if blockingWindow != nil {
             return "-"
         }
-        return "\(window.remainingPercent)%"
+        return quotaPercent(window.remainingPercent, trimsTrailingZero: true)
     }
 
     private var resetColor: Color {
@@ -1048,9 +1049,9 @@ struct LegendSection: View {
             GridRow {
                 title("Quota")
                 HStack(spacing: 4) {
-                    Text("≥26%").foregroundColor(FleetPalette.value)
+                    Text(">25%").foregroundColor(FleetPalette.value)
                     Text("·").foregroundColor(FleetPalette.muted)
-                    Text("11–25% low").foregroundColor(FleetPalette.warning)
+                    Text("≤25% low").foregroundColor(FleetPalette.warning)
                     Text("·").foregroundColor(FleetPalette.muted)
                     Text("≤10% critical").foregroundColor(FleetPalette.danger)
                 }

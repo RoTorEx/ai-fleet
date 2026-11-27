@@ -70,7 +70,7 @@ final class ConnectionIdentityTests: XCTestCase {
         let service = StatusService(session: URLSession(configuration: .ephemeral))
         let wrongAccount = ProviderAccountIdentity(email: "one@example.test", organizationID: "wrong", organizationName: nil, subscriptionType: nil)
         let model = ProviderLimitWindow(id: "fable", label: "7d (Fable)", remainingPercent: 20, resetAt: nil, weeklyModel: "Fable")
-        for remaining: Int? in [80, nil] {
+        for remaining: Double? in [80, nil] {
             let wrong = ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "Current", lastUpdated: Date(),
                 remainingPercent: remaining, limitWindows: [model], account: wrongAccount, authentication: .signedIn, quotaState: .available)
             service.applyScopedStatus(wrong, connection: connection, expectedEmail: "one@example.test")

@@ -162,7 +162,7 @@ struct KimiQuotaAnalytics: Codable, Equatable {
 struct KimiQuotaWindow: Codable, Identifiable, Equatable {
     let id: String
     let label: String
-    let remainingPercent: Int
+    let remainingPercent: Double
     let used: Int?
     let limit: Int?
     let resetAt: Date?

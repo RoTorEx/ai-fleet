@@ -145,7 +145,7 @@ enum GLMCodingPlan {
             default: continue
             }
             guard let used = limit.percentage, (0...100).contains(used) else { continue }
-            let remaining = Int((100 - used).rounded())
+            let remaining = 100 - used
             if let previous = windows[label], previous.remainingPercent <= remaining { continue }
             let reset = limit.nextResetTime.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
             windows[label] = ProviderLimitWindow(id: label, label: label, remainingPercent: remaining, resetAt: reset)
@@ -155,7 +155,8 @@ enum GLMCodingPlan {
             return unavailable("GLM Coding Plan reported no limits", auth: .signedIn, account: account)
         }
         return ProviderStatus(id: providerID, name: "GLM", state: lowest.remainingPercent <= 10 ? .limited : .ok,
-            detail: "\(lowest.remainingPercent)% left", lastUpdated: now, remainingPercent: lowest.remainingPercent,
+            detail: "\(quotaPercent(lowest.remainingPercent, trimsTrailingZero: true)) left",
+            lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: ordered, account: account)
     }
 

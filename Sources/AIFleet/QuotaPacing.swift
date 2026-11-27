@@ -44,7 +44,7 @@ struct QuotaPace: Equatable {
     static let clockTolerance: TimeInterval = 60
 
     var state: State = .unavailable
-    var usedPercent: Int?
+    var usedPercent: Double?
     /// Seconds from `now` to the observed provider reset.
     var timeToReset: TimeInterval?
     /// Pace target for the current provider day.
@@ -75,8 +75,8 @@ struct QuotaPace: Equatable {
         pace.state = .current
         pace.timeToReset = left
         pace.dailyBudgetPercent = budget
-        pace.headroomPoints = budget - Double(100 - window.remainingPercent)
-        pace.sustainablePercentPerDay = Double(window.remainingPercent) / (left / daySeconds)
+        pace.headroomPoints = budget - (100 - window.remainingPercent)
+        pace.sustainablePercentPerDay = window.remainingPercent / (left / daySeconds)
         return pace
     }
 

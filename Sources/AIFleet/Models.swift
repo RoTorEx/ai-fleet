@@ -3,7 +3,7 @@ import Foundation
 struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     let id: String
     let label: String
-    let remainingPercent: Int
+    let remainingPercent: Double
     let resetAt: Date?
     let usedCount: Int?
     let limitCount: Int?
@@ -13,7 +13,7 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     init(
         id: String,
         label: String,
-        remainingPercent: Int,
+        remainingPercent: Double,
         resetAt: Date?,
         usedCount: Int? = nil,
         limitCount: Int? = nil,
@@ -38,7 +38,7 @@ struct ProviderStatus: Identifiable, Equatable {
     let state: State
     let detail: String
     let lastUpdated: Date?
-    let remainingPercent: Int?
+    let remainingPercent: Double?
     let windowLabel: String?
     let resetAt: Date?
     let limitWindows: [ProviderLimitWindow]
@@ -55,7 +55,7 @@ struct ProviderStatus: Identifiable, Equatable {
         state: State,
         detail: String,
         lastUpdated: Date?,
-        remainingPercent: Int? = nil,
+        remainingPercent: Double? = nil,
         windowLabel: String? = nil,
         resetAt: Date? = nil,
         limitWindows: [ProviderLimitWindow] = [],

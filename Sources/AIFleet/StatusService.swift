@@ -51,7 +51,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private struct LimitCandidate {
         let id: String
         let label: String
-        let remaining: Int
+        let remaining: Double
         let resetAt: Date?
         let usedCount: Int?
         let limitCount: Int?
@@ -511,19 +511,17 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 let keySuffix = "\(provider.notificationScope).\(window.id)"
                 let lastRemainingKey = "notify.remainingLast.\(keySuffix)"
                 let notifiedThresholdsKey = "notify.remainingNotifiedThresholds.\(keySuffix)"
-                let previousRemaining = defaults.object(forKey: lastRemainingKey) as? Int ?? 101
+                let previousRemaining = (defaults.object(forKey: lastRemainingKey) as? NSNumber)?.doubleValue ?? 101
                 var notifiedThresholds = Set(defaults.array(forKey: notifiedThresholdsKey) as? [Int] ?? [])
 
                 if remaining > previousRemaining {
                     // Re-arm thresholds that this quota-window reset moved back above.
-                    notifiedThresholds = Set(thresholds.filter { remaining <= $0 })
+                    notifiedThresholds = Set(thresholds.filter { remaining <= Double($0).nextUp })
                     defaults.set(Array(notifiedThresholds).sorted(by: >), forKey: notifiedThresholdsKey)
                 }
 
                 let crossedThresholds = thresholds.filter { threshold in
-                    remaining <= threshold &&
-                        !notifiedThresholds.contains(threshold) &&
-                        (previousRemaining > threshold || remaining <= threshold)
+                    remaining <= Double(threshold).nextUp && !notifiedThresholds.contains(threshold)
                 }
 
                 if let threshold = crossedThresholds.min() {
@@ -822,7 +820,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 id: "kimi",
                 name: "Kimi",
                 state: state,
-                detail: "\(selected.remaining)% left",
+                detail: "\(quotaPercent(selected.remaining, trimsTrailingZero: true)) left",
                 lastUpdated: measuredAt,
                 remainingPercent: selected.remaining,
                 windowLabel: selected.label,
@@ -837,7 +835,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     private func kimiPlanCandidate(_ window: KimiCodeUsageResponse.PlanWindow?, id: String, label: String) -> LimitCandidate? {
         guard let window, let used = window.usedRatio, used.isFinite else { return nil }
-        let remaining = Int((min(1, max(0, 1 - used)) * 100).rounded())
+        let remaining = remainingPercent(usedPercent: min(1, max(0, used)) * 100)
         return LimitCandidate(id: id, label: label, remaining: remaining, resetAt: parseISO8601(window.resetTime),
                               usedCount: nil, limitCount: nil, unit: nil)
     }
@@ -979,7 +977,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 id: "codex",
                 name: "Codex",
                 state: state,
-                detail: "\(selected.remaining)% left",
+                detail: "\(quotaPercent(selected.remaining, trimsTrailingZero: true)) left",
                 lastUpdated: Date(),
                 remainingPercent: selected.remaining,
                 windowLabel: selected.label,
@@ -1051,14 +1049,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         ]
     }
 
-    private func remainingPercent(limit: Int, used: Int) -> Int {
-        guard limit > 0 else { return 0 }
-        return max(0, min(100, 100 - Int((Double(used) / Double(limit)) * 100)))
-    }
-
-    private func remainingPercent(usedPercent: Double) -> Int {
-        let clampedUsed = max(0, min(100, usedPercent))
-        return max(0, min(100, Int((100 - clampedUsed).rounded(.down))))
+    private func remainingPercent(usedPercent: Double) -> Double {
+        max(0, min(100, 100 - usedPercent))
     }
 
     private func kimiLimitCandidate(
@@ -1066,19 +1058,19 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         id: String,
         label: String
     ) -> LimitCandidate? {
-        let remaining: Int
+        let remaining: Double
         let usedCount: Int?
         let limitCount: Int?
         if let limit = window.limit, let used = window.used, limit > 0 {
-            remaining = remainingPercent(limit: limit, used: used)
+            remaining = remainingPercent(usedPercent: Double(used) / Double(limit) * 100)
             usedCount = used
             limitCount = limit
         } else if let limit = window.limit, let remainingCount = window.remaining, limit > 0 {
-            remaining = max(0, min(100, Int((Double(remainingCount) / Double(limit)) * 100)))
+            remaining = max(0, min(100, Double(remainingCount) / Double(limit) * 100))
             usedCount = max(0, limit - remainingCount)
             limitCount = limit
         } else if let remainingCount = window.remaining {
-            remaining = max(0, min(100, remainingCount))
+            remaining = Double(max(0, min(100, remainingCount)))
             usedCount = nil
             limitCount = nil
         } else {
@@ -1097,7 +1089,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     private func codexLimitCandidate(from window: CodexUsageResponse.Window, id: String) -> LimitCandidate? {
-        guard let used = window.usedPercent else { return nil }
+        guard let used = window.usedPercent, used.isFinite else { return nil }
         let label = compactDurationLabel(seconds: window.limitWindowSeconds) ?? "window"
         return LimitCandidate(
             id: id,

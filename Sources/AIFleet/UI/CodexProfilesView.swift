@@ -91,7 +91,7 @@ struct CodexProfilesView: View {
     private func remaining(_ status: ProviderStatus?, label: String) -> String {
         guard let status, status.hasCurrentQuota,
               let window = status.limitWindows.first(where: { $0.label == label }) else { return "—" }
-        return "\(window.remainingPercent)% left"
+        return "\(quotaPercent(window.remainingPercent, trimsTrailingZero: true)) left"
     }
 }
 
