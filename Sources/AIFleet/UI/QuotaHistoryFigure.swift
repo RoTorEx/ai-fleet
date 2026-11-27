@@ -688,6 +688,9 @@ struct QuotaHistoryDrawing {
 
         drawDateAxis(axis, dates: labeledDates, layout: layout, calendar: calendar, in: context)
         drawLimit(plot, in: context)
+        for crossing in quota.limitCrossings {
+            drawCross(at: axis.point(crossing, 100), radius: 3, color: Palette.limit, in: context)
+        }
         if let reset = quota.earlyResetAt {
             let x = axis.x(reset)
             stroke([CGPoint(x: x, y: plot.minY + 1), CGPoint(x: x, y: plot.maxY)],
@@ -709,7 +712,8 @@ struct QuotaHistoryDrawing {
             return cycleLegendSections(quota, limit: limit)
         case (.overview, .currentQuota(let reading)):
             guard reading.usedPercent != nil else { return [[limit]] }
-            let marker = reading.isStale ? LegendKey("Stale reading", Palette.budget, .point)
+            let marker = reading.usedPercent == 100 ? LegendKey("Quota limit reached", Palette.limit, .cross)
+                : reading.isStale ? LegendKey("Stale reading", Palette.budget, .point)
                 : LegendKey("Latest reading", Palette.actual, .point)
             let reset = reading.window?.resetAt.map { LegendKey("Reset \(chartTimestamp($0, calendar: calendar))", Palette.labels, .none) }
             return [reset.map { [$0] } ?? [], [marker, limit]]
@@ -751,6 +755,9 @@ struct QuotaHistoryDrawing {
         }
         if !quota.planCrossings.isEmpty {
             lines.insert(LegendKey("Daily plan crossed", Palette.limit, .cross), at: 1)
+        }
+        if !quota.limitCrossings.isEmpty {
+            lines.append(LegendKey("Quota limit reached", Palette.limit, .cross))
         }
         if quota.earlyResetAt != nil {
             bands.append(LegendKey("Inactive after early reset", Palette.endedCycle,
@@ -794,6 +801,10 @@ struct QuotaHistoryDrawing {
         }
 
         let y = axis.y(Double(used))
+        if used == 100 {
+            drawCross(at: CGPoint(x: plot.midX, y: y), radius: 3, color: Palette.limit, in: context)
+            return
+        }
         let color = reading.isStale ? Palette.budget : Palette.actual
         context.saveGState()
         context.clip(to: plot)
@@ -887,7 +898,8 @@ struct QuotaHistoryDrawing {
         case .currentQuota(let reading):
             guard let used = reading.usedPercent, time == (reading.measuredAt ?? reading.now) else { return nil }
             let state = reading.isStale ? " used (stale)" : " used"
-            return [timestamp, ReadoutLine(quotaPercent(Double(used)) + state)]
+            let value = ReadoutLine(quotaPercent(Double(used)) + state)
+            return used == 100 ? [timestamp, value, ReadoutLine("Quota limit reached", color: Palette.limit)] : [timestamp, value]
         case .unsupportedQuota, .tokens:
             return nil
         }
@@ -1218,6 +1230,9 @@ private func cycleReadout(_ quota: QuotaCycleChart, at date: Date, cycle: Closed
         lines.append(ReadoutLine("Measured \(chartTimestamp(previous.time, calendar: calendar))"))
     } else if date <= quota.now {
         lines.append(ReadoutLine("No quota sample"))
+    }
+    if quota.limitCrossings.contains(date) {
+        lines.append(ReadoutLine("Quota limit reached", color: Palette.limit))
     }
     let budget = quotaPercent(QuotaPace.budget(at: date, in: cycle))
     lines.append(ReadoutLine("Pacing plan \(budget)"))
