@@ -165,7 +165,7 @@ enum GeminiQuota {
         for bucket in quota.buckets ?? [] {
             guard let model = bucket.modelId, !model.isEmpty, let remaining = bucket.remainingFraction,
                   remaining.isFinite, (0...1).contains(remaining) else { continue }
-            let percent = Int((remaining * 100).rounded())
+            let percent = remaining * 100
             if let previous = models[model], previous.remainingPercent <= percent { continue }
             models[model] = ProviderLimitWindow(id: model, label: model, remainingPercent: percent,
                 resetAt: bucket.resetTime.flatMap { fractional.date(from: $0) ?? plain.date(from: $0) })
@@ -175,7 +175,8 @@ enum GeminiQuota {
             return status("Signed in · no quota data", auth: .signedIn, account: account)
         }
         return ProviderStatus(id: "gemini", name: "Gemini", state: lowest.remainingPercent <= 10 ? .limited : .ok,
-            detail: "\(lowest.remainingPercent)% left", lastUpdated: now, remainingPercent: lowest.remainingPercent,
+            detail: "\(quotaPercent(lowest.remainingPercent, trimsTrailingZero: true)) left",
+            lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: windows, account: account,
             authentication: .signedIn)
     }

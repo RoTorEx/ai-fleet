@@ -92,6 +92,12 @@ func formattedNumber(_ value: Double, fractionDigits: Int) -> String {
     return formatter.string(from: NSNumber(value: value)) ?? String(value)
 }
 
+func quotaPercent(_ value: Double, trimsTrailingZero: Bool = false) -> String {
+    let amount = formattedNumber(value, fractionDigits: 1)
+    if value > 0, amount == "0.0" { return "<0.1%" }
+    if value < 100, amount == "100.0" { return ">99.9%" }
+    return (trimsTrailingZero && amount.hasSuffix(".0") ? String(amount.dropLast(2)) : amount) + "%"
+}
 
 func compactCount(_ value: Int, trimsTrailingZeros: Bool = false) -> String {
     let magnitude = Decimal(value.magnitude)

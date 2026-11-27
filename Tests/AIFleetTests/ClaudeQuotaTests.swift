@@ -60,7 +60,7 @@ final class ClaudeQuotaTests: XCTestCase {
 
     func testMainWindowsShowRemainingQuotaAndFractionalResetTimes() throws {
         let status = try ClaudeQuota.decode(Data(#"{"five_hour":{"utilization":24.5,"resets_at":"2026-10-06T19:39:59.920314+00:00"},"seven_day":{"utilization":90,"resets_at":"2026-10-08T14:59:59Z"},"seven_day_sonnet":{"utilization":99}}"#.utf8))
-        XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [76, 10])
+        XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [75.5, 10])
         XCTAssertEqual(status.limitWindows.map(\.label), ["5h", "7d"])
         XCTAssertNotNil(status.limitWindows[0].resetAt)
         XCTAssertNotNil(status.limitWindows[1].resetAt)
@@ -158,7 +158,7 @@ final class ClaudeQuotaTests: XCTestCase {
         }
         let codex = row(ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Current",
                                       lastUpdated: Date(), remainingPercent: 20))
-        for used in [91, 100] {
+        for used: Double in [91.5, 100] {
             let payload = #"{"five_hour":{"utilization":2},"seven_day":{"utilization":74},"limits":[{"kind":"weekly_scoped","percent":\#(used),"scope":{"model":{"display_name":"Fable"}}}]}"#
             let status = try ClaudeQuota.decode(Data(payload.utf8))
             XCTAssertEqual(status.limitWindows.map(\.label), ["5h", "7d", "7d (Fable)"])

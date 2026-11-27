@@ -10,6 +10,7 @@ Tracks real product and release progress.
 - Remove the list of accounts from the menu legend and match the chart button hover to Refresh.
 - Show the local scan cutoff when the Token Spend chart is empty.
 - Set quota and agent polling intervals with sliders in General settings.
+- Preserve fractional provider quota through history, charts and limit readouts.
 - Use native iTerm automation in the session engine and read panes only for observed agents.
 - Reuse verified Claude authorization for unchanged credentials, serialize native quota CLI work, and load Codex token reports when Statistics requests them.
 

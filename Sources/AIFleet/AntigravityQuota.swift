@@ -144,7 +144,7 @@ enum AntigravityQuota {
                   remaining.isFinite, (0...1).contains(remaining) else { continue }
             let name = model.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? id
             families[family(name), default: []].append(ProviderLimitWindow(
-                id: id, label: name, remainingPercent: Int((remaining * 100).rounded()), resetAt: reset))
+                id: id, label: name, remainingPercent: remaining * 100, resetAt: reset))
         }
         // "Gemini 3.8 Flash (High)", "(Medium)" and "(Low)" draw on one quota: one line when they agree.
         let windows = families.flatMap { family, variants -> [ProviderLimitWindow] in
@@ -159,7 +159,8 @@ enum AntigravityQuota {
             return status("Signed in · no quota data", auth: .signedIn, account: account)
         }
         return ProviderStatus(id: "antigravity", name: "Antigravity", state: lowest.remainingPercent <= 10 ? .limited : .ok,
-            detail: "\(lowest.remainingPercent)% left", lastUpdated: now, remainingPercent: lowest.remainingPercent,
+            detail: "\(quotaPercent(lowest.remainingPercent, trimsTrailingZero: true)) left",
+            lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: windows, account: account,
             authentication: .signedIn)
     }

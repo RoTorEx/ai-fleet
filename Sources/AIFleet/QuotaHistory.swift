@@ -30,7 +30,7 @@ struct QuotaLimitReading {
     let now: Date
     let markedStale: Bool
 
-    var usedPercent: Int? {
+    var usedPercent: Double? {
         guard let window, (0...100).contains(window.remainingPercent) else { return nil }
         return 100 - window.remainingPercent
     }
@@ -61,13 +61,33 @@ struct QuotaHistoryKey: Hashable, Codable {
 struct QuotaObservation: Codable, Equatable {
     let time: Date
     let reset: Date
-    let used: Int
+    let used: Double
+
+    private enum CodingKeys: String, CodingKey { case time, reset, used, preciseUsed }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        time = try values.decode(Date.self, forKey: .time)
+        reset = try values.decode(Date.self, forKey: .reset)
+        used = try values.decodeIfPresent(Double.self, forKey: .preciseUsed)
+            ?? values.decode(Double.self, forKey: .used)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(time, forKey: .time)
+        try values.encode(reset, forKey: .reset)
+        // Older builds can still read the history using the whole-percent value.
+        let rounded = used.rounded()
+        try values.encode(rounded, forKey: .used)
+        if used != rounded { try values.encode(used, forKey: .preciseUsed) }
+    }
 
     func sharesCycle(with other: Self) -> Bool {
         abs(reset.timeIntervalSince(other.reset)) <= QuotaPace.clockTolerance
     }
 
-    init(time: Date, reset: Date, used: Int) {
+    init(time: Date, reset: Date, used: Double) {
         self.time = time
         self.reset = reset
         self.used = used
@@ -168,8 +188,8 @@ struct QuotaCycleChart {
 
     struct Hour: Identifiable {
         let start: Date
-        var percentagePoints: Int? = nil
-        var partialPercentagePoints: Int? = nil
+        var percentagePoints: Double? = nil
+        var partialPercentagePoints: Double? = nil
         var id: Date { start }
     }
 
@@ -216,7 +236,7 @@ struct QuotaCycleChart {
         return "\(cycle.lowerBound.formatted(format)) – \(cycle.upperBound.formatted(format))"
     }
 
-    func measuredUse(at date: Date) -> Int? {
+    func measuredUse(at date: Date) -> Double? {
         let segment = segments.first { points in
             guard let first = points.first, let last = points.last else { return false }
             return first.time <= date && date <= last.time
@@ -229,7 +249,7 @@ struct QuotaCycleChart {
         return segments.flatMap { segment in
             zip(segment, segment.dropFirst()).compactMap { previous, reading in
                 let plan = QuotaPace.budget(at: reading.time, in: cycle)
-                return Double(previous.used) <= plan && Double(reading.used) > plan ? reading.time : nil
+                return previous.used <= plan && reading.used > plan ? reading.time : nil
             }
         }
     }
@@ -256,7 +276,7 @@ struct QuotaCycleChart {
 
     func projections(at date: Date) -> [(period: Forecast.Period, used: Double)] {
         guard let latest, date > latest.time else { return [] }
-        let used = Double(latest.used)
+        let used = latest.used
         return forecasts.compactMap { forecast in
             let end = forecast.plotEndpoint(reset: latest.reset)
             guard date <= end.time else { return nil }
@@ -370,7 +390,7 @@ struct QuotaCycleChart {
         let elapsed = last.time.timeIntervalSince(cycleStart)
         guard elapsed >= UsageHours.hour else { return [] }
         let remainingTime = last.reset.timeIntervalSince(last.time)
-        let used = Double(last.used)
+        let used = last.used
         func forecast(_ period: Forecast.Period, rate: Double) -> Forecast {
             let estimate = used + rate * remainingTime
             let exhaustion = rate > 0 && estimate >= 100 ? last.time.addingTimeInterval((100 - used) / rate) : nil
@@ -380,7 +400,7 @@ struct QuotaCycleChart {
         let target = last.time.addingTimeInterval(-24 * UsageHours.hour)
         if let sample = samples.last(where: { $0.time <= target }),
            target.timeIntervalSince(sample.time) <= QuotaPace.maximumObservationAge {
-            projections.append(forecast(.day, rate: Double(last.used - sample.used) / last.time.timeIntervalSince(sample.time)))
+            projections.append(forecast(.day, rate: (last.used - sample.used) / last.time.timeIntervalSince(sample.time)))
         }
         return projections
     }
@@ -405,7 +425,7 @@ struct QuotaCycleChart {
             guard start < end else { return Hour(start: start) }
             var index = firstIndex
             var complete = samples[index].time <= start && end == hourEnd
-            var observed: Int?
+            var observed: Double?
             while index + 1 < samples.count, samples[index].time < end {
                 let left = samples[index]
                 let right = samples[index + 1]

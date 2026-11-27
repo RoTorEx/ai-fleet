@@ -5,7 +5,7 @@ final class WeeklyQuotaPacingTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let day: TimeInterval = 86_400
 
-    private func report(remaining: Int = 60, label: String = "7d", resetIn: TimeInterval? = 4 * 86_400,
+    private func report(remaining: Double = 60, label: String = "7d", resetIn: TimeInterval? = 4 * 86_400,
                         observedAgo: TimeInterval? = 60, quotaState: ProviderStatus.QuotaState = .available,
                         auth: ProviderStatus.Authentication = .signedIn, provider: String = "codex",
                         accountID: String = "a") -> StatisticsProviderReport {

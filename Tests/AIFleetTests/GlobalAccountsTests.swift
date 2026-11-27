@@ -12,7 +12,7 @@ final class GlobalAccountsTests: XCTestCase {
         let work = store.add(name: "Work", email: "work@example.test")
         store.attachGlobal("codex", to: work.id)
         let service = StatusService(session: URLSession(configuration: .ephemeral))
-        func status(_ email: String, _ remaining: Int) -> ProviderStatus {
+        func status(_ email: String, _ remaining: Double) -> ProviderStatus {
             ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Current", lastUpdated: Date(),
                 remainingPercent: remaining, account: ProviderAccountIdentity(email: email, organizationID: "org",
                     organizationName: nil, subscriptionType: "business"), authentication: .signedIn)

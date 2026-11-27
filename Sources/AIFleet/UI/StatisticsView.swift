@@ -797,7 +797,7 @@ private struct KimiTablePanel: View {
             Table(windows) {
                 TableColumn("Window", value: \.label)
                 TableColumn("Usage") { Text(usageText($0)).monospacedDigit() }
-                TableColumn("Remaining") { Text("\($0.remainingPercent)%").monospacedDigit() }
+                TableColumn("Remaining") { Text(quotaPercent($0.remainingPercent, trimsTrailingZero: true)).monospacedDigit() }
                 TableColumn("Reset") { Text($0.resetAt.map(dateTimeText) ?? "unknown") }
             }
             .frame(minHeight: 190)

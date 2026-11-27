@@ -172,7 +172,7 @@ enum ClaudeQuota {
                       (0...100).contains(used) else { return nil }
                 let reset = window.resets_at.flatMap { fractional.date(from: $0) ?? plain.date(from: $0) }
                 return ProviderLimitWindow(id: id, label: label,
-                                           remainingPercent: Int((100 - used).rounded()), resetAt: reset)
+                                           remainingPercent: 100 - used, resetAt: reset)
             }
         // A model's own weekly cap arrives separately and can run out before the overall one.
         let parseDate = { (value: String?) in value.flatMap { fractional.date(from: $0) ?? plain.date(from: $0) } }
@@ -185,7 +185,7 @@ enum ClaudeQuota {
         let remaining = selected?.remainingPercent
         return ProviderStatus(id: "claude", name: "Claude",
                               state: remaining.map { $0 <= 10 ? .limited : .ok } ?? .ok,
-                              detail: remaining.map { "\($0)% left" } ?? "Signed in · no account quota data",
+                              detail: remaining.map { "\(quotaPercent($0, trimsTrailingZero: true)) left" } ?? "Signed in · no account quota data",
                               lastUpdated: now, remainingPercent: remaining, windowLabel: selected?.label,
                               resetAt: selected?.resetAt, limitWindows: windows,
                               quotaState: remaining == 0 ? .exhausted : .available)
@@ -206,7 +206,7 @@ enum ClaudeQuota {
                 guard kind == "weekly_scoped", let model = scope?.model?.display_name, !model.isEmpty,
                       let percent, percent.isFinite, (0...100).contains(percent) else { return nil }
                 return ProviderLimitWindow(id: "weekly_scoped_\(model.lowercased())", label: "7d (\(model))",
-                                           remainingPercent: Int((100 - percent).rounded()), resetAt: date(resets_at),
+                                           remainingPercent: 100 - percent, resetAt: date(resets_at),
                                            weeklyModel: model)
             }
         }

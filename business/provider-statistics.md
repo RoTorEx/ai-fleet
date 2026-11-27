@@ -147,7 +147,12 @@ the total on a separate line and each displayed category's count with its
 share in parentheses. Select one category to inspect it on a scale fitted to its own values.
 
 The main menu reports remaining quota. The chart labels the used percentage,
-calculated as 100 minus remaining. A current-only limit uses the reading from
+calculated as 100 minus remaining. Quota readings retain the provider's reported
+precision, including the percentage calculated from counters or ratios. Graphs
+display to one decimal place. Values that would round across zero or full quota
+use an inequality so the display agrees with the measured limit state. Older
+saved whole-percent measurements retain their original values.
+A current-only limit uses the reading from
 the selected Providers row, marks stale readings and labels unavailable hourly
 history. Kimi's five-hour window remains a live reading. Weekly and monthly
 history and forecasts require a verified quota window with the corresponding inputs.
