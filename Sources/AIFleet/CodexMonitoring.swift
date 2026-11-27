@@ -20,6 +20,7 @@ struct CodexMonitoringResult {
 @MainActor
 final class CodexMonitoringStore: ObservableObject {
     static let shared = CodexMonitoringStore()
+    private static let minimumQuotaInterval: TimeInterval = 5 * 60
     @Published private(set) var profiles: [CodexMonitoringProfile]
     @Published private(set) var results: [String: CodexMonitoringResult] = [:]
     @Published private(set) var refreshing = false
@@ -38,6 +39,7 @@ final class CodexMonitoringStore: ObservableObject {
     private let loginAccounts: AccountStore?
     private var operation: CodexAuthenticationOperation?
     private var timer: Timer?
+    private var quotaInterval = CodexMonitoringStore.minimumQuotaInterval
     private var refreshTask: Task<Void, Never>?
     private var lastRefresh: Date?
     private var lastReportRefresh: Date?
@@ -377,12 +379,33 @@ final class CodexMonitoringStore: ObservableObject {
         save()
     }
 
-    func start() {
+    func start(pollEvery interval: TimeInterval) {
         guard timer == nil else { return }
+        quotaInterval = max(interval, Self.minimumQuotaInterval)
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        scheduleQuotaTimer()
+    }
+
+    func scheduleQuotaChecks(every interval: TimeInterval) {
+        let effectiveInterval = max(interval, Self.minimumQuotaInterval)
+        guard effectiveInterval != quotaInterval else { return }
+        quotaInterval = effectiveInterval
+        if timer != nil { scheduleQuotaTimer() }
+    }
+
+    private func scheduleQuotaTimer() {
+        timer?.invalidate()
+        let now = Date()
+        let due = max(now, (lastRefresh ?? now).addingTimeInterval(quotaInterval))
+        let next = Timer(fire: due, interval: quotaInterval, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard self?.timer === timer else { return }
+                self?.refresh()
+            }
         }
+        next.tolerance = 5
+        timer = next
+        RunLoop.main.add(next, forMode: .default)
     }
 
     func stop() {
@@ -509,7 +532,7 @@ final class CodexMonitoringStore: ObservableObject {
     private func refresh(force: Bool, includeReports: Bool) {
         guard !SwitchCoordinator.shared.active.contains("codex") else { return }
         guard !refreshing, authenticatingID == nil, !profiles.isEmpty,
-              force || lastRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+              force || lastRefresh.map({ Date().timeIntervalSince($0) >= quotaInterval }) ?? true else { return }
         refreshing = true
         fetchingReports = includeReports
         let profiles = self.profiles
@@ -518,8 +541,10 @@ final class CodexMonitoringStore: ObservableObject {
             var homes: [URL] = []
             defer {
                 if !Task.isCancelled {
-                    self.lastRefresh = Date()
-                    if includeReports { self.lastReportRefresh = self.lastRefresh }
+                    let completedAt = Date()
+                    self.lastRefresh = completedAt
+                    self.timer?.fireDate = completedAt.addingTimeInterval(self.quotaInterval)
+                    if includeReports { self.lastReportRefresh = completedAt }
                 }
                 self.refreshing = false
                 self.fetchingReports = false

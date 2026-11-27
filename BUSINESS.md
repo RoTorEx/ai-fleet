@@ -241,7 +241,7 @@ subscription charges.
   General settings can hide rows that require sign-in in the Providers tab.
   The switch is off by default. Accounts with an unknown login stay visible.
   Sign-in progress and errors add one detail line below it; a manual refresh spins the
-  Refresh icon (the 60-second quota poll stays quiet) instead of replacing the status.
+  Refresh icon (scheduled quota polls stay quiet) instead of replacing the status.
   Integrations opens the installed Lens in color in the terminal selected in
   General settings or Grist in the default browser. The terminal choices are
   System Default and iTerm2. System Default follows the handler for shell
@@ -273,7 +273,12 @@ subscription charges.
 
 ## Decision-bearing defaults
 
-- Provider status polling remains every `60 seconds` for timely quota state.
+- General → Monitoring sets the automatic quota interval from 1 to 10 minutes
+  in whole-minute steps. The 1-minute default keeps quota state timely. Slower
+  polling reduces background requests and delays new measurements and alerts.
+  A changed interval reschedules the active timer. Manual Refresh still requests
+  current limits. [Saved Codex logins](business/codex-profiles.md) keep their
+  minimum interval.
   Claude quota requests within a running app are spaced at least
   `300 seconds` (five minutes),
   including manual refresh/opening views. This app-defined interval bounds

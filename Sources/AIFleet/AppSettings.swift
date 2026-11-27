@@ -36,6 +36,7 @@ func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
+    static let pollingIntervalRange = 1...10
 
     private let defaults: UserDefaults
 
@@ -86,6 +87,12 @@ final class AppSettings: ObservableObject {
     @Published var terminalApplication: TerminalApplication {
         didSet { defaults.set(terminalApplication.rawValue, forKey: "terminal.application") }
     }
+    @Published private(set) var quotaPollMinutes: Int {
+        didSet { defaults.set(quotaPollMinutes, forKey: "monitoring.quotaPollMinutes") }
+    }
+    @Published private(set) var agentPollSeconds: Int {
+        didSet { defaults.set(agentPollSeconds, forKey: "monitoring.agentPollSeconds") }
+    }
     @Published var analyticsAutoRefreshEnabled: Bool {
         didSet { defaults.set(analyticsAutoRefreshEnabled, forKey: "analytics.autoRefresh.enabled") }
     }
@@ -119,6 +126,8 @@ final class AppSettings: ObservableObject {
         menuClosesOnOutsideClick = defaults.object(forKey: "menu.closesOnOutsideClick") as? Bool ?? true
         hideSignedOutAccounts = defaults.bool(forKey: "menu.hideSignedOutAccounts")
         terminalApplication = defaults.string(forKey: "terminal.application").flatMap(TerminalApplication.init(rawValue:)) ?? .systemDefault
+        quotaPollMinutes = Self.normalizedPollingInterval(defaults.object(forKey: "monitoring.quotaPollMinutes") as? Int ?? 1)
+        agentPollSeconds = Self.normalizedPollingInterval(defaults.object(forKey: "monitoring.agentPollSeconds") as? Int ?? 2)
         analyticsAutoRefreshEnabled = defaults.object(forKey: "analytics.autoRefresh.enabled") as? Bool ?? true
         if defaults.object(forKey: "analytics.autoRefresh.minutes") != nil {
             analyticsRefreshMinutes = Self.normalizedRefreshMinutes(
@@ -185,6 +194,20 @@ final class AppSettings: ObservableObject {
         default:
             break
         }
+    }
+
+    func setQuotaPollMinutes(_ minutes: Int) {
+        let value = Self.normalizedPollingInterval(minutes)
+        if quotaPollMinutes != value { quotaPollMinutes = value }
+    }
+
+    func setAgentPollSeconds(_ seconds: Int) {
+        let value = Self.normalizedPollingInterval(seconds)
+        if agentPollSeconds != value { agentPollSeconds = value }
+    }
+
+    private static func normalizedPollingInterval(_ value: Int) -> Int {
+        min(pollingIntervalRange.upperBound, max(pollingIntervalRange.lowerBound, value))
     }
 
     func addNotificationThreshold(_ threshold: Int) {

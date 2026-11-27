@@ -70,6 +70,17 @@ struct SettingsView: View {
             } header: { Text("Menu") }
 
             Section {
+                pollingInterval("Quota checks", unit: "min", selection: Binding(
+                    get: { settings.quotaPollMinutes }, set: settings.setQuotaPollMinutes
+                ))
+                    .help("Requests updated account limits in the background. Provider cooldowns may delay individual checks.")
+                pollingInterval("Agent checks", unit: "s", selection: Binding(
+                    get: { settings.agentPollSeconds }, set: settings.setAgentPollSeconds
+                ))
+                    .help("Updates running sessions and tracks replies or requests for input. With the menu closed, this runs when Agent session alerts are on.")
+            } header: { Text("Monitoring") }
+
+            Section {
                 Toggle("Hide signed-out accounts", isOn: $settings.hideSignedOutAccounts)
                     .help("Hide rows that need sign-in in the Providers tab")
                 ForEach(ProviderCatalog.all.sorted { $0.name < $1.name }) { provider in
@@ -127,6 +138,23 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func pollingInterval(_ title: String, unit: String, selection: Binding<Int>) -> some View {
+        let range = AppSettings.pollingIntervalRange
+        let interval = Binding(get: { Double(selection.wrappedValue) }, set: { selection.wrappedValue = Int($0.rounded()) })
+        let display = "\(selection.wrappedValue) \(unit)"
+        return LabeledContent(title) {
+            HStack(spacing: 8) {
+                Slider(value: interval, in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(display)
+                Text(display)
+                    .monospacedDigit()
+                    .frame(width: 40, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func notificationSound(_ event: NotificationSoundEvent) -> some View {

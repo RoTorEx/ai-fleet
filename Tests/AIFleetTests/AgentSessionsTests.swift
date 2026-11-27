@@ -172,6 +172,37 @@ final class AgentSessionsTests: XCTestCase {
     }
 
     @MainActor
+    func testChangingThePollIntervalReschedulesTheSameRunningEngine() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("engine")
+        let script = #"""
+        #!/bin/sh
+        count=0
+        while IFS= read -r request; do
+            count=$((count+1))
+            printf '{"protocol":1,"requestID":%s,"kind":"snapshot","observedAt":%s,"sessions":[]}\n' "$count" "$count"
+        done
+        """#
+        try (script + "\n").write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let service = AgentSessionsService(executableURL: executable)
+        defer { service.stop() }
+        service.setPollingInterval(10)
+        service.start()
+        for _ in 0..<100 where service.observedAt == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(service.observedAt, Date(timeIntervalSince1970: 1))
+
+        service.setPollingInterval(1)
+        let deadline = Date().addingTimeInterval(3)
+        while service.observedAt == Date(timeIntervalSince1970: 1), Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(service.observedAt, Date(timeIntervalSince1970: 2))
+    }
+
+    @MainActor
     func testSessionAlertsKeepReadingAfterMenuCloses() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

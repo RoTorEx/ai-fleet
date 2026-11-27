@@ -56,10 +56,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        let settings = AppSettings.shared
+        let quotaInterval = TimeInterval(settings.quotaPollMinutes * 60)
+        settings.$agentPollSeconds
+            .sink { [weak self] seconds in
+                self?.agents.setPollingInterval(TimeInterval(seconds))
+            }
+            .store(in: &cancellables)
         ProviderLaunchStore.shared.installCommandIntegration()
         UsageAnalyticsService.shared.startDailyRefreshSchedule()
         CodexMonitoringStore.shared.synchronizeAccounts(AccountStore.shared)
-        CodexMonitoringStore.shared.start()
+        CodexMonitoringStore.shared.start(pollEvery: quotaInterval)
 
         let statusBarController = StatusBarController(
             service: StatusService.shared,
@@ -79,7 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusBarController?.handleNotification(action)
         }
         observeQuotaHistory()
-        StatusService.shared.start()
+        StatusService.shared.start(pollEvery: quotaInterval)
+        settings.$quotaPollMinutes
+            .dropFirst()
+            .sink { minutes in
+                let interval = TimeInterval(minutes * 60)
+                StatusService.shared.scheduleQuotaChecks(every: interval)
+                CodexMonitoringStore.shared.scheduleQuotaChecks(every: interval)
+            }
+            .store(in: &cancellables)
 
         hotkeyObserver = AppSettings.shared.$hotkey
             .dropFirst()
@@ -146,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AccountStore.shared.cancelCodexSignIn()
         AccountStore.shared.cancelProviderSignIn()
         ProviderLaunchStore.shared.cancelSignIn()
+        StatusService.shared.stop()
         CodexMonitoringStore.shared.stop()
     }
 
