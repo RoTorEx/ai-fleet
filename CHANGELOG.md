@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Align weekly quota date labels and grid lines with local midnight while keeping the daily plan tied to the provider reset. Keep flat usage visible through gaps with matching readings and show the last known value when readings differ.
+
 ## [1.7.7] - 2026-11-26
 
 - Open quota charts from Statistics or the Providers popover in a movable, resizable window with its own account selection.

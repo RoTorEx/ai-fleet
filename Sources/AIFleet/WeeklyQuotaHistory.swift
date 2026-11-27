@@ -170,6 +170,7 @@ struct WeeklyQuotaChart {
     let pace: WeeklyQuotaPace
     let cycleStart: Date?
     let segments: [[WeeklyQuotaObservation]]
+    let gaps: [(previous: WeeklyQuotaObservation, next: WeeklyQuotaObservation)]
     let forecasts: [Forecast]
     let hours: [Hour]
     let cycleResets: [Date]
@@ -283,6 +284,11 @@ struct WeeklyQuotaChart {
             earlyResetAt = nil
         }
         segments = Self.segments(from: displayed)
+        gaps = zip(segments, segments.dropFirst()).compactMap { left, right in
+            guard let previous = left.last, let next = right.first,
+                  next.time.timeIntervalSince(previous.time) > WeeklyQuotaPace.maximumObservationAge else { return nil }
+            return (previous, next)
+        }
         let correction = displayed.indices.dropFirst().last { index in
             displayed[index].used < displayed[index - 1].used
         }
@@ -327,8 +333,8 @@ struct WeeklyQuotaChart {
         var result: [[WeeklyQuotaObservation]] = []
         for sample in samples {
             if let previous = result.last?.last,
-               sample.time.timeIntervalSince(previous.time) <= WeeklyQuotaPace.maximumObservationAge,
-               sample.used >= previous.used {
+               sample.used >= previous.used,
+               sample.used == previous.used || sample.time.timeIntervalSince(previous.time) <= WeeklyQuotaPace.maximumObservationAge {
                 result[result.count - 1].append(sample)
             } else {
                 result.append([sample])
