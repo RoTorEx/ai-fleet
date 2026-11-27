@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.9] - 2026-11-27
+
 - Show captured Kimi requests and replies in the shared agent notification format.
 
 ## [1.7.8] - 2026-11-27
