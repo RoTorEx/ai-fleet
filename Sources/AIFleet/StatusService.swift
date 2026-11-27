@@ -21,7 +21,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     @Published var lastError: String?
     @Published private(set) var isRefreshing = false
     /// Only a refresh the user asked for spins the menu's Refresh icon; the
-    /// 60-second quota poll and the refresh on menu open stay quiet.
+    /// Automatic quota polls and the refresh on menu open stay quiet.
     @Published private(set) var isManualRefresh = false
     @Published private(set) var isMonitoring = false
     private var refreshID: UUID?
@@ -174,17 +174,26 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
-    func start() {
+    func start(pollEvery interval: TimeInterval) {
+        guard !isMonitoring else { return }
         isMonitoring = true
         if notificationsAvailable {
             configureNotifications()
         }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        scheduleQuotaChecks(every: interval)
+    }
+
+    func scheduleQuotaChecks(every interval: TimeInterval) {
+        guard isMonitoring else { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
             Task { @MainActor in
+                guard self?.timer === timer else { return }
                 self?.refresh()
             }
         }
+        timer?.tolerance = 5
     }
 
     func refreshNotificationSettings() {

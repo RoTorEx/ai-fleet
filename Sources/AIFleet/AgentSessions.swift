@@ -204,6 +204,7 @@ final class AgentSessionsService: ObservableObject {
     var onAlertsRetired: (([String]) -> Void)?
     private var transport: AgentTransport?
     private var timer: Timer?
+    private var pollingInterval: TimeInterval = 2
     private var generation = UUID()
     private var nextID = 0
     private var pendingRefresh: Int?
@@ -251,8 +252,22 @@ final class AgentSessionsService: ObservableObject {
     private func startObservation() {
         refresh(force: true)
         guard isObserving, timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        schedulePolls()
+    }
+
+    func setPollingInterval(_ interval: TimeInterval) {
+        guard interval != pollingInterval else { return }
+        pollingInterval = interval
+        if isObserving { schedulePolls() }
+    }
+
+    private func schedulePolls() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: pollingInterval, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard self?.timer === timer else { return }
+                self?.refresh()
+            }
         }
         timer?.tolerance = 0.3
     }

@@ -91,8 +91,11 @@ One private fleet-session-engine ships inside Contents/MacOS. Protocol-1 JSON
 lines travel over pipes with request IDs. Commands are refresh and jump; no shell,
 external CLI lookup, sockets or daemon installation are needed.
 
-Inventory runs every 2 seconds while the menu is open or agent session alerts
-are enabled. Window/Git mapping is
+General → Monitoring sets the inventory interval from 1 to 10 seconds in
+whole-second steps. The 2-second default keeps discovery responsive. Inventory
+runs while the menu is open or agent session alerts are enabled. A slower
+interval reduces background scans and may delay alerts. Changing the interval
+reschedules active observation without restarting the engine. Window/Git mapping is
 cached for 30 seconds, refreshed on new identities or manual refresh. All-session
 activity is sampled at most every 5 seconds, immediately on entry/manual refresh
 or inventory change. These split intervals bound reads while keeping the visible

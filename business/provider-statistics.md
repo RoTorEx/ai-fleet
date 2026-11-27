@@ -208,8 +208,9 @@ uses the tightest reported monthly cap, matching the menu reading.
   cycle start. Headroom is the current day's plan minus observed usage, in
   percentage points. Blue steps show reported cumulative use, with green fill
   below the plan and red fill above it. See [Kimi billing-cycle rules](https://www.kimi.com/en/help/membership/membership-update-rules).
-- A current sample is at most 15 minutes old. That covers three normal Claude
-  or saved Codex refresh intervals and fifteen regular polls. If readings on
+- A current sample is at most 15 minutes old, which covers the largest
+  10-minute automatic quota interval. Each Mac saves its own observations
+  of the shared provider account quota. If readings on
   both sides of a longer gap agree in the same cycle, the overview stays flat
   at the reported percentage. If they differ, a dotted connector joins the
   measured endpoints and hover lists both values and timestamps.

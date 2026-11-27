@@ -118,9 +118,10 @@ leaving credential directories and history intact. Sign out first to clear login
 
 ## Measurement and accounting
 
-The app checks profile refresh eligibility every 60 seconds. Profile refreshes
-are spaced at least 300 seconds after the previous sweep by default. An explicit
-Refresh bypasses that interval. An in-progress sweep handles repeated refresh
+Automatic profile sweeps use the longer of five minutes or the Quota checks
+setting in General → Monitoring. The delay starts when the previous sweep
+finishes. Changing the setting reschedules the next sweep. An explicit Refresh
+bypasses that interval. An in-progress sweep handles repeated refresh
 requests. Login/logout is disabled until it finishes. Fleet measures at most
 two distinct credential homes at once to limit simultaneous requests. One slot is
 shared by native monitoring commands across Codex and Claude. Each result is
