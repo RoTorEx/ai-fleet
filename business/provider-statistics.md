@@ -148,9 +148,10 @@ share in parentheses. Select one category to inspect it on a scale fitted to its
 
 The main menu reports remaining quota. The chart labels the used percentage,
 calculated as 100 minus remaining. Quota readings retain the provider's reported
-precision, including the percentage calculated from counters or ratios. Graphs
-display to one decimal place. Values that would round across zero or full quota
-use an inequality so the display agrees with the measured limit state. Older
+precision, including the percentage calculated from counters or ratios. Quota
+labels display up to two decimal places and omit trailing zeros. Values that
+would round to zero or 100% use an inequality so the display agrees with the
+measured limit state. Older
 saved whole-percent measurements retain their original values.
 A current-only limit uses the reading from
 the selected Providers row, marks stale readings and labels unavailable hourly
@@ -201,7 +202,7 @@ uses the tightest reported monthly cap, matching the menu reading.
   the old scheduled cycle across the height of the plot and dashes the plan
   through that part. Hover shows both reset times.
 - The pacing plan divides the quota across the cycle's days. Weekly cycles
-  have seven 24-hour steps, starting at about 14.3%. Kimi refreshes monthly
+  have seven 24-hour steps, starting at about 14.29%. Kimi refreshes monthly
   on the subscription cycle. The API provides the upcoming reset, so the
   monthly plot estimates the start by subtracting one UTC calendar month.
   That yields 28–31 daily steps and preserves the reset's clock time. The

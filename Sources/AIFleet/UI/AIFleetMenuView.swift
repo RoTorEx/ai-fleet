@@ -960,11 +960,11 @@ struct LimitWindowLine: View {
                 .font(limitWindowFont)
                 .foregroundColor(windowColor)
                 .lineLimit(1)
-                .frame(width: 42, alignment: .trailing)
+                .frame(width: 46, alignment: .trailing)
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)
-                .padding(.leading, 8)
+                .padding(.leading, 4)
 
             Spacer(minLength: 0)
         }
@@ -1007,7 +1007,7 @@ struct LimitWindowLine: View {
         if blockingWindow != nil {
             return "-"
         }
-        return quotaPercent(window.remainingPercent, trimsTrailingZero: true)
+        return quotaPercent(window.remainingPercent)
     }
 
     private var resetColor: Color {

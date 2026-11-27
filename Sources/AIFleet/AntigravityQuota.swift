@@ -159,7 +159,7 @@ enum AntigravityQuota {
             return status("Signed in · no quota data", auth: .signedIn, account: account)
         }
         return ProviderStatus(id: "antigravity", name: "Antigravity", state: lowest.remainingPercent <= 10 ? .limited : .ok,
-            detail: "\(quotaPercent(lowest.remainingPercent, trimsTrailingZero: true)) left",
+            detail: "\(quotaPercent(lowest.remainingPercent)) left",
             lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: windows, account: account,
             authentication: .signedIn)
