@@ -5,6 +5,8 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Mark measured quota exhaustion with a red cross at 100% in the quota overview.
+- Use native iTerm automation in the session engine and read panes only for observed agents.
+- Reuse verified Claude authorization for unchanged credentials, serialize native quota CLI work, and load Codex token reports when Statistics requests them.
 
 ## [1.7.9] - 2026-11-27
 

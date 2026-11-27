@@ -96,14 +96,15 @@ are enabled. Window/Git mapping is
 cached for 30 seconds, refreshed on new identities or manual refresh. All-session
 activity is sampled at most every 5 seconds, immediately on entry/manual refresh
 or inventory change. These split intervals bound reads while keeping the visible
-monitor current; short between-poll events may be missed. Jump has an independent
-warmed worker, so it never waits behind a status scan. At most two JXA helpers are
-needed regardless of session count.
+monitor current; short between-poll events may be missed. The engine reads iTerm2
+through native Apple Events using its existing Automation access. Inventory narrows
+pane discovery to TTYs of observed agents. Jump keeps an independent worker and
+revalidates the exact pane before selecting it.
 
 Visible Agents keeps updating after loss of keyboard focus; the standalone TUI's
 60-second user-idle sleep does not apply here. Closing the menu with alerts off,
 turning alerts off with the menu closed, or quitting sends EOF. Workers finish
-bounded in-flight work and drop/reap helpers. Scans never overlap in Swift. A
+bounded in-flight work. Scans never overlap in Swift. A
 pending scan after 15 seconds is marked stale; an unconfirmed Jump after 8 seconds
 becomes retryable. Those deadlines bound UI uncertainty rather than establish
 process death. Replies must match request ID and connection generation. Failed

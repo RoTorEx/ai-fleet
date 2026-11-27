@@ -40,12 +40,15 @@ final class CodexMonitoringStore: ObservableObject {
     private var timer: Timer?
     private var refreshTask: Task<Void, Never>?
     private var lastRefresh: Date?
+    private var lastReportRefresh: Date?
+    private var fetchingReports = false
+    private var reportRefreshPending = false
     private var sharedSnapshots: [String: CodexSharedLimitSnapshot]
-    private let measure: (URL) async -> CodexMonitoringResult
+    private let measure: (URL, Bool) async -> CodexMonitoringResult
     private let authenticate: @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void
 
     init(defaults: UserDefaults = .standard, root: URL? = nil, loginAccounts: AccountStore? = nil,
-         measure: ((URL) async -> CodexMonitoringResult)? = nil,
+         measure: ((URL, Bool) async -> CodexMonitoringResult)? = nil,
          authenticate: @escaping @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void = {
              try $0.run($1, timeout: $1 == .login ? 600 : 30, profileDirectory: $2)
          }) {
@@ -56,20 +59,7 @@ final class CodexMonitoringStore: ObservableObject {
         self.root = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("AI Fleet/CodexProfiles", isDirectory: true)).standardizedFileURL
         self.authenticate = authenticate
-        self.measure = measure ?? { directory in
-            let beforeIdentity = try? CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
-            let usageTask = Task.detached(priority: .utility) {
-                try? CodexAccountUsageReader(profileDirectory: directory).read()
-            }
-            let connection = ProviderConnection(id: directory.lastPathComponent, providerID: "codex", configDirectory: directory.path)
-            let status = await StatusService.shared.checkCodex(connection: connection)
-            let usage = await usageTask.value
-            let sameIdentity = beforeIdentity != nil && beforeIdentity == (try? CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json")))
-            return CodexMonitoringResult(status: status, usage: sameIdentity ? usage : nil,
-                usageError: !sameIdentity ? "Profile identity changed or is unavailable; refresh again."
-                    : usage == nil ? "Account tokens unavailable; quota is shown independently." : nil,
-                usageIdentity: sameIdentity && usage != nil ? beforeIdentity : nil)
-        }
+        self.measure = measure ?? Self.measureProfile
         var ids = Set<String>()
         profiles = (defaults.data(forKey: "codex.monitoringProfiles")
             .flatMap { try? JSONDecoder().decode([CodexMonitoringProfile].self, from: $0) } ?? [])
@@ -77,6 +67,38 @@ final class CodexMonitoringStore: ObservableObject {
         activeAccountID = defaults.string(forKey: "codex.activeAccountID")
         nextLaunchAccountID = defaults.string(forKey: CodexTerminalLaunch.selectionKey)
         terminalSetupNotice = nextLaunchAccountID != nil
+    }
+
+    private static func measureProfile(_ directory: URL, includeReports: Bool) async -> CodexMonitoringResult {
+        let auth = directory.appendingPathComponent("auth.json")
+        let identity = try? CodexCredentialSwitch.identity(at: auth)
+        let connection = ProviderConnection(id: directory.lastPathComponent, providerID: "codex", configDirectory: directory.path)
+        var status = await StatusService.shared.checkCodex(connection: connection)
+
+        if status.authentication == .signInRequired, let identity, !Task.isCancelled,
+           (try? CodexCredentialSwitch.identity(at: auth)) == identity {
+            let renewed = await Task.detached(priority: .utility) {
+                (try? CodexAccountUsageReader(profileDirectory: directory).refreshAuthentication()) != nil
+            }.value
+            if renewed, (try? CodexCredentialSwitch.identity(at: auth)) == identity {
+                status = await StatusService.shared.checkCodex(connection: connection)
+            }
+        }
+        guard includeReports, !Task.isCancelled else {
+            return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+        }
+        let identityError = "Profile identity changed or is unavailable; refresh again."
+        guard let identity, (try? CodexCredentialSwitch.identity(at: auth)) == identity else {
+            return CodexMonitoringResult(status: status, usage: nil, usageError: identityError)
+        }
+        let usage = await Task.detached(priority: .utility) {
+            try? CodexAccountUsageReader(profileDirectory: directory).read()
+        }.value
+        let sameIdentity = identity == (try? CodexCredentialSwitch.identity(at: auth))
+        return CodexMonitoringResult(status: status, usage: sameIdentity ? usage : nil,
+            usageError: !sameIdentity ? identityError
+                : usage == nil ? "Account tokens unavailable; quota is shown independently." : nil,
+            usageIdentity: sameIdentity && usage != nil ? identity : nil)
     }
 
     func directory(for profile: CodexMonitoringProfile) throws -> URL {
@@ -366,6 +388,7 @@ final class CodexMonitoringStore: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        reportRefreshPending = false
         operation?.cancel()
         refreshTask?.cancel()
     }
@@ -470,19 +493,41 @@ final class CodexMonitoringStore: ObservableObject {
         await refreshTask?.value
     }
 
+    func refreshReports(force: Bool = false) {
+        guard force || lastReportRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        if refreshing && !fetchingReports {
+            reportRefreshPending = true
+            return
+        }
+        refresh(force: true, includeReports: true)
+    }
+
     func refresh(force: Bool = false) {
+        refresh(force: force, includeReports: false)
+    }
+
+    private func refresh(force: Bool, includeReports: Bool) {
         guard !SwitchCoordinator.shared.active.contains("codex") else { return }
         guard !refreshing, authenticatingID == nil, !profiles.isEmpty,
               force || lastRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
         refreshing = true
+        fetchingReports = includeReports
         let profiles = self.profiles
         refreshTask = Task {
             var byHome: [URL: [CodexMonitoringProfile]] = [:]
             var homes: [URL] = []
             defer {
-                self.lastRefresh = Date()
+                if !Task.isCancelled {
+                    self.lastRefresh = Date()
+                    if includeReports { self.lastReportRefresh = self.lastRefresh }
+                }
                 self.refreshing = false
+                self.fetchingReports = false
                 self.refreshTask = nil
+                if self.reportRefreshPending && !Task.isCancelled {
+                    self.reportRefreshPending = false
+                    self.refreshReports(force: true)
+                }
             }
             for profile in profiles {
                 guard !Task.isCancelled else { return }
@@ -500,9 +545,16 @@ final class CodexMonitoringStore: ObservableObject {
                     self.recordMeasurementError(error, profile: profile)
                 }
             }
-            await QuotaRefreshBatch.run(homes, measure: self.measure) { directory, result in
+            await QuotaRefreshBatch.run(homes, measure: { await self.measure($0, includeReports) }) { directory, result in
                 for profile in byHome[directory] ?? [] {
-                    self.results[profile.id] = result
+                    if !includeReports, result.usage == nil, let previous = self.results[profile.id],
+                       let identity = previous.usageIdentity,
+                       (try? CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))) == identity {
+                        self.results[profile.id] = CodexMonitoringResult(status: result.status, usage: previous.usage,
+                            usageError: previous.usageError, usageIdentity: identity)
+                    } else {
+                        self.results[profile.id] = result
+                    }
                     guard let active = self.activeAccountID, profile.accountID == active else { continue }
                     do {
                         let saved = try self.directory(for: profile)

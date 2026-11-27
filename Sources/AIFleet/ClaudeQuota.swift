@@ -21,9 +21,11 @@ struct ClaudeQuotaCredential {
     }
 
     struct Resolution {
+        enum Source: Equatable { case file, keychain }
         let credential: ClaudeQuotaCredential?
         let detail: String
         var reason: ProviderStatus.QuotaFailure = .credentialsUnavailable
+        var source: Source? = nil
     }
 
     static func decodeResolution(_ data: Data, now: Date = Date()) -> Resolution {
@@ -55,7 +57,8 @@ struct ClaudeQuotaCredential {
         }
         var failure = Resolution(credential: nil, detail: "Limits access unavailable")
         if let data = try? Data(contentsOf: directory.appendingPathComponent(".credentials.json")) {
-            let result = decodeResolution(data)
+            var result = decodeResolution(data)
+            result.source = .file
             if result.credential != nil { return result }
             failure = result
         }
@@ -65,9 +68,84 @@ struct ClaudeQuotaCredential {
                 executableURL: URL(fileURLWithPath: "/usr/bin/security"),
                 arguments: ["find-generic-password", "-s", profile?.keychainService ?? "Claude Code-credentials", "-w"]),
               result.exitCode == 0 else { return failure }
-        return decodeResolution(result.data)
+        var resolved = decodeResolution(result.data)
+        resolved.source = .keychain
+        return resolved
     }
 
+}
+
+@MainActor
+final class ClaudeQuotaAuthorization {
+    private struct Scope: Hashable {
+        let directory: String?
+        let executable: URL?
+    }
+
+    private struct Fingerprint: Equatable {
+        let token: SHA256.Digest
+        let source: ClaudeQuotaCredential.Resolution.Source
+
+        init?(_ resolution: ClaudeQuotaCredential.Resolution) {
+            guard let credential = resolution.credential, let source = resolution.source else { return nil }
+            token = SHA256.hash(data: Data(credential.accessToken.utf8))
+            self.source = source
+        }
+    }
+
+    private struct Entry {
+        let snapshot: ClaudeAuthSnapshot
+        let credential: Fingerprint
+        let validUntil: Date
+    }
+
+    private var entries: [Scope: Entry] = [:]
+    private let inspect: @Sendable (ClaudeProfile, URL?) -> ClaudeAuthSnapshot
+    private let resolve: @Sendable (ClaudeAuthSnapshot, ClaudeProfile) -> ClaudeQuotaCredential.Resolution
+
+    init(inspect: @escaping @Sendable (ClaudeProfile, URL?) -> ClaudeAuthSnapshot = { profile, executable in
+        NativeQuotaWork.run { ClaudeAuthReader(executableURL: executable, environment: profile.environment()).readSnapshot() }
+    }, resolve: @escaping @Sendable (ClaudeAuthSnapshot, ClaudeProfile) -> ClaudeQuotaCredential.Resolution = {
+        ClaudeQuotaCredential.resolve(snapshot: $0, profile: $1)
+    }) {
+        self.inspect = inspect
+        self.resolve = resolve
+    }
+
+    func check(_ profile: ClaudeProfile, executable: URL?, now: Date = Date(), force: Bool = false) async
+        -> (ClaudeAuthSnapshot, ClaudeQuotaCredential.Resolution) {
+        let scope = Scope(directory: profile.configDirectory, executable: executable)
+        entries = entries.filter { $0.value.validUntil > now }
+        let cached = force ? nil : entries[scope]
+        let (snapshot, credential, entry) = await Task.detached(priority: .utility) { [inspect, resolve] in
+            if let cached {
+                let observed = resolve(cached.snapshot, profile)
+                if Fingerprint(observed) == cached.credential, observed.credential?.expiresAt.map({ $0 > now }) ?? true {
+                    return (cached.snapshot, observed, Optional(cached))
+                }
+            }
+            let snapshot = inspect(profile, executable)
+            let observed = resolve(snapshot, profile)
+            let entry = Fingerprint(observed).flatMap { fingerprint -> Entry? in
+                guard snapshot.auth == .signedIn, snapshot.account?.email?.isEmpty == false else { return nil }
+                let deadline = now.addingTimeInterval(300)
+                return Entry(snapshot: snapshot, credential: fingerprint,
+                    validUntil: min(deadline, observed.credential?.expiresAt ?? deadline))
+            }
+            return (snapshot, observed, entry)
+        }.value
+        if !Task.isCancelled { entries[scope] = entry }
+        return (snapshot, credential)
+    }
+
+    func reject(_ profile: ClaudeProfile, executable: URL?, resolution: ClaudeQuotaCredential.Resolution) {
+        let scope = Scope(directory: profile.configDirectory, executable: executable)
+        if entries[scope]?.credential == Fingerprint(resolution) { entries.removeValue(forKey: scope) }
+    }
+
+    func invalidate(directory: String?) {
+        entries = entries.filter { $0.key.directory != directory }
+    }
 }
 
 enum ClaudeQuota {
