@@ -26,6 +26,7 @@ struct QuotaHistoryTarget: Identifiable, Equatable {
     var primaryQuotaWindow: ProviderLimitWindow? {
         let windows = quotaWindows
         let accountWindows = windows.filter { $0.weeklyModel == nil }
+        if provider == .kimi, let month = accountWindows.first(where: { $0.historyPeriod == .monthly }) { return month }
         return accountWindows.first { $0.isWeeklyQuota }
             ?? (accountWindows.isEmpty ? windows : accountWindows).max {
                 ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0)
@@ -36,12 +37,12 @@ struct QuotaHistoryTarget: Identifiable, Equatable {
         QuotaHistoryRequest(targetID: id, provider: provider, identity: report?.identity)
     }
 
-    func quotaFigure(history: WeeklyQuotaHistory, now: Date, calendar: Calendar = .current,
+    func quotaFigure(history: QuotaHistory, now: Date, calendar: Calendar = .current,
                      range: QuotaHistoryRange = .threeDays, displayedReset: Date? = nil) -> QuotaHistoryFigureData {
         guard provider != .qwen else { return .unsupportedQuota }
         let window = primaryQuotaWindow
-        if let window, window.weeklyModel == nil, let report, report.weeklyWindows.contains(window) {
-            return .quota(WeeklyQuotaChart(report: report, window: window, history: history,
+        if let window, window.weeklyModel == nil, let report, report.historyWindows.contains(window) {
+            return .quota(QuotaCycleChart(report: report, window: window, history: history,
                                            now: now, calendar: calendar, range: range, displayedReset: displayedReset))
         }
         return .currentQuota(QuotaLimitReading(window: window, measuredAt: status.lastUpdated, now: now,
@@ -73,7 +74,7 @@ struct QuotaHistoryView: View {
     let openInWindow: ((QuotaHistoryRequest) -> Void)?
     let selectTarget: ((QuotaHistoryRequest) -> Void)?
     @Binding var selection: QuotaHistoryRequest?
-    @ObservedObject private var quotaHistory = WeeklyQuotaHistoryStore.shared
+    @ObservedObject private var quotaHistory = QuotaHistoryStore.shared
     @State private var snapshot = UsageAnalyticsService.shared.snapshot
     @State private var refreshingLocalTokens = UsageAnalyticsService.shared.isRefreshing
     @AppStorage("quotaHistory.hourlyDays") private var range: QuotaHistoryRange = .sevenDays
@@ -111,9 +112,10 @@ struct QuotaHistoryView: View {
                     : nil
                 let otherLimits = target.quotaWindows.filter { $0.id != target.primaryQuotaWindow?.id }
                 let quota = quotaData.map {
-                    QuotaHistoryDrawing(data: $0, calendar: calendar, range: range, otherLimits: otherLimits)
+                    QuotaHistoryDrawing(data: $0, calendar: calendar, range: range, otherLimits: otherLimits,
+                                        provider: target.provider)
                 }
-                let weekly: WeeklyQuotaChart? = if case .quota(let chart)? = quotaData { chart } else { nil }
+                let cycle: QuotaCycleChart? = if case .quota(let chart)? = quotaData { chart } else { nil }
                 VStack(alignment: .leading, spacing: stackSpacing) {
                     HStack(spacing: 8) {
                         Text(target.provider == .qwen ? "Provider" : "Quota account")
@@ -122,7 +124,7 @@ struct QuotaHistoryView: View {
                         providerControl(target: target, request: request)
                         Spacer(minLength: 4)
                         if quota != nil {
-                            cycleControls(weekly, request: request)
+                            cycleControls(cycle, request: request)
                         }
                         if let openInWindow {
                             Button {
@@ -160,7 +162,7 @@ struct QuotaHistoryView: View {
         .onReceive(UsageAnalyticsService.shared.$isRefreshing) { refreshingLocalTokens = $0 }
     }
 
-    private func cycleControls(_ chart: WeeklyQuotaChart?, request: QuotaHistoryRequest) -> some View {
+    private func cycleControls(_ chart: QuotaCycleChart?, request: QuotaHistoryRequest) -> some View {
         let label = chart?.isHistorical == true ? "Past cycle" : "Cycle"
         return HStack(spacing: 3) {
             cycleButton("Previous quota cycle", symbol: "chevron.left", offset: 1, chart: chart, request: request)
@@ -174,7 +176,7 @@ struct QuotaHistoryView: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func cycleButton(_ label: String, symbol: String, offset: Int, chart: WeeklyQuotaChart?,
+    private func cycleButton(_ label: String, symbol: String, offset: Int, chart: QuotaCycleChart?,
                              request: QuotaHistoryRequest) -> some View {
         let reset = chart?.cycleReset(offset: offset)
         return Button {

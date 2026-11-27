@@ -8,6 +8,7 @@ struct ProviderAccountIdentity: Equatable {
     let organizationID: String?
     let organizationName: String?
     let subscriptionType: String?
+    var providerUserID: String? = nil
 
     var planLabel: String? {
         guard let type = subscriptionType, !type.isEmpty else { return nil }

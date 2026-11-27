@@ -130,6 +130,16 @@ struct StatisticsProviderReport: Equatable {
     static func make(account: FleetAccount, connection: ProviderConnection, status: ProviderStatus,
                      measurement: CodexMonitoringResult? = nil) -> StatisticsProviderReport? {
         let quotaIdentity = ConnectionIdentity(status: status)
+        if connection.providerID == "kimi", status.authentication == .signedIn,
+           let userID = status.account?.providerUserID {
+            guard quotaIdentity.map({ $0.email == ConnectionIdentity.normalize(account.email) }) != false,
+                  connection.verifiedIdentity.map({ expected in quotaIdentity.map { expected.matches($0) } == true }) != false
+            else { return nil }
+            let identity = ConnectionIdentity(email: "", organizationID: nil, providerUserID: userID)
+            return StatisticsProviderReport(provider: connection.providerID, accountID: account.id, identity: identity,
+                fetchedAt: status.lastUpdated, accountUsage: nil, limits: status.limitWindows,
+                quotaAuthentication: status.authentication, quotaState: status.quotaState)
+        }
         let usageIdentity = measurement?.usage != nil ? measurement?.usageIdentity.map {
             ConnectionIdentity(email: $0.email, organizationID: $0.accountID)
         } : nil

@@ -1,9 +1,27 @@
 import Foundation
 
-/// Weekly quota pacing for one identity-verified account report.
-/// Every value stays in provider percentage units; local token counts never enter it.
-/// Only the provider-reported window and reset timestamp are used: no hourly history, forecast or assumed lifetime.
-struct WeeklyQuotaPace: Equatable {
+enum QuotaPeriod: String {
+    case weekly = "Weekly"
+    case monthly = "Monthly"
+
+    var summaryLabel: String { self == .weekly ? "7d" : "1m" }
+
+    func cycle(endingAt reset: Date) -> ClosedRange<Date>? {
+        guard reset.timeIntervalSince1970.isFinite else { return nil }
+        switch self {
+        case .weekly:
+            return reset.addingTimeInterval(-QuotaPace.weekSeconds)...reset
+        case .monthly:
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            guard let start = calendar.date(byAdding: .month, value: -1, to: reset), start < reset else { return nil }
+            return start...reset
+        }
+    }
+}
+
+/// Quota pacing for one identity-verified account report in provider percentage units.
+struct QuotaPace: Equatable {
     enum State: Equatable {
         /// Fresh observation inside its provider window; pacing values are present.
         case current
@@ -11,19 +29,17 @@ struct WeeklyQuotaPace: Equatable {
         case stale
         /// The reported reset has passed (or preceded the observation); the old percentage no longer describes the window.
         case resetPending
-        /// Weekly percentage is fresh but the reset timestamp is missing or inconsistent with the window.
+        /// The percentage is fresh but the reset timestamp is missing or inconsistent with the window.
         case partial
-        /// No trustworthy weekly percentage for this account.
+        /// No trustworthy percentage for this account.
         case unavailable
     }
 
     /// Observations older than this are not current enough for pacing (see business/provider-statistics.md).
     static let maximumObservationAge: TimeInterval = 15 * 60
     static let daySeconds: TimeInterval = 24 * 60 * 60
-    static let dayCount = 7
     /// Provider windows whose reported duration is exactly one week.
-    static let weekSeconds = Double(dayCount) * daySeconds
-    static let budgetStepPercent = 100 / Double(dayCount)
+    static let weekSeconds = 7 * daySeconds
     /// Reset timestamps may round against the observation clock by this much.
     static let clockTolerance: TimeInterval = 60
 
@@ -39,23 +55,22 @@ struct WeeklyQuotaPace: Equatable {
     var sustainablePercentPerDay: Double?
 
     static func make(report: StatisticsProviderReport, window selected: ProviderLimitWindow? = nil, now: Date,
-                     maximumAge: TimeInterval = WeeklyQuotaPace.maximumObservationAge) -> WeeklyQuotaPace {
-        var pace = WeeklyQuotaPace()
+                     maximumAge: TimeInterval = QuotaPace.maximumObservationAge) -> QuotaPace {
+        var pace = QuotaPace()
         let measuredStates: [ProviderStatus.QuotaState] = [.available, .exhausted, .stale]
         let trusted = report.quotaAuthentication == .signedIn && measuredStates.contains(report.quotaState)
-        guard trusted, let window = selected ?? report.weeklyWindows.first(where: { $0.weeklyModel == nil }),
-              window.isWeeklyQuota,
+        guard trusted, let window = selected ?? report.historyWindows.first(where: { $0.weeklyModel == nil }),
+              let period = window.historyPeriod,
               (0...100).contains(window.remainingPercent) else { return pace }
         pace.usedPercent = 100 - window.remainingPercent
         guard report.quotaState != .stale, let observed = report.fetchedAt,
               observed <= now.addingTimeInterval(clockTolerance),
               now.timeIntervalSince(observed) <= maximumAge else { pace.state = .stale; return pace }
-        guard let reset = window.resetAt, reset.timeIntervalSince1970.isFinite else { pace.state = .partial; return pace }
+        guard let reset = window.resetAt, let cycle = period.cycle(endingAt: reset) else { pace.state = .partial; return pace }
         guard reset > now, reset > observed else { pace.state = .resetPending; return pace }
-        let windowStart = reset.addingTimeInterval(-weekSeconds)
         // A reset further away than one window cannot place the observation inside it.
-        guard observed >= windowStart.addingTimeInterval(-clockTolerance) else { pace.state = .partial; return pace }
-        let budget = budget(at: observed, cycleStart: windowStart)
+        guard observed >= cycle.lowerBound.addingTimeInterval(-clockTolerance) else { pace.state = .partial; return pace }
+        let budget = budget(at: observed, in: cycle)
         let left = reset.timeIntervalSince(now)
         pace.state = .current
         pace.timeToReset = left
@@ -65,13 +80,18 @@ struct WeeklyQuotaPace: Equatable {
         return pace
     }
 
-    static func budget(at date: Date, cycleStart: Date) -> Double {
-        let elapsedDays = floor(max(0, date.timeIntervalSince(cycleStart)) / daySeconds)
-        return min(Double(dayCount), elapsedDays + 1) * 100 / Double(dayCount)
+    static func days(in cycle: ClosedRange<Date>) -> Int {
+        Int((cycle.upperBound.timeIntervalSince(cycle.lowerBound) / daySeconds).rounded())
+    }
+
+    static func budget(at date: Date, in cycle: ClosedRange<Date>) -> Double {
+        let elapsedDays = floor(max(0, date.timeIntervalSince(cycle.lowerBound)) / daySeconds)
+        let dayCount = Double(days(in: cycle))
+        return min(dayCount, elapsedDays + 1) * 100 / dayCount
     }
 }
 
-extension WeeklyQuotaPace {
+extension QuotaPace {
     /// Up to two leading units, with seconds rounded up to the next minute.
     static func countdownText(_ seconds: TimeInterval) -> String {
         let minutes = Int(max(0, ceil(seconds / 60)))

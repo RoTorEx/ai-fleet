@@ -9,7 +9,7 @@ struct LogsView: View {
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
     @ObservedObject private var updater = UpdateService.shared
-    @ObservedObject private var quotaHistory = WeeklyQuotaHistoryStore.shared
+    @ObservedObject private var quotaHistory = QuotaHistoryStore.shared
     @State private var sourceIssues: [StatisticsSourceIssue] = []
 
     var body: some View {

@@ -260,9 +260,10 @@ window with its own account selection.
 Claude, Codex and Kimi list their current limits together and
 plot the primary account quota. A reported five-hour account limit appears on
 the right of the summary row, with its reset time on hover. A current reading
-appears when the primary window has no hourly history. Weekly history follows the verified account and
-weekly limit. The hourly charts share a 3-, 5- or 7-day range and use the device's
-time zone. Local tokens shows input, cache and output from the selected
+appears when the primary window has no hourly history. **Weekly Quota** and
+Kimi's **Monthly Quota** follow the verified account and its reported cycle.
+**Quota Usage** and **Token Spend** share a 3-, 5- or 7-day range and use the device's
+time zone. Token Spend shows input, cache and output from the selected
 provider's logs on this Mac. Account ownership is unknown for those records.
 The account quota plot uses saved provider readings. The local token plot uses
 the last scan's saved totals. A hatched bar represents a partial hour. Hover
@@ -270,7 +271,7 @@ brightens the selected hour on both hourly plots. The normal Refresh action
 updates the local cache incrementally. Control-click Refresh in Statistics and
 choose **Rebuild Local Token History** to read all retained local journals again.
 Hover over a plot to open a card with measurements beside the cursor, or select a token
-category to fit that plot's scale to the chosen series. The weekly plot shows
+category to fit that plot's scale to the chosen series. The quota overview shows
 the daily budget, observations and the projection based on average pace since
 the cycle began.
 The 24-hour projection and quota bars appear as measurements accumulate.

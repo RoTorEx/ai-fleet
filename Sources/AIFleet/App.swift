@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink {
                 let rows = menuProviderRows(accounts: accounts.accounts, enabled: AppSettings.shared.isEnabled,
                     global: status.status(for:), statusForConnection: status.status(for:), codex: codex)
-                WeeklyQuotaHistoryStore.shared.observe(rows.compactMap { $0.statisticsReport(codex: codex) })
+                QuotaHistoryStore.shared.observe(rows.compactMap { $0.statisticsReport(codex: codex) })
             }
             .store(in: &cancellables)
     }
