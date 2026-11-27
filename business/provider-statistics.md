@@ -17,7 +17,9 @@ periods or provider chips uses saved aggregates. Scheduled scans and the normal
 Refresh action reuse unchanged files and resume growing journals from verified
 checkpoints. Control-click Refresh in Statistics to rebuild local token history
 from all retained source files. Opening charts and moving their cursors read
-saved measurements and aggregates.
+saved measurements and aggregates. An empty Token Spend chart gives the saved
+scan cutoff or shows that the first scan is pending. Refresh local tokens reads
+new or changed journals for activity after the cutoff.
 
 ## Sources and accounting
 
@@ -128,8 +130,10 @@ space permits, with compact units at narrow widths.
 The quota overview has its own cursor.
 Observed daily-plan crossings display a red cross in the overview. A measured
 100% reading at the start of each exhausted stretch displays the same cross on
-the quota ceiling, including when the first saved reading was exhausted. Plan and
-limit crossings snap within 60 minutes on either side of the point. The two
+the quota ceiling, including when the first saved reading was exhausted. Both types
+of cross snap within six points of the visible mark on weekly and monthly plots,
+including at the edge of the plot or next to a gap. Away from the mark, the timeline
+snaps within 60 minutes on either side of a supported crossing. The two
 hourly charts share the selected hour. Their bars use equal opacity at rest.
 A diagonal hatch marks a partial hour on either plot. Both brighten only the
 selected hour's bars. Each chart shows its own card for that hour.
