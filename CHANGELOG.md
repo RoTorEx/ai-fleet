@@ -5,6 +5,7 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Align weekly quota date labels and grid lines with local midnight while keeping the daily plan tied to the provider reset. Keep flat usage visible through gaps with matching readings and show the last known value when readings differ.
+- Keep the Providers panel open and show a confirmation when Remove is selected from a provider action menu that extends outside the panel.
 
 ## [1.7.7] - 2026-11-26
 

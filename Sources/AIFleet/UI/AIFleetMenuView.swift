@@ -640,7 +640,6 @@ struct ProviderLimitRow: View {
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
-    @State private var confirmsRemoval = false
     @State private var isNameHovered = false
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
@@ -714,12 +713,6 @@ struct ProviderLimitRow: View {
                     .foregroundColor(color).fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, FleetRowMetrics.detailIndent)
             }
-        }
-        .confirmationDialog("Remove \(status.name) (\(entry.account.badge)) from this account?", isPresented: $confirmsRemoval) {
-            Button("Remove", role: .destructive, action: removeConnection)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("AI Fleet removes this provider link. Credentials, history and running sessions stay on this Mac.")
         }
     }
 
@@ -809,24 +802,37 @@ struct ProviderLimitRow: View {
         if !entry.isSetup {
             items.append(nil)
             items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing && !SwitchCoordinator.shared.active.contains(status.providerID)) {
-                confirmsRemoval = true
+                if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
             })
         }
         let menu = ActionMenu(items: items)
         withExtendedLifetime(menu) { menu.popUp(below: nameFrame) }
     }
+
     private func removeConnection() {
-        guard !actionsBusy, !SwitchCoordinator.shared.active.contains(status.providerID) else { return }
+        guard !actionsBusy, !SwitchCoordinator.shared.active.contains(status.providerID),
+              let account = accounts.accounts.first(where: { $0.id == entry.account.id }),
+              account.connection(for: status.providerID)?.id == entry.connection.id else { return }
         if status.providerID == "codex" {
-            guard codexProfiles.forgetAccount(entry.account) else { return }
+            guard codexProfiles.forgetAccount(account) else { return }
         } else {
-            do { try providerLaunch.forgetProvider(status.providerID, accountID: entry.account.id) }
+            do { try providerLaunch.forgetProvider(status.providerID, accountID: account.id) }
             catch { return }
         }
-        accounts.detach(status.providerID, from: entry.account.id)
+        accounts.detach(status.providerID, from: account.id)
         service.refresh()
     }
+}
 
+@MainActor
+func confirmProviderRemoval(_ provider: String, badge: String) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Remove \(provider) (\(badge)) from this account?"
+    alert.informativeText = "AI Fleet removes this provider link. Credentials, history and running sessions stay on this Mac."
+    alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+    alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+    return alert.runModal() == .alertSecondButtonReturn
 }
 
 /// A small native menu built from closures, opened at the pointer.
@@ -844,6 +850,7 @@ final class ActionMenu: NSObject {
 
     private let items: [Item?]
     private let fontSize: CGFloat?
+    private var selectedAction: (() -> Void)?
 
     init(items: [Item?], fontSize: CGFloat? = nil) {
         self.items = items
@@ -871,18 +878,20 @@ final class ActionMenu: NSObject {
             }
             menu.addItem(menuItem)
         }
-        // Synchronous: the caller keeps `self` alive until the menu closes.
-        if let host = (NSApplication.shared.keyWindow as? FleetMenuPanel)?.hostingView, frame != .zero {
-            let flipped = host.isFlipped
-            let point = NSPoint(x: frame.minX, y: flipped ? frame.maxY + 3 : host.bounds.height - frame.maxY - 3)
-            menu.popUp(positioning: nil, at: point, in: host)
+        let app = NSApplication.shared
+        if let panel = app.currentEvent?.window as? FleetMenuPanel ?? app.keyWindow as? FleetMenuPanel {
+            panel.popUpActionMenu(menu, below: frame)
         } else {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
+        // Actions that open another window run after AppKit finishes menu tracking.
+        let action = selectedAction
+        selectedAction = nil
+        action?()
     }
 
     @objc private func run(_ sender: NSMenuItem) {
-        items[sender.tag]?.action()
+        selectedAction = items[sender.tag]?.action
     }
 }
 
