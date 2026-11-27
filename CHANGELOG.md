@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.8] - 2026-11-27
+
 - Launch a signed-in provider directly from its row in the menu. Use that account and the selected terminal for this launch while keeping the default account and running sessions.
 - Poll two independent Codex or private Claude credential homes at a time. Share near-simultaneous reads of the same Codex credential and pause only the affected credential when the provider rate-limits it.
 - Choose System Default or iTerm2 for new terminal integrations in General settings. Connect a new provider to an existing account directly from Add Account by entering its email.
