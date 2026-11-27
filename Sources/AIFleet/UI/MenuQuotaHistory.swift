@@ -190,16 +190,13 @@ struct MenuQuotaHistoryButton: View {
     @State private var anchor = NSView()
 
     var body: some View {
-        Button {
+        MenuIconButton(width: 23, height: 20) {
             presentation.toggle(target, anchoredTo: anchor, openStatistics: openStatistics)
-        } label: {
+        } icon: {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(presentation.presented == target.id ? Color.primary : Color.secondary)
-                .frame(width: 23, height: 20)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("\(target.label) quota history")
         .accessibilityIdentifier("quota-history-\(target.id)")
         .background {

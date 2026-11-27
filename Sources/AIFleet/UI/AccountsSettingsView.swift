@@ -60,11 +60,12 @@ struct AccountsSettingsView: View {
             Button("Cancel \(provider.capitalized) switch") { switching.cancel(provider) }.controlSize(.small)
         }
         CodexAccountAuthenticationStatus(store: codex, accounts: store)
-        if store.signingInProviderID == "antigravity" {
+        if let providerID = store.signingInProviderID {
+            let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
             HStack {
                 ProgressView().controlSize(.small)
-                Text("Complete Antigravity sign-in in your browser…")
-                Button("Cancel sign-in") { store.cancelAntigravitySignIn() }
+                Text("Complete \(name) sign-in in your browser…")
+                Button("Cancel sign-in") { store.cancelProviderSignIn() }
             }.font(.caption)
         }
         if let error = store.launchError {
@@ -242,7 +243,11 @@ private struct ConnectionRow: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .help(sharedLogin ? "Uses the shared terminal login. Sign in here once to keep access when the terminal account changes." : status?.detail ?? "")
                 Spacer(minLength: 6)
-                actions.controlSize(.small).disabled(busy)
+                if providerLaunch.signingIn == ProviderLaunchStore.SignInTarget(accountID: account.id, providerID: connection.providerID) {
+                    Button("Cancel sign-in") { providerLaunch.cancelSignIn() }.controlSize(.small)
+                } else {
+                    actions.controlSize(.small).disabled(busy)
+                }
                 Menu {
                     Button("Disconnect \(name)…", role: .destructive) { confirmsDisconnect = true }
                 } label: {

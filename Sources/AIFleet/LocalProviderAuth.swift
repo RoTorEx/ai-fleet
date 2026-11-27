@@ -35,11 +35,11 @@ struct ClaudeAuthReader {
         readSnapshot().auth
     }
 
-    func readSnapshot() -> ClaudeAuthSnapshot {
+    func readSnapshot(cancellation: LocalCommandCancellation? = nil) -> ClaudeAuthSnapshot {
         guard let executableURL,
               let result = LocalCommandReader.read(executableURL: executableURL,
                                                    arguments: ["auth", "status"], timeout: timeout,
-                                                   environment: environment) else {
+                                                   environment: environment, cancellation: cancellation) else {
             return ClaudeAuthSnapshot(auth: .unknown)
         }
         return Self.decodeSnapshot(result.data, exitCode: result.exitCode)
@@ -83,13 +83,46 @@ struct ClaudeAuthSnapshot {
     var account: ProviderAccountIdentity? = nil
 }
 
+/// Owns only the native process started for the current sign-in command.
+final class LocalCommandCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var running: (process: Process, wake: DispatchSemaphore)?
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    fileprivate func start(_ process: Process, wake: DispatchSemaphore) throws -> Bool {
+        try lock.withLock {
+            guard !cancelled else { return false }
+            try process.run()
+            running = (process, wake)
+            return true
+        }
+    }
+
+    fileprivate func finished() {
+        lock.withLock { running = nil }
+    }
+
+    func cancel() {
+        lock.withLock {
+            guard !cancelled else { return }
+            cancelled = true
+            guard let running else { return }
+            if running.process.isRunning { kill(running.process.processIdentifier, SIGTERM) }
+            running.wake.signal()
+        }
+    }
+}
+
 enum LocalCommandReader {
     static func read(executableURL: URL, arguments: [String], timeout: TimeInterval = 10,
-                     environment: [String: String]? = nil)
+                     environment: [String: String]? = nil, cancellation: LocalCommandCancellation? = nil)
         -> (data: Data, exitCode: Int32)? {
         let process = Process()
         let output = Pipe()
-        let finished = DispatchSemaphore(value: 0)
+        let wake = DispatchSemaphore(value: 0)
+        let exited = DispatchSemaphore(value: 0)
         process.executableURL = executableURL
         process.arguments = arguments
         process.environment = environment
@@ -97,12 +130,20 @@ enum LocalCommandReader {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { _ in finished.signal() }
+        process.terminationHandler = { _ in
+            exited.signal()
+            wake.signal()
+        }
         do {
-            try process.run()
+            if let cancellation {
+                guard try cancellation.start(process, wake: wake) else { return nil }
+            } else {
+                try process.run()
+            }
         } catch {
             return nil
         }
+        defer { cancellation?.finished() }
         // Drain while the child runs: a full pipe must not prevent process exit.
         let drain = CommandOutputDrain()
         let drained = DispatchSemaphore(value: 0)
@@ -110,15 +151,17 @@ enum LocalCommandReader {
             drain.data = output.fileHandleForReading.readDataToEndOfFile()
             drained.signal()
         }
-        guard finished.wait(timeout: .now() + timeout) == .success else {
-            process.terminate()
-            if finished.wait(timeout: .now() + 0.2) != .success {
+        let completed = wake.wait(timeout: .now() + timeout) == .success
+        let cancelled = cancellation?.isCancelled == true
+        guard completed, !cancelled else {
+            if !cancelled, process.isRunning { kill(process.processIdentifier, SIGTERM) }
+            if exited.wait(timeout: .now() + 0.2) != .success, process.isRunning {
                 kill(process.processIdentifier, SIGKILL)
             }
             process.waitUntilExit()
             return nil
         }
-        guard drained.wait(timeout: .now() + 1) == .success else { return nil }
+        guard drained.wait(timeout: .now() + 1) == .success, cancellation?.isCancelled != true else { return nil }
         return (drain.data, process.terminationStatus)
     }
 }

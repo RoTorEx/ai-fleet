@@ -72,7 +72,9 @@ login with `--region global` for `kimi.ai`; there is no site chooser. The native
 CLI writes that region’s config and credential slot, which quota monitoring
 then reads from the same home. Existing other-region credentials are preserved,
 never relabelled as global credentials. The current default is not
-changed. A failed login cannot replace an existing profile association. Gemini
+changed. Cancel sign-in in Accounts or Cancel in the menu stops the native login
+started by Fleet. A failed or cancelled login cannot replace an existing profile
+association. Gemini
 and Qwen complete interactive native sign-in on the first command after Switch;
 Fleet does not create a terminal for that step. Real browser/SSO completion is
 not established by fixture tests.

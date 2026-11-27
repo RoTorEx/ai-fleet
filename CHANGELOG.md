@@ -5,6 +5,10 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Mark measured quota exhaustion with a red cross at 100% in the quota overview.
+- Snap the cursor to nearby quota limit and daily plan crosses on weekly and monthly charts.
+- Cancel a browser sign-in started by Fleet from Accounts or the menu.
+- Remove the list of accounts from the menu legend and match the chart button hover to Refresh.
+- Show the local scan cutoff when the Token Spend chart is empty.
 - Use native iTerm automation in the session engine and read panes only for observed agents.
 - Reuse verified Claude authorization for unchanged credentials, serialize native quota CLI work, and load Codex token reports when Statistics requests them.
 

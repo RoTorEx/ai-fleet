@@ -143,9 +143,13 @@ final class AccountStore: ObservableObject {
     @Published private(set) var signingInProviderID: String?
     private var codexLoginOperation: CodexAuthenticationOperation?
     private var antigravityLogin: AntigravityAuthentication?
+    private var nativeLogin: LocalCommandCancellation?
 
     func cancelCodexSignIn() { codexLoginOperation?.cancel() }
-    func cancelAntigravitySignIn() { antigravityLogin?.cancel() }
+    func cancelProviderSignIn() {
+        antigravityLogin?.cancel()
+        nativeLogin?.cancel()
+    }
     private let defaults: UserDefaults
     private let home: URL
     private var nextBadge: Int
@@ -381,15 +385,21 @@ final class AccountStore: ObservableObject {
             launchError = "Complete login in the provider CLI, then refresh AI Fleet. No terminal was opened."
             return
         }
+        let cancellation = LocalCommandCancellation()
+        nativeLogin = cancellation
         signingInProviderID = providerID
         Task {
             let arguments = ProviderCatalog.loginArguments(for: providerID)
             let environment = providerID == "claude" ? ClaudeProfile.current.environment() : ProcessInfo.processInfo.environment
             let result = await Task.detached(priority: .userInitiated) {
-                LocalCommandReader.read(executableURL: executable, arguments: arguments, timeout: 600, environment: environment)
+                LocalCommandReader.read(executableURL: executable, arguments: arguments, timeout: 600,
+                                        environment: environment, cancellation: cancellation)
             }.value
+            self.nativeLogin = nil
             self.signingInProviderID = nil
-            self.launchError = result?.exitCode == 0 ? nil : "Login did not complete. Check the provider's browser login."
+            if !cancellation.isCancelled, result?.exitCode != 0 {
+                self.launchError = "Login did not complete. Check the provider's browser login."
+            }
             StatusService.shared.refresh()
         }
     }

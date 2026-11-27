@@ -267,6 +267,11 @@ enum ProviderTerminalLaunch {
 
 @MainActor
 final class ProviderLaunchStore: ObservableObject {
+    struct SignInTarget: Equatable {
+        let accountID: String
+        let providerID: String
+    }
+
     static let shared = ProviderLaunchStore()
     @Published private(set) var profiles: [ProviderLaunchProfile]
     @Published private(set) var selected: [String: String]
@@ -278,6 +283,8 @@ final class ProviderLaunchStore: ObservableObject {
     @Published private(set) var messageAccountID: String?
     @Published private(set) var messageProviderID: String?
     @Published private(set) var busy = false
+    @Published private(set) var signingIn: SignInTarget?
+    private var signInCancellation: LocalCommandCancellation?
     private let defaults: UserDefaults
     private let home: URL
 
@@ -392,6 +399,14 @@ final class ProviderLaunchStore: ObservableObject {
         } catch { message = error.localizedDescription; messageIsError = true }
     }
 
+    func cancelSignIn() {
+        guard let signInCancellation, let signingIn else { return }
+        signInCancellation.cancel()
+        messageAccountID = signingIn.accountID
+        messageProviderID = signingIn.providerID
+        message = "Cancelling sign-in…"
+    }
+
     func signIn(_ account: FleetAccount, providerID: String, executable: URL? = nil) {
         guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
         if providerID == GLMCodingPlan.providerID {
@@ -424,20 +439,33 @@ final class ProviderLaunchStore: ObservableObject {
                 throw ProviderTerminalLaunch.Failure.missingCLI(providerID)
             }
             let environment = try ProviderTerminalLaunch.environment(profile, home: home, inheriting: ProcessInfo.processInfo.environment)
-            busy = true; message = "Complete \(providerID) sign-in in your browser. The default launch account is unchanged."
+            let cancellation = LocalCommandCancellation()
+            signInCancellation = cancellation
+            signingIn = SignInTarget(accountID: account.id, providerID: providerID)
+            busy = true
+            message = "Complete \(providerID) sign-in in your browser. The default launch account is unchanged."
             Task {
-                defer { busy = false; StatusService.shared.refresh() }
+                defer {
+                    if cancellation.isCancelled { message = "Sign-in cancelled." }
+                    signInCancellation = nil
+                    signingIn = nil
+                    busy = false
+                    StatusService.shared.refresh()
+                }
                 await StatusService.shared.joinRefreshBeforeAccountAuth()
+                guard !cancellation.isCancelled else { return }
                 if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) {
                     LocalCommandReader.read(executableURL: executable, arguments: ProviderCatalog.loginArguments(for: providerID),
-                                            timeout: 600, environment: environment)
+                                            timeout: 600, environment: environment, cancellation: cancellation)
                 }.value
+                guard !cancellation.isCancelled else { return }
                 let verified: Bool
                 if providerID == "claude", result?.exitCode == 0 {
                     let snapshot = await Task.detached(priority: .utility) {
-                        ClaudeAuthReader(executableURL: executable, environment: environment).readSnapshot()
+                        ClaudeAuthReader(executableURL: executable, environment: environment).readSnapshot(cancellation: cancellation)
                     }.value
+                    guard !cancellation.isCancelled else { return }
                     if snapshot.auth == .signedIn, let email = snapshot.account?.email {
                         let identity = ConnectionIdentity(email: email, organizationID: snapshot.account?.organizationID)
                         verified = AccountStore.shared.confirmIdentity(identity, provider: providerID, accountID: account.id)
@@ -451,7 +479,6 @@ final class ProviderLaunchStore: ObservableObject {
                 }
                 message = verified ? "Sign-in finished. Use Switch to choose this account for new launches." : "Sign-in failed or identity did not match. Previous connection is preserved. Retry native browser sign-in."
                 messageIsError = !verified
-                StatusService.shared.refresh()
             }
         } catch { message = error.localizedDescription; messageIsError = true }
     }
