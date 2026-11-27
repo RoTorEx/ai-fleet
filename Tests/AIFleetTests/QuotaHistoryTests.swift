@@ -208,6 +208,8 @@ final class QuotaHistoryTests: XCTestCase {
     }
 
     func testEarlyResetHatchesTheFullExpiredPlotInBothAppearances() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let oldReset = base.addingTimeInterval(48 * hour)
         let oldTime = base.addingTimeInterval(-hour)
         let current = report("a", at: base, reset: base.addingTimeInterval(WeeklyQuotaPace.weekSeconds), used: 2)
@@ -226,18 +228,19 @@ final class QuotaHistoryTests: XCTestCase {
                                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: 2, y: -2)
-            QuotaHistoryDrawing(data: .quota(chart)).draw(.overview, in: context, size: size, colorScheme: theme)
+            QuotaHistoryDrawing(data: .quota(chart), calendar: calendar)
+                .draw(.overview, in: context, size: size, colorScheme: theme)
             let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
             func redValues(at y: Int, across x: Range<Int>) -> [Int] {
                 x.map { Int(pixels[(y * 2 * width + $0) * 4]) }
             }
-            // Both columns sit between day grid lines. The samples avoid the plan and reset label.
+            // The sampled strips avoid the calendar grid, plan steps, and reset label.
             for y in [78, 103, 141] {
-                let active = redValues(at: y, across: 380..<420)
-                let ended = redValues(at: y, across: 732..<778)
+                let active = redValues(at: y, across: 412..<438)
+                let ended = redValues(at: y, across: 732..<752)
                 XCTAssertEqual(Set(active).count, 1)
                 XCTAssertGreaterThan(try XCTUnwrap(ended.max()) - XCTUnwrap(ended.min()), 8)
-                XCTAssertNotEqual(ended, redValues(at: y + 1, across: 732..<778))
+                XCTAssertNotEqual(ended, redValues(at: y + 1, across: 732..<752))
             }
         }
     }
@@ -860,6 +863,78 @@ final class QuotaHistoryTests: XCTestCase {
                     calendar.component(.minute, from: $0.date) == 0
             })
         }
+    }
+
+    func testWeeklyGridTracksLocalMidnightsAndPlanTracksTheResetHour() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Warsaw"))
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 27, hour: 13, minute: 1)))
+        let reset = start.addingTimeInterval(WeeklyQuotaPace.weekSeconds)
+        let now = start.addingTimeInterval(30 * 60)
+        let current = report("a", at: now, reset: reset, used: 4)
+        let quota = WeeklyQuotaChart(report: current, window: current.limits[0], history: WeeklyQuotaHistory(),
+                                    now: now, calendar: calendar)
+        let drawing = QuotaHistoryDrawing(data: .quota(quota), calendar: calendar)
+        let size = CGSize(width: 480, height: QuotaHistoryPanel.overview.height)
+        let width = Int(size.width * 2)
+        let height = Int(size.height * 2)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 2, y: -2)
+        drawing.draw(.overview, in: context, size: size)
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        func x(at time: Date) -> CGFloat { 44 + 416 * time.timeIntervalSince(start) / reset.timeIntervalSince(start) }
+        func red(at x: Int, y: Int) -> Int { Int(pixels[(y * 2 * width + x) * 4]) }
+
+        for day in 28...30 {
+            let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: day)))
+            let column = Int((2 * x(at: midnight)).rounded())
+            let gridPixel = try XCTUnwrap((column - 1...column + 1).map { red(at: $0, y: 59) }.max())
+            XCTAssertGreaterThan(gridPixel, red(at: column + 4, y: 59))
+            let hover = CGPoint(x: x(at: midnight).rounded(), y: 70)
+            XCTAssertEqual(drawing.selection(at: hover, in: size, panel: .overview), midnight)
+        }
+
+        let secondDay = start.addingTimeInterval(WeeklyQuotaPace.daySeconds)
+        let column = Int((2 * x(at: secondDay)).rounded())
+        let stepPixel = try XCTUnwrap((column - 1...column + 1).map { red(at: $0, y: 132) }.max())
+        XCTAssertGreaterThan(stepPixel, red(at: column + 4, y: 132) + 50)
+        let before = drawing.accessibilityDetails(for: .overview, selectedTime: secondDay.addingTimeInterval(-1))
+        let after = drawing.accessibilityDetails(for: .overview, selectedTime: secondDay)
+        XCTAssertTrue(before.contains("Pacing plan 14.3%"))
+        XCTAssertTrue(after.contains("Pacing plan 28.6%"))
+    }
+
+    func testWeeklyGapsShowTheLastReadingAndJoinUnchangedReadings() throws {
+        let reset = base.addingTimeInterval(6 * WeeklyQuotaPace.daySeconds)
+        let readings = [(0, 60), (1, 65), (8, 65)].map { hours, used in
+            report("a", at: base.addingTimeInterval(Double(hours) * hour), reset: reset, used: used)
+        }
+        var history = WeeklyQuotaHistory()
+        for reading in readings { history.observe([reading], now: try XCTUnwrap(reading.fetchedAt)) }
+        let current = try XCTUnwrap(readings.last)
+        let measuredAt = try XCTUnwrap(current.fetchedAt)
+        let now = measuredAt.addingTimeInterval(5 * 60)
+        let chart = WeeklyQuotaChart(report: current, window: current.limits[0], history: history, now: now)
+        let changedGap = base.addingTimeInterval(0.5 * hour)
+        let unchangedGap = base.addingTimeInterval(4 * hour)
+        XCTAssertEqual(chart.gaps.map { $0.previous.time }, [base])
+        XCTAssertEqual(chart.gaps.map { $0.next.time }, [base.addingTimeInterval(hour)])
+        XCTAssertNil(chart.measuredUse(at: changedGap))
+        XCTAssertEqual(chart.measuredUse(at: unchangedGap), 65)
+
+        let figure = QuotaHistoryDrawing(data: .quota(chart))
+        XCTAssertFalse(figure.hasHourlySamples)
+        let gapDetail = figure.accessibilityDetails(for: .overview, selectedTime: changedGap)
+        XCTAssertTrue(gapDetail.contains("Last reading 60.0% used"))
+        XCTAssertTrue(gapDetail.contains("Measured \(chartTimestamp(base, calendar: .current))"))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: unchangedGap).contains(". 65.0% used."))
+        XCTAssertTrue(figure.accessibilityDetails(for: .overview, selectedTime: now).contains("Last reading 65.0% used"))
+        let future = figure.accessibilityDetails(for: .overview, selectedTime: now.addingTimeInterval(hour))
+        XCTAssertTrue(future.contains("Window average"))
+        XCTAssertFalse(future.contains("No quota sample"))
     }
 
     func testHourlySpikeGapsCorrectionAndReset() {

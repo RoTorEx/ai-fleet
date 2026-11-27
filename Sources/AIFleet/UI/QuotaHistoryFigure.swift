@@ -271,6 +271,7 @@ struct QuotaHistoryDrawing {
     private let hourlyLevels: [(value: Double, label: String)]
     private let hoursDomain: ClosedRange<Date>
     private let clockTicks: [QuotaHourTick]
+    private let weeklyDateTicks: [Date]
     private let hasPartialHours: Bool
     let hasHourlySamples: Bool
 
@@ -279,6 +280,11 @@ struct QuotaHistoryDrawing {
         self.data = data
         self.calendar = calendar
         self.otherLimits = otherLimits
+        if case .quota(let quota) = data, let cycle = quota.cycleRange {
+            weeklyDateTicks = localDayStarts(in: cycle, calendar: calendar)
+        } else {
+            weeklyDateTicks = []
+        }
         let coveredThrough: Date?
         switch data {
         case .quota(let quota):
@@ -487,7 +493,10 @@ struct QuotaHistoryDrawing {
         case .quota(let quota):
             guard let time = quota.cycleRange else { return nil }
             let axis = PlotAxes(frame: plot, time: time, maximum: 100)
-            return quota.hoverTime(near: axis.time(at: point.x))
+            let hovered = axis.time(at: point.x)
+            let snapped = quota.hoverTime(near: hovered)
+            if snapped != hovered { return snapped }
+            return weeklyDateTicks.first { abs(axis.x($0) - point.x) <= 1 } ?? hovered
         case .currentQuota(let reading):
             return reading.usedPercent == nil ? nil : reading.measuredAt ?? reading.now
         case .unsupportedQuota, .tokens:
@@ -583,7 +592,7 @@ struct QuotaHistoryDrawing {
 
         let start = time.lowerBound
         let axis = PlotAxes(frame: plot, time: time, maximum: 100)
-        let days = (0...WeeklyQuotaPace.dayCount).map { start.addingTimeInterval(Double($0) * WeeklyQuotaPace.daySeconds) }
+        let planDays = (0...WeeklyQuotaPace.dayCount).map { start.addingTimeInterval(Double($0) * WeeklyQuotaPace.daySeconds) }
         let levels = stride(from: 0.0, through: 100, by: 20).map { (value: $0, label: String(Int($0))) }
         let ended = quota.earlyResetAt.map { reset in
             let x = axis.x(reset)
@@ -597,7 +606,7 @@ struct QuotaHistoryDrawing {
         let overspend = CGMutablePath()
         for segment in quota.segments {
             for (left, right) in zip(segment, segment.dropFirst()) {
-                let cuts = [left.time] + days.filter { left.time < $0 && $0 < right.time } + [right.time]
+                let cuts = [left.time] + planDays.filter { left.time < $0 && $0 < right.time } + [right.time]
                 for (from, to) in zip(cuts, cuts.dropFirst()) {
                     let budget = WeeklyQuotaPace.budget(at: from, cycleStart: start)
                     let a = axis.y(Double(left.used))
@@ -613,7 +622,7 @@ struct QuotaHistoryDrawing {
         context.addPath(overspend)
         context.setFillColor(Palette.overspend)
         context.fillPath()
-        grid(axis, dates: days, levels: levels.map(\.value), in: context)
+        grid(axis, dates: weeklyDateTicks, levels: levels.map(\.value), in: context)
         if let ended { drawHatching(ended, color: Palette.endedCycleHatch, spacing: 6, in: context) }
         context.restoreGState()
         axes(axis, levels: levels, layout: layout, in: context)
@@ -624,15 +633,20 @@ struct QuotaHistoryDrawing {
             return CGPoint(x: point.x, y: max(point.y, plot.minY + 1.7))
         }
         if let reset = quota.earlyResetAt {
-            let before = days.filter { $0 < reset } + [reset]
-            let after = [reset] + days.filter { $0 > reset }
+            let before = planDays.filter { $0 < reset } + [reset]
+            let after = [reset] + planDays.filter { $0 > reset }
             stroke(steps(before.map(planPoint)), Palette.budget, width: 1, in: context)
             stroke(steps(after.map(planPoint)), Palette.budget, width: 1, dash: [3, 3], in: context)
         } else {
-            stroke(steps(days.map(planPoint)), Palette.budget, width: 1, in: context)
+            stroke(steps(planDays.map(planPoint)), Palette.budget, width: 1, in: context)
         }
         context.saveGState()
         context.clip(to: plot)
+        for (previous, next) in quota.gaps {
+            let used = Double(previous.used)
+            stroke([axis.point(previous.time, used), axis.point(next.time, used)],
+                   Palette.actual, width: 1.2, dash: [2, 3], in: context)
+        }
         for segment in quota.segments {
             let points = segment.map { axis.point($0.time, Double($0.used)) }
             if points.count == 1, let point = points.first {
@@ -654,7 +668,7 @@ struct QuotaHistoryDrawing {
         }
         context.restoreGState()
 
-        drawDateAxis(axis, dates: days, layout: layout, calendar: calendar, in: context)
+        drawDateAxis(axis, dates: weeklyDateTicks, layout: layout, calendar: calendar, in: context)
         drawLimit(plot, in: context)
         if let reset = quota.earlyResetAt {
             let x = axis.x(reset)
@@ -714,6 +728,9 @@ struct QuotaHistoryDrawing {
             LegendKey("Daily plan (\(step) percentage points per day)", Palette.budget, .line(1)),
             limit
         ]
+        if !quota.gaps.isEmpty {
+            lines.insert(LegendKey("Last reading during a gap", Palette.actual, .line(1.2, [2, 3])), at: 1)
+        }
         if !quota.planCrossings.isEmpty {
             lines.insert(LegendKey("Daily plan crossed", Palette.limit, .cross), at: 1)
         }
@@ -980,6 +997,17 @@ private func drawDateAxis(_ axis: PlotAxes, dates: [Date], layout: FigureLayout,
     }
 }
 
+private func localDayStarts(in domain: ClosedRange<Date>, calendar: Calendar) -> [Date] {
+    var dates: [Date] = []
+    var day = calendar.startOfDay(for: domain.lowerBound)
+    while day <= domain.upperBound {
+        if domain.contains(day) { dates.append(day) }
+        guard let next = calendar.dateInterval(of: .day, for: day)?.end, next > day else { break }
+        day = next
+    }
+    return dates
+}
+
 private func drawHourAxis(_ axis: PlotAxes, ticks: [QuotaHourTick], layout: FigureLayout, calendar: Calendar, in context: CGContext) {
     let positions = ticks.map { axis.x($0.date) }
     let spacing = zip(positions, positions.dropFirst()).map { left, right in right - left }.min() ?? .infinity
@@ -1157,15 +1185,25 @@ private func weekReadout(_ quota: WeeklyQuotaChart, at date: Date, cycle: Closed
             scheduledReset
         ]
     }
-    let measured = quota.measuredUse(at: date).map { "\(quotaPercent(Double($0))) used" } ?? "No quota sample"
+    var lines: [ReadoutLine] = []
+    if let used = quota.measuredUse(at: date) {
+        lines.append(ReadoutLine("\(quotaPercent(Double(used))) used"))
+    } else if let previous = quota.gaps.first(where: { $0.previous.time < date && date < $0.next.time })?.previous
+                ?? quota.latest.flatMap({ $0.time < date && date <= quota.now ? $0 : nil }) {
+        lines.append(ReadoutLine("Last reading \(quotaPercent(Double(previous.used))) used"))
+        lines.append(ReadoutLine("Measured \(chartTimestamp(previous.time, calendar: calendar))"))
+    } else if date <= quota.now {
+        lines.append(ReadoutLine("No quota sample"))
+    }
     let budget = quotaPercent(WeeklyQuotaPace.budget(at: date, cycleStart: cycle.lowerBound))
+    lines.append(ReadoutLine("Pacing plan \(budget)"))
     let projections = quota.projections(at: date).map { period, used in
         let label = period == .window ? "Cycle forecast" : "24h forecast"
         let value = quotaPercent(used)
         return ReadoutLine("\(period.rawValue) \(value) projected", color: period.strokeStyle.color,
                            compactText: "\(label) \(value)")
     }
-    return [ReadoutLine(measured), ReadoutLine("Pacing plan \(budget)")] + projections + [scheduledReset]
+    return lines + projections + [scheduledReset]
 }
 
 private func forecastText(_ forecast: WeeklyQuotaChart.Forecast, latest: WeeklyQuotaObservation) -> String {

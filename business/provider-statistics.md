@@ -183,12 +183,19 @@ quota cannot stand in for an account's weekly one.
   through that part. Hover shows both reset times.
 - The pacing plan has seven steps, one per 24-hour day. Day one allows one
   seventh of the quota, about 14.3%. The allowance reaches 100% at the start of
-  day seven and holds through reset. Headroom is the current day's plan minus observed usage, in percentage
-  points. Blue steps show reported cumulative use. Gray steps show the plan,
-  with green fill below the plan and red fill above it.
+  day seven and holds through reset. The plot spans the provider cycle. The
+  calendar grid and date labels follow the device's local midnights, including
+  daylight-saving transitions. The gray plan steps are 24 hours apart from the
+  cycle start. Headroom is the current day's plan minus observed usage, in
+  percentage points. Blue steps show reported cumulative use, with green fill
+  below the plan and red fill above it.
 - A current sample is at most 15 minutes old. That covers three normal Claude
-  or saved Codex refresh intervals and fifteen regular polls. Longer gaps break
-  the actual series and cannot establish an hourly distribution.
+  or saved Codex refresh intervals and fifteen regular polls. If readings on
+  both sides of a longer gap agree in the same cycle, the overview stays flat
+  at the reported percentage. If they differ, the overview shows the previous
+  reading as a dashed line through the gap and dates that reading on hover.
+  These gaps leave hourly coverage unknown. Hover beyond the present time
+  shows the plan and available forecasts.
 - Once one hour of the cycle has elapsed, the window projection uses the
   reported cumulative percent divided by elapsed cycle time. After a downward
   correction it waits for an hour of observations. The second projection uses
