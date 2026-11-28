@@ -169,7 +169,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeClaudeCommandSymlinkPreservesDirectAccountLaunch() throws {
+    func testNativeClaudeCommandSymlinkSupportsDirectLaunchAndIsolatedSwitch() throws {
         let home = try root(), suite = "native-claude-command-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -179,8 +179,12 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         try """
         #!/bin/sh
-        [ "$1 $2" = "auth status" ] && [ -n "$CLAUDE_CONFIG_DIR" ] || exit 1
-        printf '%s\\n' '{"loggedIn":true,"email":"saved@example.test","orgId":"saved-org"}'
+        [ "$1 $2" = "auth status" ] || exit 1
+        if [ -n "$CLAUDE_CONFIG_DIR" ]; then
+            printf '%s\\n' '{"loggedIn":true,"email":"saved@example.test","orgId":"saved-org"}'
+        else
+            printf '%s\\n' '{"loggedIn":true,"email":"native@example.test"}'
+        fi
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let command = bin.appendingPathComponent("claude")
@@ -202,6 +206,31 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(launch.executable.resolvingSymlinksInPath(), executable)
         XCTAssertEqual(launch.environment["CLAUDE_CONFIG_DIR"], try ProviderTerminalLaunch.directory(profile, home: home).path)
         XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
+
+        try (TerminalCommandIntegration.zshLoginPath + "\n").write(
+            to: home.appendingPathComponent(".zlogin"), atomically: true, encoding: .utf8)
+        let managed = TerminalCommandIntegration.managedDirectory(home: home)
+        XCTAssertTrue(store.canSwitchCommand("claude"))
+        for provider in ProviderTerminalLaunch.providers {
+            try ProviderTerminalLaunch.installShim(provider, home: home, application: home)
+            XCTAssertTrue(ProviderTerminalLaunch.isShim(managed.appendingPathComponent(provider)))
+        }
+        try CodexTerminalLaunch.installShim(home: home, application: home)
+        XCTAssertTrue(CodexTerminalLaunch.isShim(managed.appendingPathComponent("codex")))
+
+        let integrated = ["PATH": managed.path + ":" + bin.path + ":/usr/bin:/bin"]
+        try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: integrated)
+        let next = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated)
+        XCTAssertEqual(next.profile, profile)
+        XCTAssertEqual(next.executable.resolvingSymlinksInPath(), executable)
+        try ProviderTerminalLaunch.validateClaudeLogin(next, expected: .init(email: profile.email, organizationID: "saved-org"))
+        let native = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
+                                           email: "native@example.test", native: true)
+        try ProviderTerminalLaunch.choose(native, home: home, application: home, environment: integrated)
+        let following = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated)
+        XCTAssertEqual(following.profile, native)
+        XCTAssertNil(following.environment["CLAUDE_CONFIG_DIR"])
+        try ProviderTerminalLaunch.validateClaudeLogin(following, expected: nil)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), executable.path)
     }
 

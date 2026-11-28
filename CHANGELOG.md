@@ -5,6 +5,8 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Offer direct account launch when the provider owns its terminal command, including native Claude installs.
+- Route supported CLI account switches through one Fleet-owned shell directory when configured.
+- Keep agent tracking and reply alerts working when iTerm2 has a window without a current tab.
 
 ## [1.7.10] - 2026-11-27
 

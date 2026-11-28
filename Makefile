@@ -53,6 +53,10 @@ test:
 	@./scripts/test-release.sh
 	@./scripts/test-install.sh
 	@./scripts/test-stage-five-build.sh
+	@set -eu; work="$$(mktemp -d)"; trap 'rm -rf "$$work"' EXIT; \
+		xcrun --sdk macosx clang -fobjc-arc -framework Foundation -framework AppKit \
+		-framework ScriptingBridge SessionEngine/tests/iterm_bridge_test.m -o "$$work/test"; \
+		"$$work/test"
 	swift test --build-path "$(SWIFT_BUILD_PATH)"
 
 check: public-audit check-session-engine test

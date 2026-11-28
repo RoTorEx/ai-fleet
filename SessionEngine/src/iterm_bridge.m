@@ -57,6 +57,11 @@ static void checkDeadline(NSTimeInterval deadline) {
     }
 }
 
+static BOOL missingObject(NSException *exception) {
+    NSInteger code = [exception.userInfo[@"code"] integerValue];
+    return code == -1728 || code == -1719 || [exception.name isEqualToString:NSRangeException];
+}
+
 static BOOL stillLinked(id<FleetITermSession> session, NSDictionary *pane) {
     return [[session id] isEqualToString:pane[@"id"]]
         && [[session tty] isEqualToString:pane[@"tty"]]
@@ -70,8 +75,7 @@ static NSDictionary *targetInWindow(id<FleetITermWindow> window, NSUInteger inde
         id<FleetITermSession> session = [[tab sessions] objectWithID:pane[@"id"]];
         if (stillLinked(session, pane)) return @{@"window": window, @"tab": tab, @"session": session};
     } @catch (NSException *exception) {
-        NSInteger code = [exception.userInfo[@"code"] integerValue];
-        if (code != -1728 && code != -1719 && ![exception.name isEqualToString:NSRangeException]) @throw;
+        if (!missingObject(exception)) @throw;
     }
     return nil;
 }
@@ -102,6 +106,19 @@ static BOOL trackedDevice(id value, NSSet *devices) {
         && [devices containsObject:@((uint32_t)info.st_rdev)];
 }
 
+static BOOL windowIsNamed(id<FleetITermWindow> window, NSString *name) {
+    if (name.length == 0) return NO;
+    @try {
+        NSString *activeTab = [[window currentTab] title];
+        NSString *activeSession = [[window currentSession] name];
+        return activeTab && activeSession && ![activeTab hasPrefix:name] && ![activeSession hasPrefix:name];
+    } @catch (NSException *exception) {
+        // A window can report no current tab even though its tab list is readable.
+        if (!missingObject(exception)) @throw;
+        return NO;
+    }
+}
+
 static NSArray *listPanes(id<FleetITermApplication> app, NSArray *devices, NSTimeInterval deadline) {
     NSSet *tracked = [NSSet setWithArray:devices];
     NSMutableArray *rows = [NSMutableArray array];
@@ -109,10 +126,7 @@ static NSArray *listPanes(id<FleetITermApplication> app, NSArray *devices, NSTim
         checkDeadline(deadline);
         NSInteger windowID = [window id];
         NSString *windowName = [window name] ?: @"";
-        NSString *activeTab = [[window currentTab] title];
-        NSString *activeSession = [[window currentSession] name];
-        BOOL named = windowName.length > 0 && activeTab && activeSession
-            && ![activeTab hasPrefix:windowName] && ![activeSession hasPrefix:windowName];
+        BOOL named = windowIsNamed(window, windowName);
         NSUInteger tabIndex = 0;
         for (id<FleetITermTab> tab in [[window tabs] get]) {
             checkDeadline(deadline);
@@ -133,7 +147,13 @@ static NSArray *listPanes(id<FleetITermApplication> app, NSArray *devices, NSTim
                     NSString *sessionID = ids[index];
                     if (![sessionID isKindOfClass:NSString.class]) continue;
                     id<FleetITermSession> session = [sessions objectWithID:sessionID];
-                    NSNumber *pid = @([session variableNamed:@"pid"].intValue);
+                    NSNumber *pid;
+                    @try {
+                        pid = @([session variableNamed:@"pid"].intValue);
+                    } @catch (NSException *exception) {
+                        if (!missingObject(exception)) @throw;
+                        continue;
+                    }
                     NSString *name = index < names.count && [names[index] isKindOfClass:NSString.class] ? names[index] : @"";
                     [rows addObject:@{@"id": sessionID, @"tty": ttys[index], @"root_pid": pid,
                         @"window_id": @(windowID), @"window": windowName, @"window_named": @(named),
@@ -166,11 +186,26 @@ static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTi
     NSMutableArray *texts = [NSMutableArray arrayWithCapacity:panes.count];
     for (NSDictionary *pane in panes) {
         checkDeadline(deadline);
-        id<FleetITermSession> session = resolve(app, pane, deadline)[@"session"];
-        [titles addObject:[session name] ?: NSNull.null];
-        [texts addObject:screenTail([session contents]) ?: NSNull.null];
+        id title = NSNull.null;
+        id text = NSNull.null;
+        @try {
+            id<FleetITermSession> session = resolve(app, pane, deadline)[@"session"];
+            if (session) {
+                title = [session name] ?: NSNull.null;
+                text = screenTail([session contents]) ?: NSNull.null;
+            }
+        } @catch (NSException *exception) {
+            if (!missingObject(exception)) @throw;
+        }
+        [titles addObject:title];
+        [texts addObject:text];
     }
-    NSString *focused = [app frontmost] ? [[[app currentWindow] currentSession] id] : nil;
+    NSString *focused = nil;
+    @try {
+        if ([app frontmost]) focused = [[[app currentWindow] currentSession] id];
+    } @catch (NSException *exception) {
+        if (!missingObject(exception)) @throw;
+    }
     return @{@"texts": texts, @"titles": titles, @"focused": focused ?: NSNull.null};
 }
 
@@ -216,7 +251,7 @@ char *fleet_iterm_call(const char *operation, const char *arguments) {
         NSDictionary *response;
         @try {
             NSData *data = [NSData dataWithBytes:arguments length:strlen(arguments)];
-            id input = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
+            id input = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:NULL];
             response = input ? request(operation, input) : @{@"error": @"Invalid iTerm2 request"};
         } @catch (NSException *exception) {
             NSInteger code = [exception.userInfo[@"code"] integerValue];
@@ -225,7 +260,7 @@ char *fleet_iterm_call(const char *operation, const char *arguments) {
             if (code == -1712) message = @"iTerm2 did not respond in time";
             response = @{@"error": message};
         }
-        NSData *json = [NSJSONSerialization dataWithJSONObject:response options:0 error:nil];
+        NSData *json = [NSJSONSerialization dataWithJSONObject:response options:0 error:NULL];
         if (!json) return NULL;
         char *encoded = malloc(json.length + 1);
         if (encoded) {

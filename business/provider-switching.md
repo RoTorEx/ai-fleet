@@ -20,19 +20,17 @@ quota measurement nor account sign-in changes the selection automatically.
 
 ## Command integration and adapters
 
-Fleet installs only its own command shims in ~/.local/bin. They invoke the
-installed app's terminal entry point and read the current selection on every
-invocation. Native executables remain intact and receive normal package-manager
-updates. Detection skips Fleet shims. ~/.local/bin must precede the native CLI in
-PATH. Already-open zsh terminals need rehash once after initial installation;
-subsequent Switch operations need no command or terminal restart. Install the
-known provider command names together so choosing another provider does not
-require separate shell setup. A provider-owned command, including the native
-Claude installer's symlink, keeps its existing path. Switch requires the
-command path to be available to Fleet. Launch in Terminal remains available for
-signed-in accounts and invokes the selected profile directly. Redirected
-installation directories and credential paths still fail validation. Without a
-selection, the shim delegates unchanged to the native CLI.
+Fleet stores its own command shims under `~/.local/share/ai-fleet/bin` when that
+directory is configured first in the shell's `PATH`. The documented zsh login
+line also lets a GUI launch find the directory. Every supported provider uses
+the same setup. Legacy shims in `~/.local/bin` remain supported where that path
+is available to Fleet. The shim reads the current selection on every invocation.
+Native installers keep their own command paths, including Claude's symlink,
+and continue to update them. Executable discovery skips Fleet shims. Switch
+requires an available command path. **Launch in Terminal** invokes the chosen
+profile directly for signed-in accounts. Redirected installation directories
+and credential paths still fail validation. With no selection, the shim passes
+the command to the native CLI.
 
 The Codex adapter is owned by [Codex authorization](codex-profiles.md). Other
 adapters store no-secret selection records under
