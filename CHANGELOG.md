@@ -7,6 +7,7 @@ Tracks real product and release progress.
 - Keep Switch and one-off Launch in Terminal available as separate account actions.
 - Offer one-time terminal setup from Switch when a native installer owns the command. Use Fleet's own command directory without replacing native commands.
 - Prefill the selected address for Claude sign-in and report when the browser returns a different account.
+- Keep removed account cards out of Settings when a native fallback already exists.
 - Keep agent tracking and reply alerts working when iTerm2 has a window without a current tab.
 
 ## [1.7.10] - 2026-11-27

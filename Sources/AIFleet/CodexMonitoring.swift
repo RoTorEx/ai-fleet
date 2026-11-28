@@ -159,9 +159,15 @@ final class CodexMonitoringStore: ObservableObject {
         if changed { save() }
     }
 
+    func canForgetAccount(_ account: FleetAccount) -> Bool {
+        let hasState = profile(for: account) != nil || nextLaunchAccountID == account.id ||
+            activeAccountID == account.id || sharedSnapshots[account.id] != nil
+        return !hasState || (!refreshing && authenticatingID == nil && !SwitchCoordinator.shared.active.contains("codex"))
+    }
+
     @discardableResult
     func forgetAccount(_ account: FleetAccount) -> Bool {
-        guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return false }
+        guard canForgetAccount(account) else { return false }
         if nextLaunchAccountID == account.id {
             do {
                 let url = CodexTerminalLaunch.selectionURL(home: FileManager.default.homeDirectoryForCurrentUser)
@@ -173,8 +179,7 @@ final class CodexMonitoringStore: ObservableObject {
         }
         if activeAccountID == account.id { activeAccountID = nil; defaults.removeObject(forKey: "codex.activeAccountID") }
         if let profile = profile(for: account) { remove(profile) }
-        sharedSnapshots.removeValue(forKey: account.id)
-        saveSnapshots()
+        if sharedSnapshots.removeValue(forKey: account.id) != nil { saveSnapshots() }
         return true
     }
 
