@@ -177,8 +177,11 @@ suffix; the account's existing Sign in action remains available.
   renumbered on reorder and removal.
 - Exactly one native-default connection per provider is retained unless its link
   was explicitly removed (`accounts.dismissedNativeProviders`). Removing an
-  account preserves any native-default connection on another identity. Legacy
-  `fleet.selections` is retained for recovery, but is not the active-login source.
+  account keeps an existing native fallback or moves the link into the unassigned
+  fallback when it has room. If the fallback has a separate scoped link, the
+  native link stays removed until explicitly imported. Removing an account
+  never creates a labelled replacement card. Legacy `fleet.selections` is
+  retained for recovery, but is not the active-login source.
 - Existing isolated paths, credential files, session history, and legacy Claude
   profile metadata remain intact. They are not polled or launched by this UI.
   Removing metadata does not delete credentials. Internal scoped readers and

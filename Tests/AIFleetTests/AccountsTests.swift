@@ -131,12 +131,29 @@ final class AccountsTests: XCTestCase {
         store.move(current, to: work.id)
         store.select(work.id, for: "claude")
         store.attach("claude", to: FleetAccount.defaultID)
+        let scoped = try XCTUnwrap(store.accounts.first { $0.id == FleetAccount.defaultID }?.connection(for: "claude"))
         store.remove(work.id)
-        XCTAssertEqual(store.accounts.flatMap(\.connections).filter { $0.providerID == "claude" && $0.configDirectory == nil }.count, 1)
+        XCTAssertTrue(store.visibleAccounts.isEmpty)
+        XCTAssertEqual(store.linkedAccounts(for: "claude").compactMap { $0.connection(for: "claude") }, [scoped])
         XCTAssertTrue(store.accounts.allSatisfy { Set($0.connections.map(\.providerID)).count == $0.connections.count })
         XCTAssertNotNil(store.selected(for: "claude"))
         let restored = AccountStore(defaults: defaults)
         XCTAssertEqual(restored.accounts, store.accounts)
+    }
+
+    @MainActor
+    func testRemovingDuplicateNativeClaudeCardDoesNotRecreateIt() throws {
+        let suite = "remove-duplicate-claude-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let duplicate = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Default Claude", email: "",
+            connections: [ProviderConnection(id: UUID().uuidString, providerID: "claude", configDirectory: nil)])
+        defaults.set(try JSONEncoder().encode([FleetAccount.current, duplicate]), forKey: "fleet.accounts")
+        let store = AccountStore(defaults: defaults)
+        store.remove(duplicate.id)
+        XCTAssertTrue(store.visibleAccounts.isEmpty)
+        XCTAssertEqual(store.linkedAccounts(for: "claude").map(\.id), [FleetAccount.defaultID])
+        XCTAssertEqual(AccountStore(defaults: defaults).accounts, store.accounts)
     }
 
     @MainActor

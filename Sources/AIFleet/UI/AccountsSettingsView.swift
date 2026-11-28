@@ -123,6 +123,10 @@ private struct AccountBlock: View {
     private var busy: Bool {
         providerLaunch.busy || codex.refreshing || codex.authenticatingID != nil || service.signingOutProvider != nil
     }
+    private var canRemove: Bool {
+        !providerLaunch.busy && service.signingOutProvider == nil && SwitchCoordinator.shared.active.isEmpty &&
+            codex.canForgetAccount(account)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -146,7 +150,7 @@ private struct AccountBlock: View {
                     Button("Edit…", action: edit)
                     Divider()
                     Button("Remove Account…", role: .destructive) { confirmsRemoval = true }
-                        .disabled(busy || !SwitchCoordinator.shared.active.isEmpty)
+                        .disabled(!canRemove)
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 14))
                 }
@@ -198,7 +202,7 @@ private struct AccountBlock: View {
     }
 
     private func remove() {
-        guard SwitchCoordinator.shared.active.isEmpty, !busy else { return }
+        guard canRemove else { return }
         guard codex.forgetAccount(account) else { return }
         do { try providerLaunch.forget(account.id) } catch { return }
         store.remove(account.id)

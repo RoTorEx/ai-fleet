@@ -488,15 +488,23 @@ final class AccountStore: ObservableObject {
             save()
             return
         }
-        for connection in account.connections { suppressImport(connection.providerID, email: account.email) }
+        for connection in account.connections {
+            let email = account.email.isEmpty ? connection.verifiedIdentity?.email ?? "" : account.email
+            suppressImport(connection.providerID, email: email)
+        }
         let defaultsToKeep = account.connections.filter { $0.isNativeDefault }
         accounts.removeAll { $0.id == id }
         for connection in defaultsToKeep {
-            if let index = accounts.firstIndex(where: { $0.id == FleetAccount.defaultID && $0.connection(for: connection.providerID) == nil }) {
+            let provider = connection.providerID
+            if accounts.contains(where: { $0.connection(for: provider)?.isNativeDefault == true }) { continue }
+            if let index = accounts.firstIndex(where: {
+                $0.id == FleetAccount.defaultID && $0.email.isEmpty && $0.connection(for: provider) == nil
+            }) {
                 accounts[index].connections.append(connection)
             } else {
-                let recovered = add(name: "Default " + (ProviderCatalog.definition(for: connection.providerID)?.name ?? connection.providerID))
-                accounts[accounts.firstIndex { $0.id == recovered.id }!].connections.append(connection)
+                var dismissed = dismissedNativeProviders
+                dismissed.insert(provider)
+                dismissedNativeProviders = dismissed
             }
         }
         for provider in ProviderCatalog.all { repairSelection(provider.id) }
