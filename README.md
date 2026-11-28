@@ -140,18 +140,24 @@ Use **Save current login** to retain an already authenticated Codex account.
 or `codex resume` command, including in the same terminal. Codex and Claude use the policy selected in Settings → General: Next launch
 only (default), Wait for exit, Stop gracefully, or Force quit. Stopping policies
 show the affected PIDs and require confirmation. Unverified account ownership
-requires manual review in Processes. See [Switch recovery](business/switch-recovery.md). After the first installation of command
-integration, run `rehash` once in terminals already open; later account changes
-need no extra command. The shim lives at `~/.local/bin/codex`, which must precede
-the native CLI in PATH. New terminals use it automatically with that PATH order.
-The original CLI installation remains intact and receives normal updates.
+requires manual review in Processes. See [Switch recovery](business/switch-recovery.md).
+For a shared command setup for Codex, Claude, Kimi, Qwen, and Gemini, add this
+line to `~/.zlogin` and reopen AI Fleet and the terminal:
+
+```sh
+export PATH="$HOME/.local/share/ai-fleet/bin:$PATH"
+```
+
+Run the same line once in a shell already open. Later account switches apply
+on the next command. Native installers keep their own command paths and updates.
+Existing installations may still use their Fleet-owned shims in `~/.local/bin`.
 
 New interactive launches do not attach to the old shared daemon. Credentials stay
 account-specific while history, settings, instructions and skills remain shared.
 Explicit CODEX_HOME/remote invocations and server-management commands retain their
 native scope. Fleet never opens a terminal or starts a conversation for you.
-To remove command integration, delete only the Fleet-owned `~/.local/bin/codex`
-shim and run `rehash`; saved accounts, history and native credentials remain.
+To remove the separate command directory from future zsh sessions, remove the
+line from `~/.zlogin`. For legacy setups, remove only the Fleet-owned shims.
 
 **Processes** lists recognized Codex, Claude, Kimi, Qwen, Gemini, Antigravity and Grok
 processes, including detached servers and helpers. Use

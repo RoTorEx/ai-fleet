@@ -1,6 +1,28 @@
 import Darwin
 import Foundation
 
+enum TerminalCommandIntegration {
+    static let zshLoginPath = #"export PATH="$HOME/.local/share/ai-fleet/bin:$PATH""#
+
+    static func managedDirectory(home: URL) -> URL {
+        home.appendingPathComponent(".local/share/ai-fleet/bin", isDirectory: true)
+    }
+
+    static func directory(_ home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        let managed = managedDirectory(home: home)
+        let first = environment["PATH"]?.split(separator: ":", omittingEmptySubsequences: false).first
+        if first.map(String.init) == managed.path { return managed }
+
+        // GUI launches do not inherit the user's interactive shell PATH.
+        let login = home.appendingPathComponent(".zlogin")
+        if let startup = try? String(contentsOf: login, encoding: .utf8),
+           startup.split(whereSeparator: \.isNewline).contains(Substring(zshLoginPath)) {
+            return managed
+        }
+        return home.appendingPathComponent(".local/bin", isDirectory: true)
+    }
+}
+
 struct ProviderLaunchProfile: Codable, Equatable {
     let providerID: String
     let accountID: String
@@ -140,14 +162,15 @@ enum ProviderTerminalLaunch {
     static func choose(_ profile: ProviderLaunchProfile, home: URL, application: URL,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws {
         guard nativeExecutable(profile.providerID, environment: environment) != nil else { throw Failure.missingCLI(profile.providerID) }
-        try installShim(profile.providerID, home: home, application: application)
+        try installShim(profile.providerID, home: home, application: application, environment: environment)
         try prepare(profile, home: home)
         try CodexTerminalLaunch.atomicWrite(JSONEncoder().encode(profile), to: selectionURL(profile.providerID, home: home), mode: 0o600)
     }
 
-    static func validatedShimPaths(_ providerID: String, home: URL) throws -> [URL] {
+    static func validatedShimPaths(_ providerID: String, home: URL,
+                                   environment: [String: String] = ProcessInfo.processInfo.environment) throws -> [URL] {
         guard providers.contains(providerID) else { throw Failure.invalidProfile }
-        let bin = home.appendingPathComponent(".local/bin", isDirectory: true)
+        let bin = TerminalCommandIntegration.directory(home, environment: environment)
         try CodexTerminalLaunch.checkPath(bin)
         let names = ProviderCatalog.definition(for: providerID)?.executableNames ?? [providerID]
         let paths = names.map { bin.appendingPathComponent($0) }
@@ -163,8 +186,9 @@ enum ProviderTerminalLaunch {
         return paths
     }
 
-    static func installShim(_ providerID: String, home: URL, application: URL) throws {
-        let paths = try validatedShimPaths(providerID, home: home)
+    static func installShim(_ providerID: String, home: URL, application: URL,
+                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        let paths = try validatedShimPaths(providerID, home: home, environment: environment)
         let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
         let script = "#!/bin/sh\n\(marker)\nexec \(ClaudeProfileLaunch.shellQuote(executable.path)) --fleet-provider \(providerID) \"$@\"\n"
         for shim in paths { try CodexTerminalLaunch.atomicWrite(Data(script.utf8), to: shim, mode: 0o700) }
@@ -353,7 +377,13 @@ final class ProviderLaunchStore: ObservableObject {
     }
 
     func installCommandIntegration() {
-        do { try CodexTerminalLaunch.refreshShimIfInstalled(home: home, application: Bundle.main.bundleURL) }
+        do {
+            if TerminalCommandIntegration.directory(home) == TerminalCommandIntegration.managedDirectory(home: home) {
+                try CodexTerminalLaunch.installShim(home: home, application: Bundle.main.bundleURL)
+            } else {
+                try CodexTerminalLaunch.refreshShimIfInstalled(home: home, application: Bundle.main.bundleURL)
+            }
+        }
         catch { messageProviderID = "codex"; message = "codex: \(error.localizedDescription)"; messageIsError = true }
         for provider in ProviderTerminalLaunch.providers {
             do { try ProviderTerminalLaunch.installShim(provider, home: home, application: Bundle.main.bundleURL) }
@@ -378,7 +408,7 @@ final class ProviderLaunchStore: ObservableObject {
         messageAccountID = account.id; messageProviderID = providerID
         do {
             // Check command ownership before evaluating a policy that may stop sessions.
-            _ = try ProviderTerminalLaunch.validatedShimPaths(providerID, home: home)
+            _ = try ProviderTerminalLaunch.validatedShimPaths(providerID, home: home, environment: environment)
             let existing = profile(providerID, accountID: account.id)
             let matches = global.authentication == .signedIn && !account.email.isEmpty &&
                 global.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame

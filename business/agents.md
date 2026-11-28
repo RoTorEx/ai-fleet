@@ -100,8 +100,11 @@ cached for 30 seconds, refreshed on new identities or manual refresh. All-sessio
 activity is sampled at most every 5 seconds, immediately on entry/manual refresh
 or inventory change. These split intervals bound reads while keeping the visible
 monitor current; short between-poll events may be missed. The engine reads iTerm2
-through native Apple Events using its existing Automation access. Inventory narrows
-pane discovery to TTYs of observed agents. Jump keeps an independent worker and
+through native Apple Events using its existing Automation access. An optional
+window title lookup can fail when its active tab disappears. Fleet still reads
+the available tabs and panes. An individual pane that disappears during an
+activity read is unknown for that sample. Inventory narrows pane discovery to
+TTYs of observed agents. Jump keeps an independent worker and
 revalidates the exact pane before selecting it.
 
 Visible Agents keeps updating after loss of keyboard focus; the standalone TUI's

@@ -72,12 +72,12 @@ enum CodexTerminalLaunch {
         let directory = selection.usesStandardHome ? home.appendingPathComponent(".codex") : saved
         try validateIdentity(selection, directory: directory)
         // Preflight before preparing the profile; preserve unrelated command installations.
-        let shim = home.appendingPathComponent(".local/bin/codex")
+        let shim = TerminalCommandIntegration.directory(home, environment: environment).appendingPathComponent("codex")
         try checkShim(shim)
         if directory != home.appendingPathComponent(".codex") {
             try prepareSharedState(directory: directory, home: home)
         }
-        try installShim(home: home, application: application)
+        try installShim(home: home, application: application, environment: environment)
         try atomicWrite(JSONEncoder().encode(selection), to: selectionURL(home: home), mode: 0o600)
     }
 
@@ -169,8 +169,9 @@ enum CodexTerminalLaunch {
         if FileManager.default.fileExists(atPath: url.path), !isShim(url) { throw Failure.integrationConflict }
     }
 
-    static func installShim(home: URL, application: URL) throws {
-        let shim = home.appendingPathComponent(".local/bin/codex")
+    static func installShim(home: URL, application: URL,
+                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        let shim = TerminalCommandIntegration.directory(home, environment: environment).appendingPathComponent("codex")
         try checkShim(shim)
         let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
         let quote = ClaudeProfileLaunch.shellQuote
@@ -180,7 +181,7 @@ enum CodexTerminalLaunch {
 
     /// Keeps an existing shim on the running app; never creates one or replaces another command.
     static func refreshShimIfInstalled(home: URL, application: URL) throws {
-        guard isShim(home.appendingPathComponent(".local/bin/codex")) else { return }
+        guard isShim(TerminalCommandIntegration.directory(home).appendingPathComponent("codex")) else { return }
         try installShim(home: home, application: application)
     }
 

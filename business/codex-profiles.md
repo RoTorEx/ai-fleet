@@ -6,14 +6,15 @@ Users can keep multiple Codex accounts signed in and select which account the ne
 ordinary `codex` command uses. Its UI action is Switch, following the
 [provider-independent contract](provider-switching.md). Selecting an account never replaces standard credentials or retargets an existing
 conversation. Process stopping follows the explicit [Switch recovery](switch-recovery.md) policy. A terminal
-already open needs one initial `rehash` after command integration is installed;
+already open needs the selected command directory added to its `PATH` once;
 subsequent selections apply on the next command without reopening the terminal.
 Launch in Terminal starts Codex under the chosen row's credentials in the configured
 terminal, without changing the default for ordinary commands. Native shared-credential
 replacement remains an internal recovery path guarded by running-process checks.
 
-The command integration is a Fleet-owned `~/.local/bin/codex` shim invoking the
-installed app's terminal entry point. It reads the atomically written
+The command integration is a Fleet-owned shim in the shared
+[terminal command directory](provider-switching.md). It invokes the installed
+app's terminal entry point and reads the atomically written
 `~/Library/Application Support/AI Fleet/CodexLaunch/default.json` on every launch.
 That file contains account/profile/workspace IDs, email and whether the existing
 standard home owns this account; it contains no credential. A conflicting executable
