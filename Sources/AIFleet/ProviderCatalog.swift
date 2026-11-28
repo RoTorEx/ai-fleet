@@ -46,10 +46,12 @@ struct KimiCodeEnvironment: Equatable {
 
 enum ProviderCatalog {
     /// Fleet browser sign-in always uses Kimi's global service (kimi.ai).
-    static func loginArguments(for providerID: String) -> [String] {
+    static func loginArguments(for providerID: String, email: String = "") -> [String] {
         switch providerID {
         case "kimi": return ["login", "--region", "global"]
-        case "claude": return ["auth", "login"]
+        case "claude":
+            let hint = ConnectionIdentity.normalize(email)
+            return hint.isEmpty ? ["auth", "login"] : ["auth", "login", "--email", hint]
         default: return ["login"]
         }
     }

@@ -535,6 +535,7 @@ final class ProviderLaunchStore: ObservableObject {
                 throw ProviderTerminalLaunch.Failure.missingCLI(providerID)
             }
             let environment = try ProviderTerminalLaunch.environment(profile, home: home, inheriting: ProcessInfo.processInfo.environment)
+            let arguments = ProviderCatalog.loginArguments(for: providerID, email: account.email)
             let cancellation = LocalCommandCancellation()
             signInCancellation = cancellation
             signingIn = SignInTarget(accountID: account.id, providerID: providerID)
@@ -552,11 +553,12 @@ final class ProviderLaunchStore: ObservableObject {
                 guard !cancellation.isCancelled else { return }
                 if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) {
-                    LocalCommandReader.read(executableURL: executable, arguments: ProviderCatalog.loginArguments(for: providerID),
+                    LocalCommandReader.read(executableURL: executable, arguments: arguments,
                                             timeout: 600, environment: environment, cancellation: cancellation)
                 }.value
                 guard !cancellation.isCancelled else { return }
                 let verified: Bool
+                var failureMessage = "Sign-in failed. Retry browser sign-in."
                 if providerID == "claude", result?.exitCode == 0 {
                     let snapshot = await Task.detached(priority: .utility) {
                         ClaudeAuthReader(executableURL: executable, environment: environment).readSnapshot(cancellation: cancellation)
@@ -565,7 +567,14 @@ final class ProviderLaunchStore: ObservableObject {
                     if snapshot.auth == .signedIn, let email = snapshot.account?.email {
                         let identity = ConnectionIdentity(email: email, organizationID: snapshot.account?.organizationID)
                         verified = AccountStore.shared.confirmIdentity(identity, provider: providerID, accountID: account.id)
-                        if verified { profile.email = identity.email }
+                        let expectedEmail = ConnectionIdentity.normalize(account.email)
+                        if verified {
+                            profile.email = identity.email
+                        } else if !expectedEmail.isEmpty && identity.email != expectedEmail {
+                            failureMessage = "The browser signed in to a different Claude account. Select the email shown for this account."
+                        } else {
+                            failureMessage = "Claude sign-in could not be verified for this account or workspace."
+                        }
                     } else { verified = false }
                 } else { verified = result?.exitCode == 0 }
                 if verified {
@@ -573,7 +582,7 @@ final class ProviderLaunchStore: ObservableObject {
                     profiles.removeAll { $0.providerID == providerID && $0.accountID == account.id }
                     profiles.append(profile); save()
                 }
-                message = verified ? "Sign-in finished. Use Switch to choose this account for new launches." : "Sign-in failed or identity did not match. Previous connection is preserved. Retry native browser sign-in."
+                message = verified ? "Sign-in finished. Use Switch to choose this account for new launches." : failureMessage
                 messageIsError = !verified
             }
         } catch { message = error.localizedDescription; messageIsError = true }
