@@ -278,8 +278,10 @@ private struct ConnectionRow: View {
                         .help("Keep the current terminal login for this account")
                 }
                 if codex.profile(for: account) != nil && canSwitch {
-                    Button(switchActionTitle(provider: "Codex", badge: account.badge)) { codex.switchAccount(account) }
-                        .help("The next codex command uses this account; running sessions keep theirs.")
+                    Button(switchActionTitle(provider: "Codex", badge: account.badge)) {
+                        codex.switchAccount(account, confirmTerminalSetup: confirmTerminalSwitchSetup)
+                    }
+                    .help("Select the default account for ordinary codex commands.")
                 }
                 if let profile = codex.profile(for: account), signedIn {
                     Button("Sign out") { codex.signOut(profile) }
@@ -287,19 +289,13 @@ private struct ConnectionRow: View {
                     Button("Sign in") { codex.signIn(codex.ensureProfile(for: account)) }
                 }
             } else {
-                if ProviderTerminalLaunch.providers.contains(connection.providerID) {
-                    let commandSwitchAvailable = providerLaunch.canSwitchCommand(connection.providerID)
-                    if canSwitch && commandSwitchAvailable {
-                        Button(switchActionTitle(provider: ProviderCatalog.definition(for: connection.providerID)?.name ?? "", badge: account.badge)) {
-                            providerLaunch.switchAccount(account, providerID: connection.providerID,
-                                                         global: service.status(for: connection.providerID))
-                        }
-                    } else if signedIn, !commandSwitchAvailable,
-                              (try? providerLaunch.terminalProfile(for: account, providerID: connection.providerID)) != nil {
-                        Button("Launch in Terminal") {
-                            Task { await providerLaunch.launchInTerminal(accountID: account.id, connection: connection) }
-                        }
+                if ProviderTerminalLaunch.providers.contains(connection.providerID) && canSwitch {
+                    Button(switchActionTitle(provider: name, badge: account.badge)) {
+                        providerLaunch.switchAccount(account, providerID: connection.providerID,
+                                                     global: service.status(for: connection.providerID),
+                                                     confirmTerminalSetup: confirmTerminalSwitchSetup)
                     }
+                    .help("Select the default account for ordinary \(name) commands.")
                 }
                 if connection.providerID == GLMCodingPlan.providerID {
                     Button("Set API key…") { providerLaunch.signIn(account, providerID: connection.providerID) }
@@ -315,6 +311,13 @@ private struct ConnectionRow: View {
                 } else {
                     Button("Sign in") { providerLaunch.signIn(account, providerID: connection.providerID) }
                 }
+            }
+            if signedIn, AccountTerminalLaunch.supports(connection.providerID),
+               isCodex || (try? providerLaunch.terminalProfile(for: account, providerID: connection.providerID)) != nil {
+                Button("Launch in Terminal") {
+                    Task { await providerLaunch.launchInTerminal(accountID: account.id, connection: connection) }
+                }
+                .help("Open one session with this account.")
             }
         }
     }

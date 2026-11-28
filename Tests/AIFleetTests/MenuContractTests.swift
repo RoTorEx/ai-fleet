@@ -17,6 +17,23 @@ final class MenuContractTests: XCTestCase {
     }
 
     @MainActor
+    func testProviderMenuKeepsSwitchAndOneOffLaunchSeparate() {
+        let connection = ProviderConnection.global("claude")
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Personal", email: "saved@example.test",
+                                   connections: [connection])
+        let status = ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "Fixture",
+                                    lastUpdated: nil, authentication: .signedIn)
+        for isCurrent in [false, true] {
+            let entry = MenuAccountConnection(account: account, connection: connection, status: status,
+                                              isSelected: true, isCurrentCLI: isCurrent)
+            let row = ProviderLimitRow(entry: entry, mark: "", openSettings: {})
+            let items = row.accountActions().makeMenu().items
+            XCTAssertEqual(items.first { $0.title == "Switch to Claude (α)" }?.isEnabled, isCurrent ? nil : true)
+            XCTAssertEqual(items.first { $0.title == "Launch in Terminal" }?.isEnabled, true)
+        }
+    }
+
+    @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
         let suite = "stage5-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

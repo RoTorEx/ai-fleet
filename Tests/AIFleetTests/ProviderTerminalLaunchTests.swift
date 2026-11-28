@@ -170,9 +170,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testNativeClaudeCommandSymlinkSupportsDirectLaunchAndIsolatedSwitch() throws {
-        let home = try root(), suite = "native-claude-command-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = try root()
         let bin = home.appendingPathComponent(".local/bin")
         let executable = home.appendingPathComponent(".local/share/claude/versions/2.1.0")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -191,10 +189,8 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: command, withDestinationURL: executable)
         let profile = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
                                             email: "saved@example.test", native: false)
-        let environment = ["PATH": bin.path + ":/usr/bin:/bin"]
-        let store = ProviderLaunchStore(defaults: defaults, home: home)
+        let environment = ["PATH": bin.path + ":/usr/bin:/bin", "SHELL": "/bin/zsh"]
 
-        XCTAssertFalse(store.canSwitchCommand("claude"))
         XCTAssertThrowsError(try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: environment)) {
             guard case .commandConflict("claude") = $0 as? ProviderTerminalLaunch.Failure else {
                 return XCTFail("Expected the provider-owned command conflict")
@@ -207,18 +203,38 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(launch.environment["CLAUDE_CONFIG_DIR"], try ProviderTerminalLaunch.directory(profile, home: home).path)
         XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
 
-        try (TerminalCommandIntegration.zshLoginPath + "\n").write(
-            to: home.appendingPathComponent(".zlogin"), atomically: true, encoding: .utf8)
+        let login = home.appendingPathComponent(".zlogin")
         let managed = TerminalCommandIntegration.managedDirectory(home: home)
-        XCTAssertTrue(store.canSwitchCommand("claude"))
+        XCTAssertFalse(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
+                                                                     environment: environment, confirmSetup: { false }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: login.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+        XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
+
+        let existing = "# User-maintained zsh config\n"
+        try existing.write(to: login, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
+                                                                          environment: environment, confirmSetup: {
+            XCTFail("Never offer to replace an existing login file")
+            return true
+        })) { error in
+            guard case .shellSetupRequired = error as? ProviderTerminalLaunch.Failure else {
+                return XCTFail("Expected manual setup for an existing login file")
+            }
+        }
+        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), existing)
+        try FileManager.default.removeItem(at: login)
+
+        XCTAssertTrue(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
+                                                                    environment: environment, confirmSetup: { true }))
+        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), TerminalCommandIntegration.zshLoginPath + "\n")
+        XCTAssertEqual(TerminalCommandIntegration.directory(home, environment: environment), managed)
         for provider in ProviderTerminalLaunch.providers {
-            try ProviderTerminalLaunch.installShim(provider, home: home, application: home)
             XCTAssertTrue(ProviderTerminalLaunch.isShim(managed.appendingPathComponent(provider)))
         }
-        try CodexTerminalLaunch.installShim(home: home, application: home)
         XCTAssertTrue(CodexTerminalLaunch.isShim(managed.appendingPathComponent("codex")))
 
-        let integrated = ["PATH": managed.path + ":" + bin.path + ":/usr/bin:/bin"]
+        let integrated = ["PATH": managed.path + ":" + environment["PATH", default: ""]]
         try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: integrated)
         let next = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated)
         XCTAssertEqual(next.profile, profile)
@@ -232,6 +248,11 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertNil(following.environment["CLAUDE_CONFIG_DIR"])
         try ProviderTerminalLaunch.validateClaudeLogin(following, expected: nil)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), executable.path)
+
+        let oneOff = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated,
+                                                    explicitProfile: profile)
+        XCTAssertEqual(oneOff.profile, profile)
+        XCTAssertEqual(try ProviderTerminalLaunch.read("claude", home: home), native)
     }
 
     func testSwitchForEveryProviderAffectsOnlyNextInvocationAndPreservesExistingProcess() throws {

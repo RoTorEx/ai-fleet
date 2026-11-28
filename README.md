@@ -136,13 +136,16 @@ sessions keep their current authorization. **Sign out** clears only the selected
 account's saved Codex login, and is refused while its Fleet sessions are running.
 
 Use **Save current login** to retain an already authenticated Codex account.
-**Switch** selects the account for your next ordinary `codex`
-or `codex resume` command, including in the same terminal. Codex and Claude use the policy selected in Settings → General: Next launch
+**Switch** changes the provider's default for ordinary commands, including
+`codex resume` from an already integrated terminal. **Launch in Terminal**
+opens one session with that account and preserves the default. Codex and Claude use the policy selected in Settings → General: Next launch
 only (default), Wait for exit, Stop gracefully, or Force quit. Stopping policies
 show the affected PIDs and require confirmation. Unverified account ownership
 requires manual review in Processes. See [Switch recovery](business/switch-recovery.md).
-For a shared command setup for Codex, Claude, Kimi, Qwen, and Gemini, add this
-line to `~/.zlogin` and reopen AI Fleet and the terminal:
+If a native installer owns the command path, Switch can offer to create a
+new `~/.zlogin` for Codex, Claude, Kimi, Qwen, and Gemini. Review the line in the
+dialog and open a new zsh login terminal after enabling it. For an existing
+login file, add the line yourself and reopen AI Fleet and the terminal.
 
 ```sh
 export PATH="$HOME/.local/share/ai-fleet/bin:$PATH"
@@ -155,7 +158,7 @@ Existing installations may still use their Fleet-owned shims in `~/.local/bin`.
 New interactive launches do not attach to the old shared daemon. Credentials stay
 account-specific while history, settings, instructions and skills remain shared.
 Explicit CODEX_HOME/remote invocations and server-management commands retain their
-native scope. Fleet never opens a terminal or starts a conversation for you.
+native scope. Switching the default leaves session launches to the user.
 To remove the separate command directory from future zsh sessions, remove the
 line from `~/.zlogin`. For legacy setups, remove only the Fleet-owned shims.
 

@@ -231,13 +231,12 @@ final class CodexMonitoringStore: ObservableObject {
         return selection
     }
 
-    func switchAccount(_ account: FleetAccount, interactive: Bool = true) {
+    func switchAccount(_ account: FleetAccount, interactive: Bool = true, confirmTerminalSetup: (() -> Bool)? = nil) {
         guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return }
         do {
             guard profile(for: account) != nil else { throw CodexCredentialSwitch.Failure.missingLogin }
             let home = FileManager.default.homeDirectoryForCurrentUser
             let (selection, directory) = try launchTarget(for: account, home: home)
-            let installed = CodexTerminalLaunch.isShim(TerminalCommandIntegration.directory(home).appendingPathComponent("codex"))
             let validate = { try CodexTerminalLaunch.validateIdentity(selection, directory: directory) }
             if !interactive {
                 // Preserve the supported synchronous next-launch CLI; never show a stop dialog here.
@@ -251,6 +250,10 @@ final class CodexMonitoringStore: ObservableObject {
                 errorProfileID = nil
                 return
             }
+            guard try TerminalCommandIntegration.prepareSwitch("codex", home: home, application: Bundle.main.bundleURL,
+                                                               environment: ProcessInfo.processInfo.environment,
+                                                               confirmSetup: confirmTerminalSetup) else { return }
+            let installed = CodexTerminalLaunch.isShim(TerminalCommandIntegration.directory(home).appendingPathComponent("codex"))
             SwitchCoordinator.shared.perform(provider: "codex", current: nextLaunchAccountID ?? activeAccountID,
                 validate: {
                     try validate()
