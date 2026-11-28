@@ -287,10 +287,18 @@ private struct ConnectionRow: View {
                     Button("Sign in") { codex.signIn(codex.ensureProfile(for: account)) }
                 }
             } else {
-                if ProviderTerminalLaunch.providers.contains(connection.providerID) && canSwitch {
-                    Button(switchActionTitle(provider: ProviderCatalog.definition(for: connection.providerID)?.name ?? "", badge: account.badge)) {
-                        providerLaunch.switchAccount(account, providerID: connection.providerID,
-                                                     global: service.status(for: connection.providerID))
+                if ProviderTerminalLaunch.providers.contains(connection.providerID) {
+                    let commandSwitchAvailable = providerLaunch.canSwitchCommand(connection.providerID)
+                    if canSwitch && commandSwitchAvailable {
+                        Button(switchActionTitle(provider: ProviderCatalog.definition(for: connection.providerID)?.name ?? "", badge: account.badge)) {
+                            providerLaunch.switchAccount(account, providerID: connection.providerID,
+                                                         global: service.status(for: connection.providerID))
+                        }
+                    } else if signedIn, !commandSwitchAvailable,
+                              (try? providerLaunch.terminalProfile(for: account, providerID: connection.providerID)) != nil {
+                        Button("Launch in Terminal") {
+                            Task { await providerLaunch.launchInTerminal(accountID: account.id, connection: connection) }
+                        }
                     }
                 }
                 if connection.providerID == GLMCodingPlan.providerID {

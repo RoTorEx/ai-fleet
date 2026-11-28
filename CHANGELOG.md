@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Offer direct account launch when the provider owns its terminal command, including native Claude installs.
+
 ## [1.7.10] - 2026-11-27
 
 - Mark measured quota exhaustion with a red cross at 100% in the quota overview.
