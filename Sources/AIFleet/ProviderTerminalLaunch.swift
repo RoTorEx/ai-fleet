@@ -17,7 +17,7 @@ enum ProviderTerminalLaunch {
             switch self {
             case .missingCLI(let name): return "The native \(name) CLI is not installed or could not be found."
             case .invalidProfile: return "The selected provider account profile is invalid. Reconnect it in Settings → Accounts."
-            case .commandConflict(let name): return "The \(name) command path belongs to another tool. No executable was replaced."
+            case .commandConflict(let name): return "The \(name) command is managed outside AI Fleet. Use Launch in Terminal for this account."
             }
         }
     }
@@ -145,14 +145,26 @@ enum ProviderTerminalLaunch {
         try CodexTerminalLaunch.atomicWrite(JSONEncoder().encode(profile), to: selectionURL(profile.providerID, home: home), mode: 0o600)
     }
 
-    static func installShim(_ providerID: String, home: URL, application: URL) throws {
+    static func validatedShimPaths(_ providerID: String, home: URL) throws -> [URL] {
         guard providers.contains(providerID) else { throw Failure.invalidProfile }
+        let bin = home.appendingPathComponent(".local/bin", isDirectory: true)
+        try CodexTerminalLaunch.checkPath(bin)
         let names = ProviderCatalog.definition(for: providerID)?.executableNames ?? [providerID]
-        let paths = names.map { home.appendingPathComponent(".local/bin/\($0)") }
+        let paths = names.map { bin.appendingPathComponent($0) }
         for shim in paths {
-            try CodexTerminalLaunch.checkPath(shim)
-            if FileManager.default.fileExists(atPath: shim.path), !isShim(shim) { throw Failure.commandConflict(providerID) }
+            var item = stat()
+            if lstat(shim.path, &item) == 0 {
+                // The native installer can own a symlink at this exact command path.
+                guard item.st_mode & S_IFMT == S_IFREG, isShim(shim) else { throw Failure.commandConflict(providerID) }
+            } else if errno != ENOENT {
+                throw CodexTerminalLaunch.Failure.preparationFailed
+            }
         }
+        return paths
+    }
+
+    static func installShim(_ providerID: String, home: URL, application: URL) throws {
+        let paths = try validatedShimPaths(providerID, home: home)
         let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
         let script = "#!/bin/sh\n\(marker)\nexec \(ClaudeProfileLaunch.shellQuote(executable.path)) --fleet-provider \(providerID) \"$@\"\n"
         for shim in paths { try CodexTerminalLaunch.atomicWrite(Data(script.utf8), to: shim, mode: 0o700) }
@@ -345,8 +357,13 @@ final class ProviderLaunchStore: ObservableObject {
         catch { messageProviderID = "codex"; message = "codex: \(error.localizedDescription)"; messageIsError = true }
         for provider in ProviderTerminalLaunch.providers {
             do { try ProviderTerminalLaunch.installShim(provider, home: home, application: Bundle.main.bundleURL) }
+            catch ProviderTerminalLaunch.Failure.commandConflict { continue }
             catch { messageProviderID = provider; message = "\(provider): \(error.localizedDescription)"; messageIsError = true }
         }
+    }
+
+    func canSwitchCommand(_ providerID: String) -> Bool {
+        (try? ProviderTerminalLaunch.validatedShimPaths(providerID, home: home)) != nil
     }
 
     func connection(_ profile: ProviderLaunchProfile, accounts: [FleetAccount]) -> ProviderConnection? {
@@ -360,6 +377,8 @@ final class ProviderLaunchStore: ObservableObject {
         guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
         messageAccountID = account.id; messageProviderID = providerID
         do {
+            // Check command ownership before evaluating a policy that may stop sessions.
+            _ = try ProviderTerminalLaunch.validatedShimPaths(providerID, home: home)
             let existing = profile(providerID, accountID: account.id)
             let matches = global.authentication == .signedIn && !account.email.isEmpty &&
                 global.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame

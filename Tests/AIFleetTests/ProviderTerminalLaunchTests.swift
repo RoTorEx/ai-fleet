@@ -168,6 +168,43 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         try ProviderTerminalLaunch.validateClaudeLogin(nativePlan, expected: nil)
     }
 
+    @MainActor
+    func testNativeClaudeCommandSymlinkPreservesDirectAccountLaunch() throws {
+        let home = try root(), suite = "native-claude-command-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bin = home.appendingPathComponent(".local/bin")
+        let executable = home.appendingPathComponent(".local/share/claude/versions/2.1.0")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try """
+        #!/bin/sh
+        [ "$1 $2" = "auth status" ] && [ -n "$CLAUDE_CONFIG_DIR" ] || exit 1
+        printf '%s\\n' '{"loggedIn":true,"email":"saved@example.test","orgId":"saved-org"}'
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let command = bin.appendingPathComponent("claude")
+        try FileManager.default.createSymbolicLink(at: command, withDestinationURL: executable)
+        let profile = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
+                                            email: "saved@example.test", native: false)
+        let environment = ["PATH": bin.path + ":/usr/bin:/bin"]
+        let store = ProviderLaunchStore(defaults: defaults, home: home)
+
+        XCTAssertFalse(store.canSwitchCommand("claude"))
+        XCTAssertThrowsError(try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: environment)) {
+            guard case .commandConflict("claude") = $0 as? ProviderTerminalLaunch.Failure else {
+                return XCTFail("Expected the provider-owned command conflict")
+            }
+        }
+        let launch = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: environment,
+                                                     explicitProfile: profile)
+        try ProviderTerminalLaunch.validateClaudeLogin(launch, expected: .init(email: profile.email, organizationID: "saved-org"))
+        XCTAssertEqual(launch.executable.resolvingSymlinksInPath(), executable)
+        XCTAssertEqual(launch.environment["CLAUDE_CONFIG_DIR"], try ProviderTerminalLaunch.directory(profile, home: home).path)
+        XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), executable.path)
+    }
+
     func testSwitchForEveryProviderAffectsOnlyNextInvocationAndPreservesExistingProcess() throws {
         let root = try root()
         let bin = root.appendingPathComponent("native-bin")

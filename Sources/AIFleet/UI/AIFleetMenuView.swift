@@ -771,7 +771,8 @@ struct ProviderLimitRow: View {
                     providerLaunch.signIn(entry.account, providerID: status.providerID)
                 })
             }
-            if ProviderTerminalLaunch.providers.contains(status.providerID) && entry.canSwitch {
+            if ProviderTerminalLaunch.providers.contains(status.providerID) && entry.canSwitch
+                && providerLaunch.canSwitchCommand(status.providerID) {
                 items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy) {
                     if entry.account.badge.isEmpty {
                         SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()

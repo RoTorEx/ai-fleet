@@ -27,8 +27,12 @@ updates. Detection skips Fleet shims. ~/.local/bin must precede the native CLI i
 PATH. Already-open zsh terminals need rehash once after initial installation;
 subsequent Switch operations need no command or terminal restart. Install the
 known provider command names together so choosing another provider does not
-require separate shell setup. A conflicting executable or redirected path is
-refused. Without a selection, the shim delegates unchanged to the native CLI.
+require separate shell setup. A provider-owned command, including the native
+Claude installer's symlink, keeps its existing path. Switch requires the
+command path to be available to Fleet. Launch in Terminal remains available for
+signed-in accounts and invokes the selected profile directly. Redirected
+installation directories and credential paths still fail validation. Without a
+selection, the shim delegates unchanged to the native CLI.
 
 The Codex adapter is owned by [Codex authorization](codex-profiles.md). Other
 adapters store no-secret selection records under
