@@ -78,14 +78,15 @@ subscription charges.
   outside AI Fleet is picked up without waiting for the next periodic poll.
 - Accounts are provider-independent labelled identities with stable α, β, γ
   badges. Menu rows sort by tool name, then strictly by Greek badge within each tool.
-  Switch always selects the account for the next launch of that provider.
+  Switch changes the provider-wide default account used by ordinary CLI launches.
   The → marker identifies the default account for the next provider command after
   terminal integration, or the standard credential account before setup. Selection changes the launch preference; next-launch-only mode retains running
   sessions. Codex and Claude additionally support explicit stopping policies
   described in [Switch recovery](business/switch-recovery.md).
   Shared credential replacement remains a guarded internal recovery path.
-  Launch in Terminal opens the selected row's CLI in the configured terminal,
-  preserving the default account and running sessions. Independent saved Codex logins retain their
+  Launch in Terminal is an independent action. It opens the selected row's CLI once
+  in the configured terminal and preserves the global default account and running sessions.
+  Independent saved Codex logins retain their
   own quota and normal colors. Signing into one does not switch running sessions
   or change their shared CLI authorization. Claude, Kimi, Qwen and Gemini use account-specific launch profiles under the
   [universal Switch contract](business/provider-switching.md); native browser login
@@ -99,6 +100,7 @@ subscription charges.
   ↓ current account with the lowest positive quota among current accounts,
   → other signed-in current accounts, none on other saved logins, ×/? unavailable.
   Switch is hidden for an already current signed-in account in both menu and Settings.
+  For another eligible account it stays visible when terminal integration needs setup.
   Legacy isolated files and metadata remain preserved. See
   [Accounts](business/accounts.md) for matching, ordering and storage rules.
 

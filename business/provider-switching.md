@@ -2,14 +2,15 @@
 
 ## User contract
 
-Switch selects the account for the next ordinary provider command. Codex and
+Switch changes the provider-wide default for future ordinary CLI commands in
+integrated terminals. Codex and
 Claude additionally support explicit wait, graceful-stop and force-quit policies;
 [Switch recovery](switch-recovery.md) owns their scope, defaults and deadlines.
 Next-launch-only mode retains existing sessions and credential homes. Other
 providers retain next-launch-only behavior. Sign in connects a login and
 Sign out remains separate.
 
-Launch in Terminal starts the native CLI for a signed-in Codex, Claude, Kimi,
+Launch in Terminal is a separate, one-off action. It starts the native CLI for a signed-in Codex, Claude, Kimi,
 Qwen or Gemini row with a bound credential home. It uses the General setting
 for the terminal and leaves the default account and running sessions in place.
 The launcher rechecks Codex and Claude identity and keeps Kimi, Qwen and Gemini
@@ -26,11 +27,14 @@ line also lets a GUI launch find the directory. Every supported provider uses
 the same setup. Legacy shims in `~/.local/bin` remain supported where that path
 is available to Fleet. The shim reads the current selection on every invocation.
 Native installers keep their own command paths, including Claude's symlink,
-and continue to update them. Executable discovery skips Fleet shims. Switch
-requires an available command path. **Launch in Terminal** invokes the chosen
-profile directly for signed-in accounts. Redirected installation directories
-and credential paths still fail validation. With no selection, the shim passes
-the command to the native CLI.
+and continue to update them. Executable discovery skips Fleet shims. When the
+legacy command path is unavailable, Switch stays visible. On the first Switch,
+Fleet can show the exact line it will write to a new `~/.zlogin`. Enabling it
+installs the shims and creates the file exclusively before proceeding with the
+account change. Cancel leaves both the shell and the selection untouched.
+Existing login files and custom shells use manual PATH setup. Redirected
+installation directories and credential paths still fail validation. With no
+selection, the shim passes the command to the native CLI.
 
 The Codex adapter is owned by [Codex authorization](codex-profiles.md). Other
 adapters store no-secret selection records under

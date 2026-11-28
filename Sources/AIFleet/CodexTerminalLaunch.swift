@@ -169,10 +169,15 @@ enum CodexTerminalLaunch {
         if FileManager.default.fileExists(atPath: url.path), !isShim(url) { throw Failure.integrationConflict }
     }
 
-    static func installShim(home: URL, application: URL,
-                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+    static func validatedShimPath(home: URL, environment: [String: String]) throws -> URL {
         let shim = TerminalCommandIntegration.directory(home, environment: environment).appendingPathComponent("codex")
         try checkShim(shim)
+        return shim
+    }
+
+    static func installShim(home: URL, application: URL,
+                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        let shim = try validatedShimPath(home: home, environment: environment)
         let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
         let quote = ClaudeProfileLaunch.shellQuote
         let script = "#!/bin/sh\n\(shimMarker)\nexec \(quote(executable.path)) --fleet-codex \"$@\"\n"
@@ -201,15 +206,18 @@ enum CodexTerminalLaunch {
         }
     }
 
-    static func atomicWrite(_ data: Data, to url: URL, mode: Int) throws {
+    static func atomicWrite(_ data: Data, to url: URL, mode: Int, replacingExisting: Bool = true) throws {
         try checkPath(url)
         let manager = FileManager.default
         try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
         let staging = url.deletingLastPathComponent().appendingPathComponent(".fleet-\(UUID().uuidString)")
         defer { try? manager.removeItem(at: staging) }
-        guard manager.createFile(atPath: staging.path, contents: data, attributes: [.posixPermissions: mode]),
-              rename(staging.path, url.path) == 0 else { throw Failure.preparationFailed }
+        guard manager.createFile(atPath: staging.path, contents: data, attributes: [.posixPermissions: mode]) else {
+            throw Failure.preparationFailed
+        }
+        let result = replacingExisting ? rename(staging.path, url.path) : renamex_np(staging.path, url.path, UInt32(RENAME_EXCL))
+        guard result == 0 else { throw Failure.preparationFailed }
     }
 
     static func subcommand(_ arguments: [String]) -> String? {

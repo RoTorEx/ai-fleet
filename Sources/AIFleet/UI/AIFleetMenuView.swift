@@ -719,6 +719,11 @@ struct ProviderLimitRow: View {
 
     /// The native menu acts on the provider and account from this row.
     private func showActions() {
+        let menu = accountActions()
+        withExtendedLifetime(menu) { menu.popUp(below: nameFrame) }
+    }
+
+    func accountActions() -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
         if !items.isEmpty { items.append(nil) }
@@ -750,7 +755,7 @@ struct ProviderLimitRow: View {
             }
             if profile != nil && entry.canSwitch {
                 items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy && !codexProfiles.refreshing) {
-                    codexProfiles.switchAccount(entry.account)
+                    codexProfiles.switchAccount(entry.account, confirmTerminalSetup: confirmTerminalSwitchSetup)
                 })
             }
         } else {
@@ -771,14 +776,13 @@ struct ProviderLimitRow: View {
                     providerLaunch.signIn(entry.account, providerID: status.providerID)
                 })
             }
-            if ProviderTerminalLaunch.providers.contains(status.providerID) && entry.canSwitch
-                && providerLaunch.canSwitchCommand(status.providerID) {
+            if ProviderTerminalLaunch.providers.contains(status.providerID) && entry.canSwitch {
                 items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy) {
                     if entry.account.badge.isEmpty {
                         SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
                     } else {
                         providerLaunch.switchAccount(entry.account, providerID: status.providerID,
-                            global: service.status(for: status.providerID))
+                            global: service.status(for: status.providerID), confirmTerminalSetup: confirmTerminalSwitchSetup)
                     }
                 })
             }
@@ -795,8 +799,7 @@ struct ProviderLimitRow: View {
                 if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
             })
         }
-        let menu = ActionMenu(items: items)
-        withExtendedLifetime(menu) { menu.popUp(below: nameFrame) }
+        return ActionMenu(items: items)
     }
 
     private func removeConnection() {
@@ -812,6 +815,23 @@ struct ProviderLimitRow: View {
         accounts.detach(status.providerID, from: account.id)
         service.refresh()
     }
+}
+
+@MainActor
+func confirmTerminalSwitchSetup() -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Enable terminal switching?"
+    alert.informativeText = """
+        AI Fleet will create ~/.zlogin with the following line.
+
+        \(TerminalCommandIntegration.zshLoginPath)
+
+        Open a new zsh login terminal for ordinary commands to use the selected account.
+        """
+    alert.addButton(withTitle: "Enable and Switch")
+    alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+    return alert.runModal() == .alertFirstButtonReturn
 }
 
 @MainActor
