@@ -96,6 +96,44 @@ final class ProviderTerminalLaunchTests: XCTestCase {
                        "Cancelling before the retry starts must skip the native command")
     }
 
+    @MainActor
+    func testClaudeBrowserSignInHintsTheAccountAndRejectsADifferentLogin() async throws {
+        let root = try root(), suite = "claude-browser-identity-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 1, name: "Saved",
+                                   email: "Target@example.test", connections: [.global("claude")])
+        let saved = ProviderLaunchProfile(providerID: "claude", accountID: account.id, email: account.email,
+                                          native: false, credentialHomeID: UUID().uuidString)
+        let defaultAccount = UUID().uuidString
+        defaults.set(try JSONEncoder().encode([saved]), forKey: ProviderTerminalLaunch.defaultsKey)
+        defaults.set(["claude": defaultAccount], forKey: "terminal.providerSelections")
+        let store = ProviderLaunchStore(defaults: defaults, home: root)
+        defer { store.cancelSignIn() }
+        let executable = root.appendingPathComponent("fixture-claude")
+        try """
+        #!/bin/sh
+        if [ "$1 $2" = 'auth login' ]; then
+            test "$3 $4" = '--email target@example.test'
+            exit $?
+        fi
+        if [ "$1 $2" = 'auth status' ]; then
+            printf '%s\n' '{"loggedIn":true,"email":"other@example.test"}'
+            exit 0
+        fi
+        exit 2
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        store.signIn(account, providerID: "claude", executable: executable)
+        let deadline = Date().addingTimeInterval(5)
+        while store.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(store.busy)
+        XCTAssertTrue(store.messageIsError)
+        XCTAssertEqual(store.message, "The browser signed in to a different Claude account. Select the email shown for this account.")
+        XCTAssertEqual(store.profile("claude", accountID: account.id), saved)
+        XCTAssertEqual(store.selected["claude"], defaultAccount)
+    }
+
     func testReservedDefaultProfilesCanLaunchButArbitraryIdentifiersRemainRejected() throws {
         let root = try root()
         for provider in ProviderTerminalLaunch.providers {

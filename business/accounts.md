@@ -246,7 +246,9 @@ account's email cannot be edited into another identity; disconnect first. Names
 remain editable. First verified login may fill an empty email.
 
 Account-targeted Codex and Claude Sign in uses a separate candidate credential
-home. Pending home UUIDs persist across failed retries. A verified matching result
+home. Claude prefills the selected account's email when one is known. If the
+browser returns a different account, Fleet identifies the mismatch and asks the
+user to select the expected address. Pending home UUIDs persist across failed retries. A verified matching result
 changes the connection's profile pointer without moving its files. Claude Keychain
 selectors therefore retain the exact native login path. Failure, cancellation,
 wrong identity or lost association cannot replace the previous connection.
