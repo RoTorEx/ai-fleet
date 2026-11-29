@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.14] - 2026-11-29
+
 - Hover the Qwen Token Plan percentage to see an estimate of the plan's tokens left, scaled from this Mac's Qwen Code usage; the value swaps in place without moving the row.
 
 ## [1.7.13] - 2026-11-29
