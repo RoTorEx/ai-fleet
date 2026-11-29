@@ -183,7 +183,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let shell = ["PATH": bin.path + ":/usr/bin:/bin"]
-        try ProviderTerminalLaunch.choose(native, home: home, application: home, environment: shell)
+        try ProviderTerminalLaunch.choose(native, home: home, environment: shell)
         let account = FleetAccount(id: saved.accountID, badgeIndex: 1, name: "Saved", email: saved.email, connections: [.global("claude")])
         let target = try store.terminalProfile(for: account, providerID: "claude")
         let overrides = shell.merging(["CLAUDE_CONFIG_DIR": "/other/home", "ANTHROPIC_API_KEY": "other-login"]) { _, override in override }
@@ -207,7 +207,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeClaudeCommandSymlinkSupportsDirectLaunchAndIsolatedSwitch() throws {
+    func testNativeClaudeCommandSymlinkStaysTheCommandAndSwitchOnlyChangesTheEnvironment() throws {
         let home = try root()
         let bin = home.appendingPathComponent(".local/bin")
         let executable = home.appendingPathComponent(".local/share/claude/versions/2.1.0")
@@ -229,67 +229,28 @@ final class ProviderTerminalLaunchTests: XCTestCase {
                                             email: "saved@example.test", native: false)
         let environment = ["PATH": bin.path + ":/usr/bin:/bin", "SHELL": "/bin/zsh"]
 
-        XCTAssertThrowsError(try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: environment)) {
-            guard case .commandConflict("claude") = $0 as? ProviderTerminalLaunch.Failure else {
-                return XCTFail("Expected the provider-owned command conflict")
-            }
-        }
-        let launch = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: environment,
-                                                     explicitProfile: profile)
-        try ProviderTerminalLaunch.validateClaudeLogin(launch, expected: .init(email: profile.email, organizationID: "saved-org"))
-        XCTAssertEqual(launch.executable.resolvingSymlinksInPath(), executable)
-        XCTAssertEqual(launch.environment["CLAUDE_CONFIG_DIR"], try ProviderTerminalLaunch.directory(profile, home: home).path)
-        XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
+        try ProviderTerminalLaunch.choose(profile, home: home, environment: environment)
+        try ShellLaunchEnvironment.install(home: home)
+        let directory = try ProviderTerminalLaunch.directory(profile, home: home)
+        XCTAssertEqual(ShellLaunchEnvironment.values(home: home), ["CLAUDE_CONFIG_DIR": directory.path])
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), executable.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".zlogin").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/share/ai-fleet").path))
 
-        let login = home.appendingPathComponent(".zlogin")
-        let managed = TerminalCommandIntegration.managedDirectory(home: home)
-        XCTAssertFalse(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
-                                                                     environment: environment, confirmSetup: { false }))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: login.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
-        XCTAssertNil(try ProviderTerminalLaunch.read("claude", home: home))
+        let ordinary = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: environment)
+        XCTAssertNil(ordinary.profile, "Ordinary commands are never rerouted by Fleet")
+        XCTAssertEqual(ordinary.environment, environment)
+        let oneOff = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: environment,
+                                                    explicitProfile: profile)
+        try ProviderTerminalLaunch.validateClaudeLogin(oneOff, expected: .init(email: profile.email, organizationID: "saved-org"))
+        XCTAssertEqual(oneOff.executable.resolvingSymlinksInPath(), executable)
+        XCTAssertEqual(oneOff.environment["CLAUDE_CONFIG_DIR"], directory.path)
 
-        let existing = "# User-maintained zsh config\n"
-        try existing.write(to: login, atomically: true, encoding: .utf8)
-        XCTAssertThrowsError(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
-                                                                          environment: environment, confirmSetup: {
-            XCTFail("Never offer to replace an existing login file")
-            return true
-        })) { error in
-            guard case .shellSetupRequired = error as? ProviderTerminalLaunch.Failure else {
-                return XCTFail("Expected manual setup for an existing login file")
-            }
-        }
-        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), existing)
-        try FileManager.default.removeItem(at: login)
-
-        XCTAssertTrue(try TerminalCommandIntegration.prepareSwitch("claude", home: home, application: home,
-                                                                    environment: environment, confirmSetup: { true }))
-        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), TerminalCommandIntegration.zshLoginPath + "\n")
-        XCTAssertEqual(TerminalCommandIntegration.directory(home, environment: environment), managed)
-        for provider in ProviderTerminalLaunch.providers {
-            XCTAssertTrue(ProviderTerminalLaunch.isShim(managed.appendingPathComponent(provider)))
-        }
-        XCTAssertTrue(CodexTerminalLaunch.isShim(managed.appendingPathComponent("codex")))
-
-        let integrated = ["PATH": managed.path + ":" + environment["PATH", default: ""]]
-        try ProviderTerminalLaunch.choose(profile, home: home, application: home, environment: integrated)
-        let next = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated)
-        XCTAssertEqual(next.profile, profile)
-        XCTAssertEqual(next.executable.resolvingSymlinksInPath(), executable)
-        try ProviderTerminalLaunch.validateClaudeLogin(next, expected: .init(email: profile.email, organizationID: "saved-org"))
         let native = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
                                            email: "native@example.test", native: true)
-        try ProviderTerminalLaunch.choose(native, home: home, application: home, environment: integrated)
-        let following = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated)
-        XCTAssertEqual(following.profile, native)
-        XCTAssertNil(following.environment["CLAUDE_CONFIG_DIR"])
-        try ProviderTerminalLaunch.validateClaudeLogin(following, expected: nil)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: command.path), executable.path)
-
-        let oneOff = try ProviderTerminalLaunch.plan("claude", arguments: [], home: home, environment: integrated,
-                                                    explicitProfile: profile)
-        XCTAssertEqual(oneOff.profile, profile)
+        try ProviderTerminalLaunch.choose(native, home: home, environment: environment)
+        XCTAssertEqual(ShellLaunchEnvironment.values(home: home), [:],
+                       "The native Claude default keeps CLAUDE_CONFIG_DIR unset and its Keychain item")
         XCTAssertEqual(try ProviderTerminalLaunch.read("claude", home: home), native)
     }
 
@@ -306,35 +267,25 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
             let first = ProviderLaunchProfile(providerID: provider, accountID: UUID().uuidString, email: "old@example.test", native: true)
             let next = ProviderLaunchProfile(providerID: provider, accountID: UUID().uuidString, email: "new@example.test", native: false)
-            try ProviderTerminalLaunch.choose(first, home: root, application: root, environment: environment)
-            let oldPlan = try ProviderTerminalLaunch.plan(provider, arguments: [], home: root, environment: environment)
+            try ProviderTerminalLaunch.choose(first, home: root, environment: environment)
+            XCTAssertNil(ShellLaunchEnvironment.values(home: root)[selector], "A native default exports nothing")
             let process = Process(), input = Pipe(), output = Pipe()
-            process.executableURL = oldPlan.executable; process.environment = oldPlan.environment
+            process.executableURL = executable
+            process.environment = environment.merging(ShellLaunchEnvironment.values(home: root)) { _, new in new }
             process.standardInput = input; process.standardOutput = output
             try process.run()
             defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
-            try ProviderTerminalLaunch.choose(next, home: root, application: root, environment: environment)
+            try ProviderTerminalLaunch.choose(next, home: root, environment: environment)
             XCTAssertTrue(process.isRunning)
-            let nextPlan = try ProviderTerminalLaunch.plan(provider, arguments: [], home: root, environment: environment)
-            XCTAssertNotEqual(nextPlan.environment[selector], oldPlan.environment[selector])
-            XCTAssertEqual(nextPlan.profile, next)
+            let directory = try ProviderTerminalLaunch.directory(next, home: root)
+            let expected = provider == "gemini" ? directory.deletingLastPathComponent().path : directory.path
+            XCTAssertEqual(ShellLaunchEnvironment.values(home: root)[selector], expected)
             try input.fileHandleForWriting.write(contentsOf: Data("continue\n".utf8))
             try input.fileHandleForWriting.close()
             process.waitUntilExit()
             let observed = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
-            let oldDirectory = oldPlan.environment[selector] ?? ""
-            XCTAssertEqual(observed, oldDirectory + "\n" + oldDirectory + "\n")
-            if provider == "claude" {
-                XCTAssertNil(oldPlan.environment[selector], "The native Claude Keychain must retain its implicit default selector")
-            }
+            XCTAssertEqual(observed, "\n\n", "A running process keeps the environment it started with")
             XCTAssertEqual(process.terminationStatus, 0)
-            if provider == "gemini" {
-                XCTAssertEqual(nextPlan.directory?.deletingLastPathComponent().path, nextPlan.environment[selector])
-            } else { XCTAssertEqual(nextPlan.directory?.path, nextPlan.environment[selector]) }
-            let custom = try ProviderTerminalLaunch.plan(provider, arguments: [], home: root,
-                environment: environment.merging([selector: "/explicit/profile"]) { _, supplied in supplied })
-            XCTAssertNil(custom.profile)
-            XCTAssertEqual(custom.environment[selector], "/explicit/profile")
         }
     }
 
@@ -385,7 +336,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(try ProviderTerminalLaunch.read("kimi", home: root)?.accountID, second.id)
     }
 
-    func testCredentialRedirectsAndExistingCommandsAreRejectedWithoutReplacingThem() throws {
+    func testCredentialRedirectsAreRejectedWithoutReplacingThem() throws {
         let root = try root()
         for (provider, credential) in [("claude", ".credentials.json"), ("kimi", "config.toml"),
                                        ("qwen", "oauth_creds.json"), ("gemini", "oauth_creds.json")] {
@@ -398,14 +349,6 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             XCTAssertThrowsError(try ProviderTerminalLaunch.validateCredentialPaths(profile, home: root))
             XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: target.path), "/unrelated/credentials")
         }
-        let bin = root.appendingPathComponent(".local/bin")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        let command = bin.appendingPathComponent("kimi-code")
-        try Data("existing command".utf8).write(to: command)
-        XCTAssertThrowsError(try ProviderTerminalLaunch.installShim("kimi", home: root, application: root))
-        XCTAssertEqual(try String(contentsOf: command), "existing command")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: bin.appendingPathComponent("kimi").path),
-                       "A conflict in an alias must leave every command untouched")
     }
 
     @MainActor
@@ -429,21 +372,67 @@ final class ProviderTerminalLaunchTests: XCTestCase {
                        "An existing native-default connection keeps its original row identity after independent login")
     }
 
-    func testCodexShimRefreshFollowsTheAppAndLeavesOtherCommandsAlone() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let shim = root.appendingPathComponent(".local/bin/codex")
-        let current = URL(fileURLWithPath: "/Applications/AIFleet.app")
+    func testRetiredShimsAndLoginLineAreRemovedWithoutTouchingOtherFiles() throws {
+        let home = try root()
+        let owned = home.appendingPathComponent(".local/share/ai-fleet/bin")
+        let legacy = home.appendingPathComponent(".local/bin")
+        for folder in [owned, legacy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try "#!/bin/sh\n\(CodexTerminalLaunch.shimMarker)\nexec /Applications/AIFleet.app/Contents/MacOS/AIFleet --fleet-codex \"$@\"\n"
+            .write(to: owned.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider claude \"$@\"\n"
+            .write(to: owned.appendingPathComponent("claude"), atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider kimi \"$@\"\n"
+            .write(to: legacy.appendingPathComponent("kimi"), atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nexec other\n".write(to: legacy.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
+        let login = home.appendingPathComponent(".zlogin")
+        try (ShellLaunchEnvironment.legacyLoginLine + "\n").write(to: login, atomically: true, encoding: .utf8)
 
-        try CodexTerminalLaunch.refreshShimIfInstalled(home: root, application: current)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: shim.path))
+        try ShellLaunchEnvironment.install(home: home)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/share/ai-fleet").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.appendingPathComponent("kimi").path))
+        XCTAssertEqual(try String(contentsOf: legacy.appendingPathComponent("codex"), encoding: .utf8), "#!/bin/sh\nexec other\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: login.path))
 
-        try CodexTerminalLaunch.installShim(home: root, application: URL(fileURLWithPath: "/Old/AIFleet.app"))
-        try CodexTerminalLaunch.refreshShimIfInstalled(home: root, application: current)
-        XCTAssertTrue(try String(contentsOf: shim, encoding: .utf8).contains("'/Applications/AIFleet.app/Contents/MacOS/AIFleet'"))
+        let mixed = "export EDITOR=vim\n" + ShellLaunchEnvironment.legacyLoginLine + "\nalias ll='ls -l'\n"
+        try mixed.write(to: login, atomically: true, encoding: .utf8)
+        ShellLaunchEnvironment.removeLegacyCommandIntegration(home: home)
+        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), "export EDITOR=vim\nalias ll='ls -l'\n")
+    }
 
-        try "#!/bin/sh\nexec other\n".write(to: shim, atomically: true, encoding: .utf8)
-        try CodexTerminalLaunch.refreshShimIfInstalled(home: root, application: current)
-        XCTAssertEqual(try String(contentsOf: shim, encoding: .utf8), "#!/bin/sh\nexec other\n")
+    /// Runs the generated hook in a real zsh: it exports only what Switch selected, leaves the
+    /// user's own values and PATH alone, and follows later switches at the next prompt.
+    func testShellHookExportsSelectionsAndRespectsUserValues() throws {
+        let home = try root()
+        try ShellLaunchEnvironment.install(home: home)
+        let env = ShellLaunchEnvironment.environmentFile(home: home).path
+        let script = """
+            source "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh"
+            print -r -- "1:${CODEX_HOME-unset}:${CLAUDE_CONFIG_DIR-unset}"
+            print -r -- 'CODEX_HOME=/profiles/codex' > '\(env)'
+            print -r -- 'CLAUDE_CONFIG_DIR=/profiles/claude' >> '\(env)'
+            print -r -- 'PATH=/evil' >> '\(env)'
+            _ai_fleet_apply
+            print -r -- "2:$CODEX_HOME:$CLAUDE_CONFIG_DIR:$PATH"
+            print -r -- "3:$(/bin/sh -c 'printf %s "$CODEX_HOME"')"
+            export CLAUDE_CONFIG_DIR=/mine
+            : > '\(env)'
+            _ai_fleet_apply
+            print -r -- "4:${CODEX_HOME-unset}:${CLAUDE_CONFIG_DIR-unset}"
+            """
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", "-c", script]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        process.standardOutput = output
+        try process.run(); process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        XCTAssertEqual(String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8), """
+            1:unset:unset
+            2:/profiles/codex:/profiles/claude:/usr/bin:/bin
+            3:/profiles/codex
+            4:unset:/mine
+
+            """)
+        XCTAssertTrue(ShellLaunchEnvironment.isHookLoaded(home: home))
     }
 }

@@ -3,7 +3,7 @@
 ## User contract
 
 Switch changes the provider-wide default for future ordinary CLI commands in
-integrated terminals. Codex and
+terminals that load Fleet's shell hook. Codex and
 Claude additionally support explicit wait, graceful-stop and force-quit policies;
 [Switch recovery](switch-recovery.md) owns their scope, defaults and deadlines.
 Next-launch-only mode retains existing sessions and credential homes. Other
@@ -21,20 +21,34 @@ quota measurement nor account sign-in changes the selection automatically.
 
 ## Command integration and adapters
 
-Fleet stores its own command shims under `~/.local/share/ai-fleet/bin` when that
-directory is configured first in the shell's `PATH`. The documented zsh login
-line also lets a GUI launch find the directory. Every supported provider uses
-the same setup. Legacy shims in `~/.local/bin` remain supported where that path
-is available to Fleet. The shim reads the current selection on every invocation.
-Native installers keep their own command paths, including Claude's symlink,
-and continue to update them. Executable discovery skips Fleet shims. When the
-legacy command path is unavailable, Switch stays visible. On the first Switch,
-Fleet can show the exact line it will write to a new `~/.zlogin`. Enabling it
-installs the shims and creates the file exclusively before proceeding with the
-account change. Cancel leaves both the shell and the selection untouched.
-Existing login files and custom shells use manual PATH setup. Redirected
-installation directories and credential paths still fail validation. With no
-selection, the shim passes the command to the native CLI.
+**Invariant: switching never changes how or from where a provider executable
+runs.** Fleet adds no `PATH` entries, command shims or wrappers and edits no
+shell startup file. `which codex` and `which claude` always resolve to the
+vendor installation, which keeps its own updates. Accounts are selected only
+through each CLI's documented home variable. Reason: 1.7.11 put Fleet shims
+first in `PATH`; together with another `codex` launcher each skipped only
+itself, so they exec'd each other forever and `codex` never started.
+
+Every selection change rewrites
+`~/Library/Application Support/AI Fleet/Shell/launch.env` (mode 0600) with one
+`KEY=absolute-path` line per non-native selection. A native default writes no
+line. App launch also writes the hook `Shell/ai-fleet.zsh`. The user sources it
+from their own zsh configuration; Fleet shows the line but never writes it. The
+hook runs before every prompt. It exports only the listed home variables, ignores
+anything else in the file, and records each exported value in an
+`AI_FLEET_SET_<KEY>` variable. On a later prompt it updates or unsets only values
+it set itself, including values inherited from a parent shell. A value the user
+exported or changed is left alone. Running programs keep the environment they
+started with. The hook marks `Shell/.hook-loaded` the first time it loads. Until
+then, Switch explains the setup line and still saves the selection.
+
+Ordinary commands therefore get no Fleet-side identity validation, session
+marker or argument injection. The native CLI reports a missing or expired login
+in the selected home. Launch in Terminal keeps those checks. On launch, Fleet
+removes the retired shims (only files carrying its marker in
+`~/.local/share/ai-fleet/bin` and `~/.local/bin`) and the exact `~/.zlogin`
+PATH line. The legacy `--fleet-codex` and `--fleet-provider` entry points run the
+native CLI unchanged. Redirected credential paths still fail validation.
 
 The Codex adapter is owned by [Codex authorization](codex-profiles.md). Other
 adapters store no-secret selection records under

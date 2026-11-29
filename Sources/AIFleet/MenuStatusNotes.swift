@@ -28,7 +28,7 @@ func fleetStatusNotes(connections: [MenuAccountConnection], accounts: AccountSto
         notes.append(.init(label: provider, text: error, severity: .error))
     }
     if codexProfiles.terminalSetupNotice {
-        notes.append(.init(label: "Codex", text: "Terminals opened earlier: run rehash once.", severity: .info))
+        notes.append(.init(label: "Codex", text: "Terminals follow Switch after you add the AI Fleet line to your zsh configuration.", severity: .info))
     }
     return notes
 }

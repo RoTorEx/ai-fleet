@@ -77,7 +77,8 @@ final class CodexMonitoringStore: ObservableObject {
             .filter { UUID(uuidString: $0.id) != nil && ids.insert($0.id.uppercased()).inserted }
         activeAccountID = defaults.string(forKey: "codex.activeAccountID")
         nextLaunchAccountID = defaults.string(forKey: CodexTerminalLaunch.selectionKey)
-        terminalSetupNotice = nextLaunchAccountID != nil
+        terminalSetupNotice = nextLaunchAccountID != nil &&
+            !ShellLaunchEnvironment.isHookLoaded(home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     private static func measureProfile(_ directory: URL, includeReports: Bool, manualRequestID: UUID?) async -> CodexMonitoringResult {
@@ -184,6 +185,7 @@ final class CodexMonitoringStore: ObservableObject {
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
                 nextLaunchAccountID = nil
                 defaults.removeObject(forKey: CodexTerminalLaunch.selectionKey)
+                try ShellLaunchEnvironment.write(home: FileManager.default.homeDirectoryForCurrentUser)
             } catch { self.error = error.localizedDescription; return false }
         }
         if activeAccountID == account.id { activeAccountID = nil; defaults.removeObject(forKey: "codex.activeAccountID") }
@@ -257,17 +259,14 @@ final class CodexMonitoringStore: ObservableObject {
                 let transition = try ProviderTransitionLock(provider: "codex", home: home, exclusive: true)
                 defer { withExtendedLifetime(transition) {} }
                 try validate()
-                try CodexTerminalLaunch.choose(selection, home: home, application: Bundle.main.bundleURL)
+                try CodexTerminalLaunch.choose(selection, home: home)
                 nextLaunchAccountID = account.id
                 defaults.set(account.id, forKey: CodexTerminalLaunch.selectionKey)
                 error = nil
                 errorProfileID = nil
                 return
             }
-            guard try TerminalCommandIntegration.prepareSwitch("codex", home: home, application: Bundle.main.bundleURL,
-                                                               environment: ProcessInfo.processInfo.environment,
-                                                               confirmSetup: confirmTerminalSetup) else { return }
-            let installed = CodexTerminalLaunch.isShim(TerminalCommandIntegration.directory(home).appendingPathComponent("codex"))
+            if !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
             SwitchCoordinator.shared.perform(provider: "codex", current: nextLaunchAccountID ?? activeAccountID,
                 validate: {
                     try validate()
@@ -283,10 +282,10 @@ final class CodexMonitoringStore: ObservableObject {
                     guard result?.exitCode == 0 else { throw SwitchRecoveryError.identity }
                     try validate()
                 }, commit: { [self] in
-                try CodexTerminalLaunch.choose(selection, home: home, application: Bundle.main.bundleURL)
+                try CodexTerminalLaunch.choose(selection, home: home)
                 nextLaunchAccountID = account.id
                 defaults.set(account.id, forKey: CodexTerminalLaunch.selectionKey)
-                terminalSetupNotice = !installed
+                terminalSetupNotice = !ShellLaunchEnvironment.isHookLoaded(home: home)
                 error = nil
                 errorProfileID = nil
             }, resolved: { [weak self] in

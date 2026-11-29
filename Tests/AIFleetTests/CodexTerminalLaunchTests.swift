@@ -53,42 +53,40 @@ final class CodexTerminalLaunchTests: XCTestCase {
 
     func testChoosingNextAccountLeavesRunningProcessAndBothCredentialBundlesUnchanged() throws {
         let f = try fixture()
-        let sharedAuth = f.home.appendingPathComponent(".codex/auth.json")
+        let standard = f.home.appendingPathComponent(".codex")
+        let sharedAuth = standard.appendingPathComponent("auth.json")
         let betaAuth = try Data(contentsOf: sharedAuth)
         let alphaHome = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)
         let alphaAuth = try Data(contentsOf: alphaHome.appendingPathComponent("auth.json"))
-        try CodexTerminalLaunch.choose(f.beta, home: f.home, application: f.app, environment: f.environment)
-        let old = try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.beta, home: f.home, environment: f.environment)
+        XCTAssertEqual(ShellLaunchEnvironment.values(home: f.home), [:],
+                       "The account owning the standard home keeps the native default")
         let process = Process(), input = Pipe(), output = Pipe()
-        process.executableURL = old.executable
-        process.arguments = old.arguments
-        process.environment = old.environment
+        process.executableURL = f.native
+        process.environment = f.environment.merging(["CODEX_HOME": standard.path]) { _, new in new }
         process.standardInput = input
         process.standardOutput = output
         try process.run()
         defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
-        XCTAssertTrue(process.isRunning)
 
-        try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
         XCTAssertTrue(process.isRunning, "Selecting the next account must never stop an existing process")
-        let next = try CodexTerminalLaunch.plan(arguments: ["resume", "retained-session"], home: f.home, environment: f.environment)
-        XCTAssertEqual(next.environment["CODEX_HOME"], alphaHome.path)
-        XCTAssertEqual(next.environment["CODEX_SQLITE_HOME"], f.home.appendingPathComponent(".codex").path)
-        let sqliteHome = f.home.appendingPathComponent(".codex").path
-        XCTAssertTrue(next.arguments.contains("sqlite_home=\"\(sqliteHome)\""),
-                      "sqlite_home must be an absolute TOML path without JSON slash escapes")
-        XCTAssertEqual(old.environment["CODEX_HOME"], f.home.appendingPathComponent(".codex").path)
+        XCTAssertEqual(ShellLaunchEnvironment.values(home: f.home),
+                       ["CODEX_HOME": alphaHome.path, "CODEX_SQLITE_HOME": standard.path])
+        XCTAssertEqual(try String(contentsOf: ShellLaunchEnvironment.environmentFile(home: f.home), encoding: .utf8),
+                       "CODEX_HOME=\(alphaHome.path)\nCODEX_SQLITE_HOME=\(standard.path)\n")
         XCTAssertEqual(try Data(contentsOf: sharedAuth), betaAuth)
         XCTAssertEqual(try Data(contentsOf: alphaHome.appendingPathComponent("auth.json")), alphaAuth)
         try input.fileHandleForWriting.write(contentsOf: Data("continue\n".utf8))
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
         let observed = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)!
-        XCTAssertTrue(observed.hasPrefix(old.directory.path + "\n" + old.directory.path + "\n"))
+        XCTAssertTrue(observed.hasPrefix(standard.path + "\n" + standard.path + "\n"))
         XCTAssertTrue(observed.hasSuffix(String(data: betaAuth, encoding: .utf8)!))
         XCTAssertEqual(process.terminationStatus, 0)
-        XCTAssertTrue(next.arguments.contains("--no-daemon"))
-        XCTAssertTrue(next.arguments.contains("forced_chatgpt_workspace_id=\"alpha\""))
+
+        try CodexTerminalLaunch.choose(f.beta, home: f.home, environment: f.environment)
+        XCTAssertEqual(ShellLaunchEnvironment.values(home: f.home), [:])
     }
 
     func testSharedHistorySettingsAndSkillsRemainAvailableAndOldProfileAssetsArePreserved() throws {
@@ -97,7 +95,7 @@ final class CodexTerminalLaunchTests: XCTestCase {
         let oldSkills = profile.appendingPathComponent("skills")
         try FileManager.default.createDirectory(at: oldSkills, withIntermediateDirectories: true)
         try Data("old profile skill".utf8).write(to: oldSkills.appendingPathComponent("original"))
-        try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
         XCTAssertEqual(try String(contentsOf: profile.appendingPathComponent("history.jsonl")), "shared history")
         XCTAssertEqual(try String(contentsOf: profile.appendingPathComponent("sessions/retained")), "retained sessions")
         XCTAssertEqual(try String(contentsOf: profile.appendingPathComponent(".fleet-before-shared/skills/original")), "old profile skill")
@@ -121,7 +119,7 @@ final class CodexTerminalLaunchTests: XCTestCase {
         let store = CodexMonitoringStore(defaults: defaults, root: root)
         let alpha = FleetAccount(id: f.alpha.accountID, badgeIndex: 0, name: "Alpha", email: f.alpha.email,
                                  connections: [.global("codex")])
-        try CodexTerminalLaunch.choose(f.beta, home: f.home, application: f.app, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.beta, home: f.home, environment: f.environment)
         let selection = try store.terminalSelection(for: alpha, home: f.home)
         var environment = f.environment
         environment["CODEX_HOME"] = f.home.appendingPathComponent(".codex").path
@@ -144,39 +142,42 @@ final class CodexTerminalLaunchTests: XCTestCase {
                                                            explicitSelection: selection))
     }
 
-    func testExplicitHomesAndServerCommandsKeepTheirNativeScopeButResumeUsesSelection() throws {
+    func testOrdinaryCommandsRunNativelyAndOnlyExplicitLaunchesAreRouted() throws {
         let f = try fixture()
-        try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment)
-        for args in [["agents"], ["-c", "model=\"fixture\"", "app-server"], ["--remote", "unix:///tmp/test", "resume"], ["--version"]] {
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
+        for args in [[], ["resume", "--last"], ["agents"], ["-c", "model=\"fixture\"", "app-server"], ["--version"]] {
             let plan = try CodexTerminalLaunch.plan(arguments: args, home: f.home, environment: f.environment)
             XCTAssertFalse(plan.routed)
             XCTAssertEqual(plan.arguments, args)
+            XCTAssertEqual(plan.environment, f.environment)
+            XCTAssertEqual(plan.executable, f.native)
         }
-        var custom = f.environment
-        custom["CODEX_HOME"] = "/explicit/home"
-        let plan = try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: custom)
-        XCTAssertFalse(plan.routed)
-        XCTAssertEqual(plan.environment["CODEX_HOME"], "/explicit/home")
-        XCTAssertTrue(try CodexTerminalLaunch.plan(arguments: ["-m", "fixture", "resume", "--last"], home: f.home,
-                                                  environment: f.environment).routed)
+        let sqliteHome = f.home.appendingPathComponent(".codex").path
+        let explicit = try CodexTerminalLaunch.plan(arguments: ["resume", "retained-session"], home: f.home,
+                                                   environment: f.environment, explicitSelection: f.alpha)
+        XCTAssertTrue(explicit.routed)
+        XCTAssertTrue(explicit.arguments.contains("--no-daemon"))
+        XCTAssertTrue(explicit.arguments.contains("sqlite_home=\"\(sqliteHome)\""),
+                      "sqlite_home must be an absolute TOML path without JSON slash escapes")
         XCTAssertThrowsError(try CodexTerminalLaunch.plan(arguments: ["-c", "cli_auth_credentials_store=keyring"], home: f.home,
-                                                         environment: f.environment))
+                                                         environment: f.environment, explicitSelection: f.alpha))
     }
 
-    func testUnrelatedShimAndRedirectedCredentialsCannotBeReplacedOrSelected() throws {
+    func testUnrelatedCommandsStayUntouchedAndRedirectedCredentialsCannotBeSelected() throws {
         let f = try fixture()
-        let shim = f.home.appendingPathComponent(".local/bin/codex")
-        try FileManager.default.createDirectory(at: shim.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("unrelated executable".utf8).write(to: shim)
-        XCTAssertThrowsError(try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment))
-        XCTAssertEqual(try String(contentsOf: shim), "unrelated executable")
-        XCTAssertNil(try CodexTerminalLaunch.readSelection(home: f.home))
-        try FileManager.default.removeItem(at: shim)
+        let command = f.home.appendingPathComponent(".local/bin/codex")
+        try FileManager.default.createDirectory(at: command.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("unrelated executable".utf8).write(to: command)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
+        try ShellLaunchEnvironment.install(home: f.home)
+        XCTAssertEqual(try String(contentsOf: command), "unrelated executable")
+        XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), f.alpha)
+        try FileManager.default.removeItem(at: CodexTerminalLaunch.selectionURL(home: f.home))
         let profile = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)
         let auth = profile.appendingPathComponent("auth.json")
         try FileManager.default.moveItem(at: auth, to: profile.appendingPathComponent("retained-auth"))
         try FileManager.default.createSymbolicLink(at: auth, withDestinationURL: profile.appendingPathComponent("retained-auth"))
-        XCTAssertThrowsError(try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment))
+        XCTAssertThrowsError(try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment))
         XCTAssertNil(try CodexTerminalLaunch.readSelection(home: f.home))
     }
 
@@ -188,22 +189,22 @@ final class CodexTerminalLaunchTests: XCTestCase {
         let marker = profile.appendingPathComponent("FleetSessions/terminal-\(getpid()).pid")
         try Data("\(getpid())\nold-process-start\n".utf8).write(to: marker)
         XCTAssertNoThrow(try CodexCredentialSwitch.checkLegacyConsumers(profile), "A reused PID must not block another account's login")
-        try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
         XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), f.alpha)
     }
 
     func testWrongWorkspaceAndPartialProfilePreparationPreserveOriginalSelectionAndFiles() throws {
         let f = try fixture()
-        try CodexTerminalLaunch.choose(f.beta, home: f.home, application: f.app, environment: f.environment)
+        try CodexTerminalLaunch.choose(f.beta, home: f.home, environment: f.environment)
         let wrong = CodexLaunchSelection(accountID: f.alpha.accountID, profileID: f.alpha.profileID,
                                          email: f.alpha.email, workspaceID: "another-workspace", usesStandardHome: false)
-        XCTAssertThrowsError(try CodexTerminalLaunch.choose(wrong, home: f.home, application: f.app, environment: f.environment))
+        XCTAssertThrowsError(try CodexTerminalLaunch.choose(wrong, home: f.home, environment: f.environment))
         let profile = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)
         let config = profile.appendingPathComponent("config.toml")
         try Data("retained original config".utf8).write(to: config)
         try FileManager.default.createSymbolicLink(atPath: profile.appendingPathComponent("skills").path,
                                                    withDestinationPath: "/unrelated/skills")
-        XCTAssertThrowsError(try CodexTerminalLaunch.choose(f.alpha, home: f.home, application: f.app, environment: f.environment))
+        XCTAssertThrowsError(try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment))
         XCTAssertEqual(try String(contentsOf: config), "retained original config")
         XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), f.beta)
     }

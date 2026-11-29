@@ -45,6 +45,7 @@ Read these only when the task requires them:
 ## Local rules
 
 - Write authored code, comments, docs, plans, generated labels, and commit text in English; keep original-language source data and behavior-bearing fixtures unchanged.
+- Account switching must never change how or from where provider executables run. Do not add PATH entries, command shims, wrappers or shell-startup edits; select accounts only through the provider's documented environment or configuration. See `business/provider-switching.md`.
 
 ## Rule priority
 

@@ -1,73 +1,6 @@
 import Darwin
 import Foundation
 
-enum TerminalCommandIntegration {
-    static let zshLoginPath = #"export PATH="$HOME/.local/share/ai-fleet/bin:$PATH""#
-
-    static func managedDirectory(home: URL) -> URL {
-        home.appendingPathComponent(".local/share/ai-fleet/bin", isDirectory: true)
-    }
-
-    static func directory(_ home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        let managed = managedDirectory(home: home)
-        let first = environment["PATH"]?.split(separator: ":", omittingEmptySubsequences: false).first
-        if first.map(String.init) == managed.path { return managed }
-
-        // GUI launches do not inherit the user's interactive shell PATH.
-        let login = home.appendingPathComponent(".zlogin")
-        if let startup = try? String(contentsOf: login, encoding: .utf8),
-           startup.split(whereSeparator: \.isNewline).contains(Substring(zshLoginPath)) {
-            return managed
-        }
-        return home.appendingPathComponent(".local/bin", isDirectory: true)
-    }
-
-    /// A native command can own the legacy path. Offer setup before any switch policy runs.
-    @MainActor
-    static func prepareSwitch(_ provider: String, home: URL, application: URL, environment: [String: String],
-                              confirmSetup: (() -> Bool)?) throws -> Bool {
-        do {
-            if provider == "codex" {
-                _ = try CodexTerminalLaunch.validatedShimPath(home: home, environment: environment)
-            } else {
-                _ = try ProviderTerminalLaunch.validatedShimPaths(provider, home: home, environment: environment)
-            }
-            return true
-        } catch {
-            guard confirmSetup != nil, directory(home, environment: environment) != managedDirectory(home: home) else {
-                throw error
-            }
-        }
-
-        let login = home.appendingPathComponent(".zlogin")
-        let shell = environment["SHELL"] ?? getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) }
-        let dotDirectory = environment["ZDOTDIR"] ?? home.path
-        var info = stat()
-        guard shell.map({ URL(fileURLWithPath: $0).lastPathComponent }) == "zsh",
-              URL(fileURLWithPath: dotDirectory).standardizedFileURL.path == home.standardizedFileURL.path,
-              lstat(login.path, &info) != 0, errno == ENOENT else {
-            throw ProviderTerminalLaunch.Failure.shellSetupRequired
-        }
-
-        let managed = ["PATH": managedDirectory(home: home).path]
-        _ = try CodexTerminalLaunch.validatedShimPath(home: home, environment: managed)
-        for name in ProviderTerminalLaunch.providers {
-            _ = try ProviderTerminalLaunch.validatedShimPaths(name, home: home, environment: managed)
-        }
-        guard confirmSetup?() == true else { return false }
-        guard lstat(login.path, &info) != 0, errno == ENOENT else {
-            throw ProviderTerminalLaunch.Failure.shellSetupRequired
-        }
-
-        try CodexTerminalLaunch.installShim(home: home, application: application, environment: managed)
-        for name in ProviderTerminalLaunch.providers {
-            try ProviderTerminalLaunch.installShim(name, home: home, application: application, environment: managed)
-        }
-        try CodexTerminalLaunch.atomicWrite(Data((zshLoginPath + "\n").utf8), to: login, mode: 0o600, replacingExisting: false)
-        return true
-    }
-}
-
 struct ProviderLaunchProfile: Codable, Equatable {
     let providerID: String
     let accountID: String
@@ -79,17 +12,15 @@ struct ProviderLaunchProfile: Codable, Equatable {
 /// Provider adapters keep Switch semantics identical without replacing live credentials.
 enum ProviderTerminalLaunch {
     enum Failure: LocalizedError {
-        case missingCLI(String), invalidProfile, commandConflict(String), shellSetupRequired
+        case missingCLI(String), invalidProfile
         var errorDescription: String? {
             switch self {
             case .missingCLI(let name): return "The native \(name) CLI is not installed or could not be found."
             case .invalidProfile: return "The selected provider account profile is invalid. Reconnect it in Settings → Accounts."
-            case .commandConflict(let name): return "The \(name) command path is owned outside AI Fleet."
-            case .shellSetupRequired:
-                return "For Switch, put ~/.local/share/ai-fleet/bin first in your shell PATH, then reopen AI Fleet and the terminal."
             }
         }
     }
+    /// Marker of the retired 1.7.x command shims, kept to skip and remove them.
     static let marker = "# AI Fleet provider command integration v1"
     static let providers = ["claude", "kimi", "qwen", "gemini"]
     static let defaultsKey = "terminal.providerProfiles"
@@ -206,39 +137,14 @@ enum ProviderTerminalLaunch {
         for name in names { try CodexTerminalLaunch.checkPath(root.appendingPathComponent(name)) }
     }
 
-    static func choose(_ profile: ProviderLaunchProfile, home: URL, application: URL,
+    /// Records the account for new ordinary commands; terminals receive it through the shell
+    /// launch environment while the native command path stays untouched.
+    static func choose(_ profile: ProviderLaunchProfile, home: URL,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws {
         guard nativeExecutable(profile.providerID, environment: environment) != nil else { throw Failure.missingCLI(profile.providerID) }
-        try installShim(profile.providerID, home: home, application: application, environment: environment)
         try prepare(profile, home: home)
         try CodexTerminalLaunch.atomicWrite(JSONEncoder().encode(profile), to: selectionURL(profile.providerID, home: home), mode: 0o600)
-    }
-
-    static func validatedShimPaths(_ providerID: String, home: URL,
-                                   environment: [String: String] = ProcessInfo.processInfo.environment) throws -> [URL] {
-        guard providers.contains(providerID) else { throw Failure.invalidProfile }
-        let bin = TerminalCommandIntegration.directory(home, environment: environment)
-        try CodexTerminalLaunch.checkPath(bin)
-        let names = ProviderCatalog.definition(for: providerID)?.executableNames ?? [providerID]
-        let paths = names.map { bin.appendingPathComponent($0) }
-        for shim in paths {
-            var item = stat()
-            if lstat(shim.path, &item) == 0 {
-                // The native installer can own a symlink at this exact command path.
-                guard item.st_mode & S_IFMT == S_IFREG, isShim(shim) else { throw Failure.commandConflict(providerID) }
-            } else if errno != ENOENT {
-                throw CodexTerminalLaunch.Failure.preparationFailed
-            }
-        }
-        return paths
-    }
-
-    static func installShim(_ providerID: String, home: URL, application: URL,
-                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        let paths = try validatedShimPaths(providerID, home: home, environment: environment)
-        let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
-        let script = "#!/bin/sh\n\(marker)\nexec \(ClaudeProfileLaunch.shellQuote(executable.path)) --fleet-provider \(providerID) \"$@\"\n"
-        for shim in paths { try CodexTerminalLaunch.atomicWrite(Data(script.utf8), to: shim, mode: 0o700) }
+        try ShellLaunchEnvironment.write(home: home)
     }
 
     struct Plan {
@@ -249,20 +155,11 @@ enum ProviderTerminalLaunch {
         let directory: URL?
     }
 
-    static func shouldRoute(_ providerID: String, arguments: [String], environment: [String: String]) -> Bool {
-        let connection = ProviderConnection.global(providerID)
-        let explicit = connection.overrideKeys.contains { environment[$0] != nil }
-        let nativeCommand = arguments.contains("--help") || arguments.contains("--version") || arguments.contains("-h") || arguments.contains("-V") || arguments.contains("-v") ||
-            ["update", "upgrade", "completion", "serve", "daemon", "remote-control"].contains(arguments.first ?? "")
-        return !explicit && !nativeCommand
-    }
-
     static func plan(_ providerID: String, arguments: [String], home: URL, environment: [String: String],
                      explicitProfile: ProviderLaunchProfile? = nil) throws -> Plan {
         guard let executable = nativeExecutable(providerID, environment: environment) else { throw Failure.missingCLI(providerID) }
-        let profile = try explicitProfile ?? (shouldRoute(providerID, arguments: arguments, environment: environment)
-            ? read(providerID, home: home) : nil)
-        guard let profile else {
+        // Only an explicit one-off launch is routed. Ordinary commands run the native CLI as is.
+        guard let profile = explicitProfile else {
             return Plan(executable: executable, arguments: arguments, environment: environment, profile: nil, directory: nil)
         }
         guard profile.providerID == providerID else { throw Failure.invalidProfile }
@@ -312,7 +209,7 @@ enum ProviderTerminalLaunch {
         do {
             let home = FileManager.default.homeDirectoryForCurrentUser, source = ProcessInfo.processInfo.environment
             let info = arguments == ["--fleet-launch-info"]
-            let scoped = explicitProfile != nil || shouldRoute(providerID, arguments: arguments, environment: source)
+            let scoped = explicitProfile != nil
             let transition = !info && providerID == "claude" && scoped
                 ? try ProviderTransitionLock(provider: providerID, home: home, exclusive: false) : nil
             defer { withExtendedLifetime(transition) {} }
@@ -433,20 +330,9 @@ final class ProviderLaunchStore: ObservableObject {
         }
     }
 
-    func installCommandIntegration() {
-        do {
-            if TerminalCommandIntegration.directory(home) == TerminalCommandIntegration.managedDirectory(home: home) {
-                try CodexTerminalLaunch.installShim(home: home, application: Bundle.main.bundleURL)
-            } else {
-                try CodexTerminalLaunch.refreshShimIfInstalled(home: home, application: Bundle.main.bundleURL)
-            }
-        }
-        catch { messageProviderID = "codex"; message = "codex: \(error.localizedDescription)"; messageIsError = true }
-        for provider in ProviderTerminalLaunch.providers {
-            do { try ProviderTerminalLaunch.installShim(provider, home: home, application: Bundle.main.bundleURL) }
-            catch ProviderTerminalLaunch.Failure.commandConflict { continue }
-            catch { messageProviderID = provider; message = "\(provider): \(error.localizedDescription)"; messageIsError = true }
-        }
+    func installShellIntegration() {
+        do { try ShellLaunchEnvironment.install(home: home) }
+        catch { message = "Terminal switching: \(error.localizedDescription)"; messageIsError = true }
     }
 
     func connection(_ profile: ProviderLaunchProfile, accounts: [FleetAccount]) -> ProviderConnection? {
@@ -464,8 +350,7 @@ final class ProviderLaunchStore: ObservableObject {
             guard ProviderTerminalLaunch.nativeExecutable(providerID, environment: environment) != nil else {
                 throw ProviderTerminalLaunch.Failure.missingCLI(providerID)
             }
-            guard try TerminalCommandIntegration.prepareSwitch(providerID, home: home, application: Bundle.main.bundleURL,
-                                                               environment: environment, confirmSetup: confirmTerminalSetup) else { return }
+            if !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
             let existing = profile(providerID, accountID: account.id)
             let matches = global.authentication == .signedIn && !account.email.isEmpty &&
                 global.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame
@@ -485,7 +370,7 @@ final class ProviderLaunchStore: ObservableObject {
                         throw SwitchRecoveryError.identity
                     }
                 }, commit: { [self] in
-                    try ProviderTerminalLaunch.choose(profile, home: home, application: Bundle.main.bundleURL, environment: environment)
+                    try ProviderTerminalLaunch.choose(profile, home: home, environment: environment)
                     if existing == nil { profiles.append(profile) }
                     selected[providerID] = account.id
                     save()
@@ -496,7 +381,7 @@ final class ProviderLaunchStore: ObservableObject {
                     self.message = nil
                 }, failure: { [weak self] error in self?.message = error.localizedDescription; self?.messageIsError = true })
             } else {
-            try ProviderTerminalLaunch.choose(profile, home: home, application: Bundle.main.bundleURL, environment: environment)
+            try ProviderTerminalLaunch.choose(profile, home: home, environment: environment)
             if existing == nil { profiles.append(profile) }
             selected[providerID] = account.id
             save()
@@ -662,6 +547,7 @@ final class ProviderLaunchStore: ObservableObject {
             selected.removeValue(forKey: providerID)
         }
         profiles.removeAll { $0.accountID == accountID }; save()
+        try ShellLaunchEnvironment.write(home: home)
     }
 
     func forgetProvider(_ provider: String, accountID: String) throws {
@@ -674,6 +560,7 @@ final class ProviderLaunchStore: ObservableObject {
         }
         profiles.removeAll { $0.providerID == provider && $0.accountID == accountID }
         save()
+        try ShellLaunchEnvironment.write(home: home)
     }
 
     private func save() {

@@ -574,7 +574,7 @@ struct CodexAccountAuthenticationStatus: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Next codex launch · running sessions keep their accounts")
                     if store.terminalSetupNotice {
-                        Text("One-time setup for terminals already open: run rehash. No terminal restart is needed.")
+                        Text("Terminals follow Switch once your zsh configuration sources AI Fleet's shell hook. Open terminals pick it up at their next prompt.")
                     }
                 }
                 .font(.caption).foregroundColor(.secondary)
