@@ -146,11 +146,12 @@ suppresses the token result rather than attaching another account's total.
 Transport errors leave quota unavailable.
 The standard-login monitor and the profile monitor join in-flight quota
 requests for the same bearer credential and workspace. They reuse a result for
-up to 10 seconds from the start of its request so a manual refresh does not
-immediately repeat a closely timed measurement. A 429 pauses that credential
+up to 10 seconds on automatic checks, or 20 minutes when the account has zero
+quota remaining. Manual Refresh bypasses these intervals once per credential
+across both monitors. A 429 pauses that credential even during Manual Refresh
 for at least five minutes, doubles retries up to one hour, and honors a later
 Retry-After. The last successful quota stays visible as stale with its original
-timestamp. Another credential retains its own request schedule.
+timestamp. The request schedule survives restart and is independent for each credential.
 
 All-time tokens use the account lifetime value. Period totals sum only the
 provider-reported dates in the selected range and explicitly identify that source;

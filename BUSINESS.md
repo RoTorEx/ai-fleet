@@ -286,21 +286,23 @@ subscription charges.
 - General → Monitoring sets the automatic quota interval from 1 to 10 minutes
   in whole-minute steps. The 1-minute default keeps quota state timely. Slower
   polling reduces background requests and delays new measurements and alerts.
-  A changed interval reschedules the active timer. Manual Refresh still requests
-  current limits. [Saved Codex logins](business/codex-profiles.md) keep their
-  minimum interval.
-  Claude quota requests within a running app are spaced at least
-  `300 seconds` (five minutes),
-  including manual refresh/opening views. This app-defined interval bounds
-  request volume for long 5h/7d windows; it is not a claimed Anthropic limit.
-  A HTTP 429 response pauses quota updates without changing confirmed login.
+  A changed interval reschedules the active timer. Claude's automatic requests
+  have a five-minute floor. [Saved Codex logins](business/codex-profiles.md) keep
+  their minimum interval. All enabled accounts with a verified zero balance
+  have a 20-minute interval between automatic quota requests. This applies to
+  account limits and Kimi's pay-as-you-go balance. A model-only cap such as Fable
+  does not set the account's interval. Passing the reported reset time does not
+  shorten the interval. A verified positive balance restores normal polling.
+  Manual Refresh requests current limits for all enabled accounts, including
+  saved logins, and bypasses the automatic interval. Concurrent requests and
+  repeated checks of the same login during the same Refresh share one result.
+  HTTP 429 pauses quota updates even during Manual Refresh.
   Retries double from `300 seconds` up to `3600 seconds` (one hour), and a later
   server `Retry-After` deadline takes precedence. A missing/zero/invalid header
-  never causes immediate repeated requests. Cooldown survives app restart;
-  simultaneous refreshes join one request. Last successful quota stays visible
-  with its measurement time and retry time, but stale quota cannot generate
-  threshold alerts or become the Lowest recommendation. With no measurement,
-  the app shows signed-in/waiting instead of inventing remaining quota.
+  never causes immediate repeated requests. Automatic intervals and HTTP 429
+  cooldowns survive app restart for the same credential. Claude and Codex show
+  their last successful quota with its measurement and retry times while paused.
+  Stale quota cannot generate threshold alerts or become the Lowest recommendation.
   Successful updates clear the retry state. Tests in `ClaudeQuotaPollerTests`
   protect request counts, cancellation, restart, recovery, and account isolation.
 - Claude's local auth check runs off the UI thread and times out after

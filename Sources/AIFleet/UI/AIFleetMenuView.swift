@@ -250,7 +250,7 @@ struct AIFleetMenuView: View {
     private var isRefreshing: Bool { service.isManualRefresh }
 
     private func refresh() {
-        service.refresh(manual: true); codexProfiles.refresh(force: true)
+        service.refreshAll()
     }
 
     private var statusDotColor: Color {

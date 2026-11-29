@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import CryptoKit
 
-struct ProviderAccountIdentity: Equatable {
+struct ProviderAccountIdentity: Codable, Equatable {
     let email: String?
     let organizationID: String?
     let organizationName: String?

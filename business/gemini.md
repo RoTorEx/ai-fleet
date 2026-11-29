@@ -59,11 +59,11 @@ long provider content uses the existing bounded menu scroll area. Missing reset
 times remain unknown. Lowest and notifications use the current global account’s
 valid model measurements under the existing rules.
 
-Requests are coalesced and cached per hashed access credential for **300 seconds
-(five minutes)**, including menu opens/manual refreshes. This application-defined
-interval bounds read traffic for longer quota periods; it is not a claimed Google
-limit. HTTP 429 pauses for at least that interval and a later Retry-After takes
-precedence. This gate is in memory and resets on app restart. Failure produces
+Automatic requests are coalesced per hashed access credential and spaced at
+least five minutes apart, or 20 minutes when the reported account quota is zero.
+Manual Refresh bypasses that interval. HTTP 429 pauses requests for at least
+five minutes and honors a later Retry-After, including during Manual Refresh.
+The schedule and cooldown survive app restart for the same credential. Failure produces
 no measurements; previous measurements are not silently reused as current.
 HTTP 401 requires sign-in. HTTP 403, 429, server/network errors retain signed-in
 status only when OAuth userinfo has already confirmed the current identity in

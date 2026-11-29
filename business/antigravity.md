@@ -73,9 +73,11 @@ Rules:
 - Model names take their own line above the bar, as for Gemini. Lowest and
   notifications use the lowest model.
 
-Requests share Gemini's gate: coalesced and cached per hashed access token for
-**300 seconds**, in memory, reset on app restart. HTTP 429 pauses for at least
-that interval and a later Retry-After takes precedence. HTTP 401 requires
+Automatic requests are coalesced per hashed access token and spaced at least
+five minutes apart, or 20 minutes at zero quota. Manual Refresh bypasses the
+automatic interval. HTTP 429 pauses requests for at least five minutes and honors
+a later Retry-After, including during Manual Refresh. The schedule and cooldown
+survive app restart for the same credential. HTTP 401 requires
 sign-in. HTTP 403, 429 and server or network errors keep signed-in status only
 when userinfo already confirmed the identity in that request. A failure never
 produces measurements.

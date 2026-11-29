@@ -31,7 +31,7 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     }
 }
 
-struct ProviderStatus: Identifiable, Equatable {
+struct ProviderStatus: Codable, Identifiable, Equatable {
     let id: String
     let providerID: String
     let name: String
@@ -96,7 +96,7 @@ struct ProviderStatus: Identifiable, Equatable {
         }()
     }
 
-    enum QuotaFailure: String, Equatable {
+    enum QuotaFailure: String, Codable {
         case cliMissing, signInRequired, identityUnverified, credentialsUnavailable, credentialsExpired
         case accessDenied, rateLimited, network, invalidResponse, unsupported, unavailable
     }
@@ -110,7 +110,7 @@ struct ProviderStatus: Identifiable, Equatable {
         return hasCurrentQuota ? nil : .unavailable
     }
 
-    enum State: Equatable {
+    enum State: String, Codable {
         case ok
         case limited
         case offline
@@ -118,7 +118,7 @@ struct ProviderStatus: Identifiable, Equatable {
         case notInstalled
     }
 
-    enum Authentication: Equatable {
+    enum Authentication: String, Codable {
         case signedIn, signInRequired, accessDenied, unknown, notInstalled
 
         var marker: String {
@@ -132,7 +132,7 @@ struct ProviderStatus: Identifiable, Equatable {
         var needsAccess: Bool { self == .signInRequired || self == .accessDenied }
     }
 
-    enum QuotaState: Equatable {
+    enum QuotaState: String, Codable {
         case available, exhausted, stale, unavailable, unsupported, unknown
     }
 

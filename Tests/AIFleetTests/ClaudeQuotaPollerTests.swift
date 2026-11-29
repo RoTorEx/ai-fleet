@@ -2,6 +2,69 @@ import XCTest
 @testable import AIFleet
 
 final class ClaudeQuotaPollerTests: XCTestCase {
+    func testExhaustedAccountsKeepTwentyMinuteScheduleAfterRestartAndResetTime() async throws {
+        let suite = "quota-schedule-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date(timeIntervalSince1970: 1000)
+        let providers = [ProviderCatalog.claude, ProviderCatalog.codex, ProviderCatalog.kimi,
+                         ProviderCatalog.gemini, ProviderCatalog.antigravity, ProviderCatalog.glm]
+        for provider in providers {
+            let poller = QuotaRequestPoller(defaults: defaults, provider: provider)
+            let zero = ProviderStatus(id: provider.id, name: provider.name, state: .limited,
+                                      detail: "0% left", lastUpdated: start, remainingPercent: 0,
+                                      resetAt: start.addingTimeInterval(60))
+            let recoveredAt = start.addingTimeInterval(1200)
+            let recovered = ProviderStatus(id: provider.id, name: provider.name, state: .ok,
+                                           detail: "100% left", lastUpdated: recoveredAt, remainingPercent: 100)
+            _ = await poller.status(key: "exhausted", now: start) { .init(status: zero) }
+            let restarted = QuotaRequestPoller(defaults: defaults, provider: provider)
+            let cached = await restarted.status(key: "exhausted", now: recoveredAt.addingTimeInterval(-1)) {
+                XCTFail("Early automatic request to \(provider.name)")
+                return .init(status: recovered)
+            }
+            XCTAssertEqual(cached, zero)
+            let fresh = await restarted.status(key: "exhausted", now: recoveredAt) { .init(status: recovered) }
+            XCTAssertEqual(fresh, recovered)
+            let ordinary = await restarted.status(key: "exhausted", now: recoveredAt.addingTimeInterval(300)) { .init(status: zero) }
+            XCTAssertEqual(ordinary, zero)
+        }
+    }
+
+    func testManualRefreshBypassesNormalAndExhaustedCadenceButHonorsServerCooldown() async throws {
+        let suite = "manual-quota-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude)
+        let start = Date(timeIntervalSince1970: 1000)
+        let zero = try ClaudeQuota.decode(Data(#"{"seven_day":{"utilization":100}}"#.utf8), now: start)
+        let healthy = try ClaudeQuota.decode(Data(#"{"seven_day":{"utilization":25}}"#.utf8), now: start.addingTimeInterval(60))
+        _ = await poller.status(key: "work", now: start) { .init(status: zero) }
+        let firstClick = UUID()
+        let afterReset = await poller.status(key: "work", now: start.addingTimeInterval(60), manualRequestID: firstClick) {
+            .init(status: healthy)
+        }
+        XCTAssertEqual(afterReset, healthy)
+        let sharedClick = await poller.status(key: "work", now: start.addingTimeInterval(75), manualRequestID: firstClick) {
+            XCTFail("Another view of the same login must join this refresh")
+            return .init(status: zero)
+        }
+        XCTAssertEqual(sharedClick, healthy)
+        let serverRetryAt = start.addingTimeInterval(900)
+        let paused = await poller.status(key: "work", now: start.addingTimeInterval(90), manualRequestID: UUID()) {
+            .init(status: ClaudeQuota.unavailable("429"), rateLimited: true, retryAt: serverRetryAt)
+        }
+        XCTAssertEqual(paused.quotaState, .stale)
+        let restarted = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude)
+        let stillPaused = await restarted.status(key: "work", now: serverRetryAt.addingTimeInterval(-1), manualRequestID: UUID()) {
+            XCTFail("Manual refresh must honor Retry-After even after restart")
+            return .init(status: healthy)
+        }
+        XCTAssertEqual(stillPaused, paused)
+        let fresh = await restarted.status(key: "work", now: serverRetryAt, manualRequestID: UUID()) { .init(status: healthy) }
+        XCTAssertEqual(fresh, healthy)
+    }
+
     func testCodexCoalescesNearbyReadsAndBacksOffOnlyTheLimitedCredential() async throws {
         let suite = "codex-poller-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -91,6 +154,14 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         _ = await restarted.status(key: "other", now: start.addingTimeInterval(1000)) { await counts.increment(); return rateLimit }
         let independent = await counts.value
         XCTAssertEqual(independent, 4)
+
+        defaults.set(start.addingTimeInterval(1500).timeIntervalSince1970, forKey: "claude.quota.retry.old.at")
+        let updated = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude)
+        let legacy = await updated.status(key: "old", now: start, manualRequestID: UUID()) {
+            XCTFail("Updates must carry forward an active cooldown saved by the old app")
+            return rateLimit
+        }
+        XCTAssertEqual(legacy.quotaFailureReason, .rateLimited)
     }
 
     func testConcurrentAndCancelledRefreshesJoinSingleRequest() async throws {

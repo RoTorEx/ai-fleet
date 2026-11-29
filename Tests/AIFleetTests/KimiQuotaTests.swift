@@ -67,7 +67,6 @@ final class KimiQuotaTests: XCTestCase {
         config.protocolClasses = [KimiRefreshProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel(); KimiRefreshProtocol.reply = nil }
-        let service = StatusService(session: session)
         let connection = ProviderConnection(id: "fixture", providerID: "kimi", configDirectory: root.path)
         let cases: [(Int, String, ProviderStatus.QuotaFailure)] = [
             (400, #"{"error":"invalid_grant","error_description":"revoked"}"#, .signInRequired),
@@ -80,7 +79,7 @@ final class KimiQuotaTests: XCTestCase {
         ]
         for (code, body, reason) in cases {
             KimiRefreshProtocol.reply = (code, body)
-            let result = await service.checkKimi(connection: connection)
+            let result = await StatusService(session: session).checkKimi(connection: connection)
             XCTAssertEqual(result.quotaFailureReason, reason, "HTTP \(code): \(body)")
             XCTAssertFalse(result.hasCurrentQuota)
             if reason == .signInRequired {
@@ -91,7 +90,7 @@ final class KimiQuotaTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: auth), original)
         }
         KimiRefreshProtocol.reply = nil
-        let networkFailure = await service.checkKimi(connection: connection)
+        let networkFailure = await StatusService(session: session).checkKimi(connection: connection)
         XCTAssertEqual(networkFailure.quotaFailureReason, .network)
     }
 }

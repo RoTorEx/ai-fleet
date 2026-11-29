@@ -66,7 +66,7 @@ enum GeminiQuota {
                        quotaState: auth == .signedIn ? .unavailable : .unknown, quotaFailure: reason)
     }
 
-    static func check(home: URL = FileManager.default.homeDirectoryForCurrentUser) async -> ProviderStatus {
+    static func check(home: URL = FileManager.default.homeDirectoryForCurrentUser, manualRequestID: UUID? = nil) async -> ProviderStatus {
         let snapshot = await Task.detached(priority: .utility) { GeminiLoginSnapshot.read(home: home) }.value
         guard snapshot.supported else { return status("API/Vertex login · quota unsupported", auth: .unknown, reason: .unsupported) }
         let account = ProviderAccountIdentity(email: snapshot.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
@@ -77,13 +77,12 @@ enum GeminiQuota {
         }
         guard let token = snapshot.accessToken else { return status("Sign in required", account: account) }
         let key = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
-        return await GeminiQuotaPoller.shared.status(key: key) { await fetch(token: token, cachedEmail: snapshot.email) }
+        return await QuotaRequestPoller.gemini.status(key: key, manualRequestID: manualRequestID) {
+            await fetch(token: token, cachedEmail: snapshot.email)
+        }
     }
 
-    struct Result {
-        let status: ProviderStatus
-        var retryAt: Date? = nil
-    }
+    typealias Result = QuotaFetchResult
     struct RequestFailure: Error { let code: Int; let retryAt: Date? }
 
     static func fetch(token: String, cachedEmail: String? = nil, session: URLSession = liveSession) async -> Result {
@@ -116,12 +115,14 @@ enum GeminiQuota {
         } catch let failure as RequestFailure {
             if failure.code != 401 && !identityConfirmed {
                 return Result(status: status("Sign in required", account: identity),
+                              rateLimited: failure.code == 429,
                               retryAt: failure.code == 429 ? failure.retryAt ?? Date().addingTimeInterval(300) : nil)
             }
             switch failure.code {
             case 401: return Result(status: status("Sign in required", auth: .signInRequired, account: identity))
             case 403: return Result(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: .accessDenied))
             case 429: return Result(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: .rateLimited),
+                                   rateLimited: true,
                                    retryAt: failure.retryAt ?? Date().addingTimeInterval(300))
             default: return Result(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity))
             }
@@ -179,26 +180,6 @@ enum GeminiQuota {
             lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: windows, account: account,
             authentication: .signedIn)
-    }
-}
-
-actor GeminiQuotaPoller {
-    static let shared = GeminiQuotaPoller()
-    private var entries: [String: (status: ProviderStatus, next: Date)] = [:]
-    private var inFlight: [String: Task<ProviderStatus, Never>] = [:]
-    func status(key: String, now: Date = Date(), fetch: @escaping @Sendable () async -> GeminiQuota.Result) async -> ProviderStatus {
-        if let task = inFlight[key] { return await task.value }
-        if let entry = entries[key], now < entry.next { return entry.status }
-        let task = Task { () -> ProviderStatus in
-            let result = await fetch()
-            let next = max(now.addingTimeInterval(300), result.retryAt ?? now)
-            entries[key] = (result.status, next)
-            return result.status
-        }
-        inFlight[key] = task
-        let value = await task.value
-        inFlight[key] = nil
-        return value
     }
 }
 
