@@ -160,12 +160,13 @@ final class AgentSessionsTests: XCTestCase {
         }
     }
 
-    func testNotificationClicksRouteToPaneOrProviders() {
+    func testNotificationClicksOpenTheAssociatedView() {
         let route = StatusService.notificationAction
         let banner = UNNotificationDefaultActionIdentifier
         XCTAssertEqual(route(banner, "agent", "7-10"), .openSession("7-10"))
         XCTAssertEqual(route(banner, nil, "7-10"), .openSession("7-10"), "Alerts delivered before kinds existed still jump")
         XCTAssertEqual(route(banner, "quota", nil), .providers)
+        XCTAssertEqual(route(banner, "accountSignOut", nil), .accounts)
         XCTAssertEqual(route(banner, "test", nil), .menu)
         XCTAssertNil(route(UNNotificationDismissActionIdentifier, "agent", "7-10"))
         XCTAssertNil(route("aifleet.history", "agent", "7-10"), "Buttons from 1.5 banners are gone")

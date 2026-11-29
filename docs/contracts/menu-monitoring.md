@@ -22,6 +22,13 @@ Claude login remains independent of unavailable/expired usage credentials;
 Gemini retains server identity verification and API/Vertex exclusions. Kimi
 subscription percentages and Open Platform currency balances remain distinct.
 
+Unexpected sign-out alerts observe the native credential source and verified
+saved profiles during their existing checks. Unavailable observations and
+synthetic menu rows cannot establish logout. Fleet remembers a confirmed login
+across restarts and suppresses explicit sign-out from Fleet and from the
+Claude, Codex and Kimi logout commands handled by its launchers. Native
+commands outside Fleet expose authentication state without the user's intent.
+
 QuotaResetState distinguishes Not reported, upcoming and Reset due. A passed
 date never proves quota replenishment. Countdown helpers use injected time,
 round positive fractions up to seconds and omit only leading zero d/h/m/s

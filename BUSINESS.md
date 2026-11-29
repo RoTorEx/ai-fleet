@@ -113,6 +113,13 @@ subscription charges.
   says the reset time is unknown. Clicking a quota alert opens Providers.
   Each threshold fires once per quota window, rearms when that window resets above
   it, and threshold-setting changes clear every provider/window notification marker.
+- Unexpected sign-out is a separate macOS notification for an enabled provider.
+  A confirmed login arms it for that credential source, including a saved
+  account not selected for commands. It fires once when a later check confirms
+  the login is lost. A newly confirmed login rearms it. A quota cooldown,
+  unavailable check, account switch, or explicit sign-out observed by Fleet
+  does not fire it. The banner uses the provider and account badge, and a click
+  opens Settings → Accounts. The notification has its own sound choice.
 - Codex quota status shows only the account's main `rate_limit` primary and
   secondary windows. Model-specific `additional_rate_limits`, including Spark,
   are intentionally ignored; they must never stand in for a missing main 5h

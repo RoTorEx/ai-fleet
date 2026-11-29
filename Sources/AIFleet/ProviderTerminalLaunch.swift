@@ -334,6 +334,16 @@ enum ProviderTerminalLaunch {
                     try CodexCredentialSwitch.checkLegacyConsumers(directory)
                 } else { marker = try CodexTerminalLaunch.registerSession(directory: directory, owner: (providerID, profile.accountID, profile.accountID)) }
             }
+            let logoutCommand: String?
+            switch providerID {
+            case "claude": logoutCommand = arguments.first == "auth" ? arguments.dropFirst().first : nil
+            case "kimi": logoutCommand = arguments.first
+            default: logoutCommand = nil
+            }
+            if TerminalSignOutIntent.isLogout(arguments, command: logoutCommand) {
+                let selector = ProviderConnection.global(providerID).selector
+                TerminalSignOutIntent.record(for: AccountLoginScope(provider: providerID, directory: plan.environment[selector]), home: home)
+            }
             for key in source.keys where plan.environment[key] == nil { unsetenv(key) }
             for (key, value) in plan.environment { setenv(key, value, 1) }
             let values = ([plan.executable.path] + plan.arguments).map { strdup($0) }
@@ -615,6 +625,7 @@ final class ProviderLaunchStore: ObservableObject {
             busy = true
             Task {
                 await StatusService.shared.joinRefreshBeforeAccountAuth()
+                StatusService.shared.suppressAccountSignOut(AccountLoginScope(provider: providerID, directory: directory.path))
                 if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) { () -> String? in
                     do {
