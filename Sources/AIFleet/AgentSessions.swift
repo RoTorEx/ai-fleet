@@ -92,6 +92,44 @@ struct AgentNotificationTracker {
     }
 }
 
+/// A waiting state is read from the pane, its text from the transcript, which Claude Code can
+/// write a moment later. An approval or question with no text yet waits up to `limit` for it
+/// instead of sounding as an empty banner; it is dropped if the session moves on meanwhile.
+struct AgentAlertHold {
+    static let limit: TimeInterval = 9
+    private var held: [String: (reason: AgentNotificationReason, since: Date)] = [:]
+
+    mutating func release(_ fired: [(AgentSession, AgentNotificationReason)], in sessions: [AgentSession],
+                          now: Date) -> [(AgentSession, AgentNotificationReason)] {
+        var ready: [(AgentSession, AgentNotificationReason)] = []
+        let firing = Set(fired.map(\.0.id))
+        for (id, hold) in held where !firing.contains(id) {
+            guard let live = sessions.first(where: { $0.id == id }), live.state == hold.reason.rawValue else {
+                held.removeValue(forKey: id); continue
+            }
+            if Self.hasText(live, hold.reason) || now.timeIntervalSince(hold.since) >= Self.limit {
+                held.removeValue(forKey: id)
+                ready.append((live, hold.reason))
+            }
+        }
+        for (session, reason) in fired {
+            held.removeValue(forKey: session.id)
+            if reason.needsYou && !Self.hasText(session, reason) {
+                held[session.id] = (reason, now)
+            } else {
+                ready.append((session, reason))
+            }
+        }
+        return ready
+    }
+
+    mutating func reset() { held.removeAll() }
+
+    private static func hasText(_ session: AgentSession, _ reason: AgentNotificationReason) -> Bool {
+        !AgentAlert(id: "", session: session, reason: reason, date: Date()).lines.isEmpty
+    }
+}
+
 enum AgentFilter: String, CaseIterable {
     case all = "All", needsYou = "Needs you", working = "Working", idle = "Idle", unknown = "Unknown"
 
@@ -217,6 +255,7 @@ final class AgentSessionsService: ObservableObject {
     private let executableURL: URL?
     private var notificationHandler: ((AgentAlert) -> Void)?
     private var notificationTracker: AgentNotificationTracker?
+    private var alertHold = AgentAlertHold()
     private var notificationJump: (sessionID: String, completion: (_ error: String?, _ windowID: UInt32?) -> Void)?
     private var isObserving: Bool { isVisible || notificationHandler != nil || notificationJump != nil }
 
@@ -249,6 +288,7 @@ final class AgentSessionsService: ObservableObject {
 
     private func resetNotificationTracking() {
         notificationTracker = notificationHandler == nil ? nil : AgentNotificationTracker(startedAt: Date())
+        alertHold.reset()
     }
 
     private func startObservation() {
@@ -406,7 +446,8 @@ final class AgentSessionsService: ObservableObject {
             if let sessions = reply.sessions, reply.error == nil {
                 if self.sessions != sessions { self.sessions = sessions }
                 observedAt = reply.observedAt.map(Date.init(timeIntervalSince1970:))
-                let fired = late ? [] : notificationTracker?.observe(sessions, now: Date()) ?? []
+                let observed = late ? [] : notificationTracker?.observe(sessions, now: Date()) ?? []
+                let fired = alertHold.release(observed, in: sessions, now: Date())
                 // Alerts fired by this snapshot are judged from the next one, so a reply that lands in
                 // the pane being watched still sounds before it leaves.
                 let firing = Set(fired.map(\.0.id))

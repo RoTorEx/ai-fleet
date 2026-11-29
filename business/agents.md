@@ -198,6 +198,14 @@ the agent speaking alone: only the `🤖:` paragraph, up to 250 characters. Quot
 alerts carry no dialogue. Blank lines count against the budget: a closed Done
 banner shows the request and the first reply line, an open one shows it all.
 Markdown marks are dropped and whitespace collapsed.
+A waiting state is read from the pane but its text from the transcript, which
+Claude Code can write a moment later. An approval or question that has no text
+yet waits up to 9 seconds for it instead of sounding as a blank banner; it fires
+as soon as the text arrives, fires anyway at the limit, and is dropped if the
+session moves on meanwhile. Done never waits. Claude sessions started through
+Switch register in their saved account's config directory
+(`ProviderProfiles/claude/<id>/sessions`), so Fleet looks there as well as in
+the default one to find their transcript.
 
 The place is the last paragraph, out of the header because a click already
 opens the exact pane: `Personal AI — tab 8`. It names the window only when the
@@ -237,8 +245,11 @@ Spaces on app activation, and moves the pointer into the window when it is
 outside, so the window's display takes keyboard and mouse input. Activation alone
 cannot change Spaces with that setting off, so Fleet fronts the window through
 the private SkyLight call window switchers use; if a future macOS removes it, the
-pane is still selected and only the Space change is lost. A row click in the
-Agents panel never changes Spaces.
+pane is still selected and only the Space change is lost. The pane counts as
+selected once it is current in its own window, even while another iTerm2 window
+on the current Space keeps focus; requiring it to be iTerm2's key window made a
+click from another window fail before the window could be fronted. A row click
+in the Agents panel never changes Spaces.
 If the session has ended or the pane cannot be verified, Fleet opens Agents with
 the reason. A successful click never shows Fleet's own menu. macOS activates the
 app to deliver a click, and that activation also arrives as a relaunch, which

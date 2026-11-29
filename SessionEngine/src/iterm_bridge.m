@@ -210,17 +210,21 @@ static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTi
 }
 
 // Returns the selected window's number (its CGWindowID), or 0 when the pane was not confirmed.
+// The pane counts as selected once it is current in its own window. That window need not be
+// iTerm's key window yet: a window on another Space, or behind another iTerm window, stays
+// behind until the app fronts it by number (WindowReveal after a notification click).
 static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *pane, NSTimeInterval deadline) {
     NSDictionary *target = resolve(app, pane, deadline);
     if (!target) return 0;
-    [(id<FleetITermWindow>)target[@"window"] select];
+    id<FleetITermWindow> window = target[@"window"];
+    [window select];
     [(id<FleetITermTab>)target[@"tab"] select];
     [(id<FleetITermSession>)target[@"session"] select];
     [app activate];
     NSTimeInterval confirmation = now() + 0.25;
     do {
-        if ([[[[app currentWindow] currentSession] id] isEqualToString:pane[@"id"]]) {
-            return [(id<FleetITermWindow>)target[@"window"] id];
+        if ([[[window currentSession] id] isEqualToString:pane[@"id"]]) {
+            return [window id];
         }
         [NSThread sleepForTimeInterval:0.01];
     } while (now() < confirmation);

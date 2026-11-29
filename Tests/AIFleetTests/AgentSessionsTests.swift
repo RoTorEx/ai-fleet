@@ -143,6 +143,33 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertEqual(try alert(.approval).text(showText: true).body, "tab 3", "No bound transcript leaves only the place")
     }
 
+    func testEmptyApprovalWaitsBrieflyForItsTextInsteadOfSoundingBlank() throws {
+        func session(_ state: String, answer: String? = nil) throws -> AgentSession {
+            let answerField = answer.map { #","answer":"\#($0)""# } ?? ""
+            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","explanation":"","location":null\#(answerField)}"#
+            return try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))
+        }
+        let start = Date(timeIntervalSince1970: 1000)
+        var hold = AgentAlertHold()
+        let blank = try session("Approval")
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty, "No text yet: wait")
+        let filled = try session("Approval", answer: "Bash: git push")
+        let ready = hold.release([], in: [filled], now: start.addingTimeInterval(5))
+        XCTAssertEqual(ready.map(\.0.answer), ["Bash: git push"], "Fires with the text as soon as it arrives")
+        XCTAssertTrue(hold.release([], in: [filled], now: start.addingTimeInterval(6)).isEmpty, "Only once")
+
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        XCTAssertEqual(hold.release([], in: [blank], now: start.addingTimeInterval(AgentAlertHold.limit)).count, 1,
+                       "Still blank after the limit: fire anyway rather than miss the request")
+
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        let moved = try session("Working")
+        XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(10)).isEmpty, "Answered meanwhile: no banner")
+
+        let done = try session("New reply")
+        XCTAssertEqual(hold.release([(done, .replyReady)], in: [done], now: start).count, 1, "A finished reply never waits")
+    }
+
     func testAlertStaysUntilItsSessionIsOpenedMovesOnOrEnds() throws {
         func state(_ state: String, id: String = "7-10") throws -> [AgentSession] {
             let row = #"{"id":"\#(id)","provider":"codex","project":"/work","title":"Codex","state":"\#(state)","explanation":"","location":null}"#
@@ -214,14 +241,14 @@ final class AgentSessionsTests: XCTestCase {
         #!/bin/sh
         snapshot() {
             timestamp=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.6f", time')
-            printf '{"protocol":1,"requestID":%s,"kind":"snapshot","observedAt":%s,"sessions":[{"id":"7-10","provider":"codex","project":"/work/project","title":"Codex","state":"%s","explanation":"","activityState":"%s","activityObservedAt":%s,"location":{"id":"pane","window":"Client","tab_index":0,"pane_index":0}}]}\n' "$1" "$timestamp" "$2" "$3" "$timestamp"
+            printf '{"protocol":1,"requestID":%s,"kind":"snapshot","observedAt":%s,"sessions":[{"id":"7-10","provider":"codex","project":"/work/project","title":"Codex","state":"%s","explanation":"","answer":"%s","activityState":"%s","activityObservedAt":%s,"location":{"id":"pane","window":"Client","tab_index":0,"pane_index":0}}]}\n' "$1" "$timestamp" "$2" "$4" "$3" "$timestamp"
         }
         IFS= read -r request || exit 1
         snapshot 1 Working Working
         IFS= read -r request || exit 1
         snapshot 2 Opened 'New reply'
         IFS= read -r request || exit 1
-        snapshot 3 Approval Approval
+        snapshot 3 Approval Approval 'Bash: make check'
         IFS= read -r request || exit 1
         snapshot 4 Working Working
         while IFS= read -r request; do :; done

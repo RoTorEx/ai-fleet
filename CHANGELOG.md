@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Claude approval and question banners wait up to 9 seconds for their text instead of arriving blank, and sessions started through Switch show their text too.
+- Clicking an agent notification while another iTerm2 window has focus now opens the session's window.
 - Renew the expired access token of a Claude account no session uses, so its limits stay visible; Fleet uses Claude Code's refresh lock and credential store.
 - A short 429 pause on the selected account no longer lights the ⓘ attention indicator; its note stays in the ⓘ card.
 

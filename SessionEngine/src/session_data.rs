@@ -35,9 +35,7 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, Metadata> {
     let codex_root = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));
-    let claude_root = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude"));
+    let claude_roots = claude_roots(&home);
     let codex: Vec<_> = sessions
         .iter()
         .filter(|s| s.provider == Provider::Codex)
@@ -90,13 +88,37 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, Metadata> {
                     }
                     (path, first["payload"]["id"].as_str()?.to_owned())
                 }
-                Provider::Claude => claude_binding(s, &claude_root)?,
+                Provider::Claude => claude_roots
+                    .iter()
+                    .find_map(|root| claude_binding(s, root))?,
                 _ => return None,
             };
             let text = tail(&binding.0)?;
             Some((s.id.clone(), parse(&text, s.provider, &binding.1)))
         })
         .collect()
+}
+
+/// Claude Code registers each session in `<config dir>/sessions/<pid>.json`. A terminal that
+/// Switch pointed at a saved account runs with that account's config directory, so its sessions
+/// live there, not in the default one. The PID and start-time check keeps any root unambiguous.
+fn claude_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude")),
+    ];
+    let profiles = home.join("Library/Application Support/AI Fleet/ProviderProfiles/claude");
+    if let Ok(entries) = std::fs::read_dir(profiles) {
+        let mut found: Vec<_> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("sessions").is_dir())
+            .collect();
+        found.sort();
+        roots.extend(found);
+    }
+    roots
 }
 
 fn claude_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
@@ -450,6 +472,18 @@ incomplete json
         assert_eq!(data.model.as_deref(), Some("claude-sonnet"));
         assert_eq!(data.reasoning.as_deref(), Some("high"));
         assert!(data.updated_at.unwrap() > data.requested_at.unwrap());
+    }
+
+    #[test]
+    fn claude_roots_include_saved_account_config_dirs_with_sessions() {
+        let home = std::env::temp_dir().join(format!("ai-fleet-roots-{}", std::process::id()));
+        let profiles = home.join("Library/Application Support/AI Fleet/ProviderProfiles/claude");
+        std::fs::create_dir_all(profiles.join("b/sessions")).unwrap();
+        std::fs::create_dir_all(profiles.join("a/sessions")).unwrap();
+        std::fs::create_dir_all(profiles.join("never-launched")).unwrap();
+        let roots = claude_roots(&home);
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(&roots[1..], &[profiles.join("a"), profiles.join("b")]);
     }
 
     #[test]
