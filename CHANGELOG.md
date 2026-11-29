@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.12] - 2026-11-29
+
 - Switch accounts for terminals through each CLI's own home variable and a zsh hook you source yourself. AI Fleet no longer changes PATH, writes `~/.zlogin` or wraps provider commands, so `codex`, `claude` and the other CLIs always start their native installation.
 - Remove the 1.7.11 command shims and `~/.zlogin` line on launch. They could loop endlessly with another `codex` launcher in PATH, so `codex` never started.
 
