@@ -21,6 +21,8 @@ pub struct Metadata {
     pub last_message: Option<String>,
     /// What the agent asked through its question tool and the user has not answered yet.
     pub question: Option<String>,
+    /// The latest tool call still waiting for its result, as one line: what an approval approves.
+    pub pending_tool: Option<String>,
 }
 
 // A bounded tail keeps refresh work independent of the complete conversation size.
@@ -210,10 +212,36 @@ pub fn question_text(input: &Value) -> Option<String> {
         .join("\n\n");
     (!text.is_empty()).then(|| text.chars().take(8192).collect())
 }
+/// A Claude tool call as the one line its permission prompt is about: the tool, then the
+/// command, file, address or query it acts on.
+fn tool_text(call: &Value) -> Option<String> {
+    let name = call["name"].as_str().filter(|n| !n.is_empty())?;
+    let input = &call["input"];
+    let file = |key: &str| {
+        input[key]
+            .as_str()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    let subject = match name {
+        "Bash" => input["command"].as_str().map(str::to_owned),
+        "Edit" | "MultiEdit" | "Write" | "Read" => file("file_path"),
+        "NotebookEdit" => file("notebook_path"),
+        "WebFetch" => input["url"].as_str().map(str::to_owned),
+        "WebSearch" => input["query"].as_str().map(str::to_owned),
+        _ => None,
+    }
+    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+    .filter(|s| !s.is_empty());
+    let text = subject.map_or_else(|| name.to_owned(), |s| format!("{name}: {s}"));
+    Some(text.chars().take(1024).collect())
+}
 pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
     let mut result = Metadata::default();
     // The call that asked the pending question; its answer names the same call.
     let mut pending: Option<String> = None;
+    // Claude tool calls without a result yet, oldest first.
+    let mut tools: Vec<(String, String)> = Vec::new();
     if !matches!(
         provider,
         Provider::Codex | Provider::Claude | Provider::Antigravity
@@ -281,15 +309,29 @@ pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
                                 question_text(&p["input"])?,
                             ))
                         });
+                    tools.extend(
+                        parts()
+                            .filter(|p| p["type"] == "tool_use" && p["name"] != "AskUserQuestion")
+                            .filter_map(|p| Some((p["id"].as_str()?.to_owned(), tool_text(p)?))),
+                    );
                 } else if v["type"] == "user" {
-                    if v.get("toolUseResult").is_none() && v["isMeta"] != true {
+                    // Background-task notices, messages from other sessions and the summary
+                    // that continues a compacted conversation are not something the user typed.
+                    let human = v["origin"]["kind"].as_str().is_none_or(|k| k == "human");
+                    if v.get("toolUseResult").is_none()
+                        && v["isMeta"] != true
+                        && v["isCompactSummary"] != true
+                        && human
+                    {
                         request = text(content);
                     }
+                    let results: Vec<_> = parts()
+                        .filter(|p| p["type"] == "tool_result")
+                        .filter_map(|p| p["tool_use_id"].as_str())
+                        .collect();
+                    tools.retain(|(id, _)| !results.contains(&id.as_str()));
                     answered = pending.is_some()
-                        && parts().any(|p| {
-                            p["type"] == "tool_result"
-                                && p["tool_use_id"].as_str() == pending.as_deref()
-                        });
+                        && results.iter().any(|id| Some(*id) == pending.as_deref());
                 }
             }
             // Antigravity writes one record per finished step. A question is an `ask_question`
@@ -325,6 +367,7 @@ pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
             pending = None;
         }
         if let Some(request) = request {
+            tools.clear();
             result.request = Some(request);
             result.requested_at = time;
             result.last_message = None;
@@ -337,6 +380,7 @@ pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
             pending = call;
         }
     }
+    result.pending_tool = tools.pop().map(|(_, text)| text);
     result
 }
 
@@ -406,6 +450,73 @@ incomplete json
         assert_eq!(data.model.as_deref(), Some("claude-sonnet"));
         assert_eq!(data.reasoning.as_deref(), Some("high"));
         assert!(data.updated_at.unwrap() > data.requested_at.unwrap());
+    }
+
+    #[test]
+    fn claude_pending_tool_call_names_what_an_approval_approves() {
+        let call = |id: &str, name: &str, input: &str| {
+            format!(
+                r#"{{"type":"assistant","sessionId":"a","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#
+            )
+        };
+        let result = |id: &str| {
+            format!(
+                r#"{{"type":"user","sessionId":"a","toolUseResult":{{}},"message":{{"content":[{{"type":"tool_result","tool_use_id":"{id}"}}]}}}}"#
+            )
+        };
+        let said = r#"{"type":"assistant","sessionId":"a","message":{"content":[{"type":"text","text":"Both tests pass, committing."}]}}"#;
+        let bash = call(
+            "t1",
+            "Bash",
+            r#"{"command":"git commit -q\n  -F -","description":"Commit"}"#,
+        );
+        let data = parse(&format!("{said}\n{bash}"), Provider::Claude, "a");
+        assert_eq!(
+            data.pending_tool.as_deref(),
+            Some("Bash: git commit -q -F -")
+        );
+        assert_eq!(
+            data.last_message.as_deref(),
+            Some("Both tests pass, committing.")
+        );
+        assert!(
+            parse(&format!("{bash}\n{}", result("t1")), Provider::Claude, "a")
+                .pending_tool
+                .is_none()
+        );
+        let edit = call("t2", "Edit", r#"{"file_path":"/repo/Sources/App.swift"}"#);
+        let data = parse(
+            &format!("{bash}\n{}\n{edit}", result("t1")),
+            Provider::Claude,
+            "a",
+        );
+        assert_eq!(data.pending_tool.as_deref(), Some("Edit: App.swift"));
+        let mcp = call("t3", "mcp__tracker__save", "{}");
+        assert_eq!(
+            parse(&mcp, Provider::Claude, "a").pending_tool.as_deref(),
+            Some("mcp__tracker__save")
+        );
+        let request = r#"{"type":"user","sessionId":"a","origin":{"kind":"human"},"message":{"content":"Stop"}}"#;
+        assert!(
+            parse(&format!("{bash}\n{request}"), Provider::Claude, "a")
+                .pending_tool
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn claude_requests_are_what_the_user_typed() {
+        let typed = r#"{"type":"user","sessionId":"a","origin":{"kind":"human"},"message":{"content":"Fix layout"}}"#;
+        let said = r#"{"type":"assistant","sessionId":"a","message":{"content":[{"type":"text","text":"Fixed"}]}}"#;
+        for other in [
+            r#"{"type":"user","sessionId":"a","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}"#,
+            r#"{"type":"user","sessionId":"a","origin":{"kind":"peer"},"message":{"content":"Another Claude session sent a message"}}"#,
+            r#"{"type":"user","sessionId":"a","isCompactSummary":true,"message":{"content":"This session is being continued"}}"#,
+        ] {
+            let data = parse(&format!("{typed}\n{said}\n{other}"), Provider::Claude, "a");
+            assert_eq!(data.request.as_deref(), Some("Fix layout"));
+            assert_eq!(data.last_message.as_deref(), Some("Fixed"));
+        }
     }
 
     #[test]

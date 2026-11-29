@@ -211,9 +211,14 @@ number and the pane number for a split. The project path was tried there in
 only that something happened, and the switch went unnoticed while it was off.
 With text off or when no dialogue is captured, the body is the place alone. macOS
 stores notification text and can show it on the lock screen and during screen
-sharing, which is why the switch remains. The engine reports that an approval is
-pending, not which action; until it does, Approval shows the agent's last
-message. The request comes from the bounded tail of the transcript, so a long
+sharing, which is why the switch remains. A Claude approval shows the tool call
+it approves, read from the bound transcript as the latest call without a result:
+`Bash: git commit -q -F -`, `Edit: App.swift`, or the tool name alone. Claude often
+calls a tool without writing anything first, and its permission dialog hides the
+reply, so the last message left such alerts with the place alone. Without a
+pending call, Approval shows the agent's last message. Claude records that the
+user did not type, such as background-task notices, messages from other sessions
+and the summary continuing a compacted conversation, are not requests. The request comes from the bounded tail of the transcript, so a long
 turn can leave it unavailable; the reply is then shown alone.
 
 An alert lasts only while it is still true. Fleet withdraws it from the screen
