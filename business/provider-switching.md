@@ -10,6 +10,10 @@ Next-launch-only mode retains existing sessions and credential homes. Other
 providers retain next-launch-only behavior. Sign in connects a login and
 Sign out remains separate.
 
+Qwen has no Switch: a single Qwen login is expected, and an API-key setup in
+Qwen's `settings.json` is not per account. Qwen keeps Sign in and Launch in
+Terminal, and a stored Qwen selection never exports `QWEN_HOME` to the shell.
+
 Launch in Terminal is a separate, one-off action. It starts the native CLI for a signed-in Codex, Claude, Kimi,
 Qwen or Gemini row with a bound credential home. It uses the General setting
 for the terminal and leaves the default account and running sessions in place.
@@ -95,7 +99,7 @@ never relabelled as global credentials. The current default is not
 changed. Cancel sign-in in Accounts or Cancel in the menu stops the native login
 started by Fleet. A failed or cancelled login cannot replace an existing profile
 association. Gemini
-and Qwen complete interactive native sign-in on the first command after Switch;
+completes interactive native sign-in on the first command after Switch;
 Fleet does not create a terminal for that step. Real browser/SSO completion is
 not established by fixture tests.
 

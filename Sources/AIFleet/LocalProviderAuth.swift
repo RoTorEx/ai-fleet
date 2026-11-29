@@ -204,6 +204,41 @@ enum QwenAuthReader {
         return result
     }
 
+    /// Qwen Code runs on whatever `security.auth.selectedType` in settings.json names. An API-key
+    /// type (for example an Alibaba Model Studio key under "openai") needs no qwen.ai login, so its
+    /// key decides the state; the OAuth files are consulted only for qwen.ai sign-in.
+    static func read(directory: URL, now: Date = Date()) -> LocalProviderAuth {
+        if let settings = try? Data(contentsOf: directory.appendingPathComponent("settings.json")) {
+            let dotenv = (try? String(contentsOf: directory.appendingPathComponent(".env"), encoding: .utf8)) ?? ""
+            if let auth = decodeSettings(settings, dotenv: dotenv) { return auth }
+        }
+        return read(urls: credentialFiles.map { directory.appendingPathComponent($0) }, now: now)
+    }
+
+    /// nil when settings select qwen.ai OAuth (or nothing), leaving the decision to the token files.
+    static func decodeSettings(_ data: Data, dotenv: String = "") -> LocalProviderAuth? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
+        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return nil }
+        func nonempty(_ value: Any?) -> Bool {
+            !((value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        if nonempty(auth?["apiKey"]) { return .signedIn }
+        let model = (root["model"] as? [String: Any])?["name"] as? String
+        let providers = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
+        let entry = providers.first { $0["id"] as? String == model } ?? (providers.count == 1 ? providers.first : nil)
+        guard let envKey = entry?["envKey"] as? String, !envKey.isEmpty else { return .unknown }
+        if nonempty((root["env"] as? [String: Any])?[envKey]) { return .signedIn }
+        for line in dotenv.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            let name = parts.first.map { $0.hasPrefix("export ") ? String($0.dropFirst(7)).trimmingCharacters(in: .whitespaces) : $0 }
+            if parts.count == 2, name == envKey,
+               !parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"'")).isEmpty { return .signedIn }
+        }
+        // The key may live in the shell environment Fleet cannot see; do not claim a sign-out.
+        return .unknown
+    }
+
     static func decode(_ data: Data, now: Date, subscription: Bool = false) -> LocalProviderAuth {
         let decoder = JSONDecoder()
         let credentials: Credentials

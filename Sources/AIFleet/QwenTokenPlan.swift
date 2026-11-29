@@ -1,0 +1,93 @@
+import Foundation
+
+/// Qwen Code on an Alibaba Model Studio Token Plan key. The plan's monthly quota is not exposed
+/// to the key; Alibaba's Bailian CLI reads it through its own console login with
+/// `bl usage token-plan`. Fleet runs that read-only command and never stores its token.
+enum QwenTokenPlan {
+    static let missingCLI = "Install Bailian CLI (bl) for limits"
+    static let signInRequired = "Run bl auth login --console for limits"
+
+    /// True when the selected API-key provider in Qwen Code's settings calls a Token Plan endpoint.
+    static func isTokenPlan(settings data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
+        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return false }
+        let providers = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
+        let model = (root["model"] as? [String: Any])?["name"] as? String
+        let selected = providers.first { $0["id"] as? String == model }.map { [$0] } ?? providers
+        return selected.contains {
+            guard let host = ($0["baseUrl"] as? String).flatMap({ URL(string: $0)?.host?.lowercased() }) else { return false }
+            return host.hasPrefix("token-plan.") && host.hasSuffix(".aliyuncs.com")
+        }
+    }
+
+    /// `bl` is a Node script started through `/usr/bin/env node`, and an app opened from Finder
+    /// has no Homebrew PATH. Fleet starts the resolved Node with the script, leaving PATH alone.
+    static func command(bl: URL?, node: (URL) -> URL?) -> (executable: URL, arguments: [String])? {
+        guard let bl else { return nil }
+        let script = bl.resolvingSymlinksInPath()
+        let arguments = ["usage", "token-plan", "--output", "json"]
+        let head = (try? FileHandle(forReadingFrom: script)).flatMap { handle -> Data? in
+            defer { try? handle.close() }
+            return try? handle.read(upToCount: 64)
+        }
+        guard let head, let line = String(data: head, encoding: .utf8)?.split(separator: "\n").first,
+              line.hasPrefix("#!"), line.contains("node") else { return (bl, arguments) }
+        guard let interpreter = node(script) else { return nil }
+        return (interpreter, [script.path] + arguments)
+    }
+
+    /// Node next to the script's install prefix first (`…/lib/node_modules/x` → `…/bin/node`).
+    static func nodeExecutable(for script: URL) -> URL? {
+        var prefix = script.deletingLastPathComponent()
+        while prefix.path != "/" && prefix.lastPathComponent != "lib" { prefix.deleteLastPathComponent() }
+        let sibling = prefix.deletingLastPathComponent().appendingPathComponent("bin/node")
+        if prefix.lastPathComponent == "lib", FileManager.default.isExecutableFile(atPath: sibling.path) { return sibling }
+        return ProviderInstallDetector.executableURL(named: ["node"])
+    }
+
+    static func check(manualRequestID: UUID? = nil) async -> ProviderStatus {
+        guard let command = command(bl: ProviderInstallDetector.executableURL(named: ["bl", "bailian"]),
+                                    node: nodeExecutable(for:)) else {
+            return status(missingCLI, reason: .cliMissing)
+        }
+        return await QuotaRequestPoller.qwen.status(key: "token-plan", manualRequestID: manualRequestID) {
+            let result = await Task.detached(priority: .utility) {
+                LocalCommandReader.read(executableURL: command.executable, arguments: command.arguments, timeout: 30)
+            }.value
+            guard let result else { return QuotaFetchResult(status: status("Signed in · quota unavailable", reason: .network)) }
+            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode))
+        }
+    }
+
+    static func status(_ detail: String, reason: ProviderStatus.QuotaFailure) -> ProviderStatus {
+        ProviderStatus(id: "qwen", name: "Qwen", state: .ok, detail: detail, lastUpdated: Date(),
+                       authentication: .signedIn, quotaState: .unavailable, quotaFailure: reason)
+    }
+
+    /// `{"per1MonthPercentage":0.0196,"per1MonthResetTime":1798646400000,"hasQuotaData":true}`:
+    /// the percentage is the used fraction (the CLI's text output reads "2% used").
+    /// Exit code 3 with an error object means the CLI has no console login.
+    static func decode(_ data: Data, exitCode: Int32, now: Date = Date()) -> ProviderStatus {
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let error = root?["error"] as? [String: Any] {
+            let message = (error["message"] as? String ?? "").lowercased()
+            if exitCode == 3 || error["code"] as? Int == 3 || message.contains("token") && message.contains("found") {
+                return status(signInRequired, reason: .credentialsUnavailable)
+            }
+            return status("Signed in · quota unavailable", reason: .unavailable)
+        }
+        guard exitCode == 0, let root else { return status("Signed in · quota unavailable", reason: .invalidResponse) }
+        guard root["hasQuotaData"] as? Bool != false,
+              let used = (root["per1MonthPercentage"] as? NSNumber)?.doubleValue, used.isFinite else {
+            return status("Signed in · no quota data", reason: .unavailable)
+        }
+        let remaining = (1 - min(1, max(0, used))) * 100
+        let reset = (root["per1MonthResetTime"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+        let window = ProviderLimitWindow(id: "monthly", label: "1m", remainingPercent: remaining, resetAt: reset)
+        return ProviderStatus(id: "qwen", name: "Qwen", state: remaining <= 10 ? .limited : .ok,
+                              detail: "\(quotaPercent(remaining)) left", lastUpdated: now,
+                              remainingPercent: remaining, windowLabel: window.label, resetAt: reset,
+                              limitWindows: [window], authentication: .signedIn)
+    }
+}

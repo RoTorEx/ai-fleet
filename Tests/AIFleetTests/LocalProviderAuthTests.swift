@@ -70,6 +70,27 @@ final class LocalProviderAuthTests: XCTestCase {
         XCTAssertEqual(read(#"{"access_token":"sample"}"#, host: "https://example.test"), .unknown)
     }
 
+    func testQwenApiKeySettingsDecideAuthWithoutQwenLogin() throws {
+        func settings(_ type: String, env: String = #""PLAN_KEY":"sample""#) -> Data {
+            Data(#"{"env":{\#(env)},"security":{"auth":{"selectedType":"\#(type)"}},"model":{"name":"plus"},"modelProviders":{"openai":[{"id":"max","envKey":"OTHER"},{"id":"plus","envKey":"PLAN_KEY"}]}}"#.utf8)
+        }
+        XCTAssertEqual(QwenAuthReader.decodeSettings(settings("openai")), .signedIn)
+        XCTAssertEqual(QwenAuthReader.decodeSettings(settings("openai", env: "")), .unknown, "The key may come from the shell")
+        XCTAssertEqual(QwenAuthReader.decodeSettings(settings("openai", env: ""), dotenv: "export PLAN_KEY=\"sample\""), .signedIn)
+        XCTAssertNil(QwenAuthReader.decodeSettings(settings("qwen-oauth")))
+        XCTAssertNil(QwenAuthReader.decodeSettings(Data("{}".utf8)))
+
+        // An abandoned qwen.ai sign-in must not hide a working API-key setup.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try #"{"baseUrl":"https://auth.qwen.ai","clientId":"qwen-code-cli"}"#
+            .write(to: directory.appendingPathComponent(QwenAuthReader.subscriptionFile), atomically: true, encoding: .utf8)
+        XCTAssertEqual(QwenAuthReader.read(directory: directory), .signedOut)
+        try settings("openai").write(to: directory.appendingPathComponent("settings.json"))
+        XCTAssertEqual(QwenAuthReader.read(directory: directory), .signedIn)
+    }
+
     func testQwenReadsCredentialsRatherThanFilePresence() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

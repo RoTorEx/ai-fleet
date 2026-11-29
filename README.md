@@ -113,6 +113,9 @@ Install Qwen Code with `npm install -g @qwen-code/qwen-code@latest`, then start
 `qwen` and use `/auth`. Qwen Account with Subscription requires an active Plus
 or Pro subscription. Qwen Code also accepts API keys for supported providers.
 Fleet detects local Qwen subscription credentials and reads local token history.
+For an Alibaba Model Studio Token Plan key, Fleet shows the monthly plan quota
+through Alibaba's Bailian CLI: `npm install -g bailian-cli`, then
+`bl auth login --console --console-site international` (omit the site for China).
 
 ### GLM
 

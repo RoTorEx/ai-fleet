@@ -1,0 +1,90 @@
+import XCTest
+@testable import AIFleet
+
+final class QwenTokenPlanTests: XCTestCase {
+    func testMonthlyUsageIsTheUsedFractionAndResetIsInMilliseconds() {
+        let data = Data(#"{"per1MonthPercentage":0.25,"per1MonthResetTime":1798646400000,"hasQuotaData":true}"#.utf8)
+        let status = QwenTokenPlan.decode(data, exitCode: 0)
+        XCTAssertEqual(status.remainingPercent, 75)
+        XCTAssertEqual(status.limitWindows.map(\.id), ["monthly"])
+        XCTAssertEqual(status.limitWindows.first?.historyPeriod, .monthly)
+        XCTAssertEqual(status.resetAt, Date(timeIntervalSince1970: 1_798_646_400))
+        XCTAssertEqual(status.quotaState, .available)
+        XCTAssertEqual(status.authentication, .signedIn)
+        XCTAssertNil(status.quotaFailureReason)
+    }
+
+    func testExhaustedPlanReadsAsExhausted() {
+        let data = Data(#"{"per1MonthPercentage":1.2,"per1MonthResetTime":1798646400000,"hasQuotaData":true}"#.utf8)
+        let status = QwenTokenPlan.decode(data, exitCode: 0)
+        XCTAssertEqual(status.remainingPercent, 0)
+        XCTAssertEqual(status.quotaState, .exhausted)
+        XCTAssertEqual(status.state, .limited)
+    }
+
+    func testMissingConsoleLoginNamesTheCommandWithoutClaimingQwenSignOut() {
+        let data = Data(#"{"error":{"code":3,"message":"No console access token found.","hint":"Run `bl auth login --console`."}}"#.utf8)
+        let status = QwenTokenPlan.decode(data, exitCode: 3)
+        XCTAssertEqual(status.authentication, .signedIn, "Qwen Code itself still works with its key")
+        XCTAssertEqual(status.quotaFailure, .credentialsUnavailable)
+        XCTAssertEqual(MenuConnectionState(status: status).detail, QwenTokenPlan.signInRequired)
+        XCTAssertFalse(status.hasCurrentQuota)
+    }
+
+    func testNoQuotaDataAndInvalidOutputAreUnavailable() {
+        let none = QwenTokenPlan.decode(Data(#"{"hasQuotaData":false}"#.utf8), exitCode: 0)
+        XCTAssertNil(none.remainingPercent)
+        XCTAssertEqual(none.quotaState, .unavailable)
+        let broken = QwenTokenPlan.decode(Data("not json".utf8), exitCode: 1)
+        XCTAssertEqual(broken.quotaFailure, .invalidResponse)
+        let other = QwenTokenPlan.decode(Data(#"{"error":{"code":5,"message":"Gateway timeout"}}"#.utf8), exitCode: 5)
+        XCTAssertEqual(other.quotaFailure, .unavailable)
+    }
+
+    func testMissingCLIIsShownAsAnInstallHint() {
+        let status = QwenTokenPlan.status(QwenTokenPlan.missingCLI, reason: .cliMissing)
+        XCTAssertEqual(MenuConnectionState(status: status).detail, QwenTokenPlan.missingCLI)
+    }
+
+    func testTokenPlanIsDetectedFromTheSelectedProviderEndpoint() {
+        func settings(type: String, model: String, providers: [(String, String)]) -> Data {
+            let entries = providers.map { ["id": $0.0, "baseUrl": $0.1, "envKey": "PLAN_KEY"] }
+            return try! JSONSerialization.data(withJSONObject: [
+                "security": ["auth": ["selectedType": type]],
+                "model": ["name": model],
+                "modelProviders": [type: entries]
+            ])
+        }
+        let plan = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+        let payg = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+        XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: settings(type: "openai", model: "qwen4-max",
+                                                                   providers: [("qwen4-max", plan), ("other", payg)])))
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: settings(type: "openai", model: "other",
+                                                                    providers: [("qwen4-max", plan), ("other", payg)])))
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: settings(type: "qwen-oauth", model: "qwen4-max",
+                                                                    providers: [("qwen4-max", plan)])))
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: settings(type: "openai", model: "x",
+                                                                    providers: [("x", "https://token-plan.example.test/v1")])))
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: Data("{}".utf8)))
+    }
+
+    func testNodeScriptRunsThroughResolvedNodeWithoutChangingPath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("lib/node_modules/bailian-cli/dist/bailian.mjs")
+        let node = root.appendingPathComponent("bin/node")
+        let bl = root.appendingPathComponent("bin/bl")
+        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: node.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/usr/bin/env node\nconsole.log(1)\n".write(to: script, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n".write(to: node, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: node.path)
+        try FileManager.default.createSymbolicLink(at: bl, withDestinationURL: script)
+
+        let command = try XCTUnwrap(QwenTokenPlan.command(bl: bl, node: QwenTokenPlan.nodeExecutable(for:)))
+        XCTAssertEqual(command.executable.resolvingSymlinksInPath(), node.resolvingSymlinksInPath())
+        XCTAssertEqual(command.arguments, [script.resolvingSymlinksInPath().path, "usage", "token-plan", "--output", "json"])
+        XCTAssertNil(QwenTokenPlan.command(bl: bl, node: { _ in nil }), "A Node script without Node cannot run")
+        XCTAssertNil(QwenTokenPlan.command(bl: nil, node: { _ in node }))
+    }
+}

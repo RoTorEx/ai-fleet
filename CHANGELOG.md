@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show the monthly quota of a Qwen Code Alibaba Model Studio Token Plan key through Alibaba's Bailian CLI (`bl usage token-plan`), with install and sign-in hints when the CLI or its login is missing.
+- Remove Switch from Qwen rows: one Qwen login is expected, and an API-key setup is not per account. A stored Qwen selection no longer exports `QWEN_HOME`.
+- Detect Qwen Code API-key logins from `settings.json` instead of requiring qwen.ai credentials.
+
 ## [1.7.12] - 2026-11-29
 
 - Switch accounts for terminals through each CLI's own home variable and a zsh hook you source yourself. AI Fleet no longer changes PATH, writes `~/.zlogin` or wraps provider commands, so `codex`, `claude` and the other CLIs always start their native installation.

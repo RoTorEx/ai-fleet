@@ -73,7 +73,9 @@ enum ShellLaunchEnvironment {
             result["CODEX_HOME"] = directory.path
             result["CODEX_SQLITE_HOME"] = home.appendingPathComponent(".codex").path
         }
-        for provider in ProviderTerminalLaunch.providers {
+        // Only providers with Switch export a selection: a stale choice for a provider without
+        // Switch (Qwen) could otherwise never be undone from the UI.
+        for provider in ProviderTerminalLaunch.switchProviders {
             guard let profile = try? ProviderTerminalLaunch.read(provider, home: home), !profile.native,
                   let scoped = try? ProviderTerminalLaunch.environment(profile, home: home, inheriting: [:]) else { continue }
             let selector = ProviderConnection.global(provider).selector

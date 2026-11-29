@@ -259,7 +259,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         let bin = root.appendingPathComponent("native-bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let environment = ["PATH": bin.path + ":/usr/bin:/bin"]
-        for provider in ProviderTerminalLaunch.providers {
+        for provider in ProviderTerminalLaunch.switchProviders {
             let selector = ProviderConnection.global(provider).selector
             let executable = bin.appendingPathComponent(provider)
             try "#!/bin/sh\nprintf '%s\\n' \"$\(selector)\"\nIFS= read -r next\nprintf '%s\\n' \"$\(selector)\"\n"
@@ -287,6 +287,14 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             XCTAssertEqual(observed, "\n\n", "A running process keeps the environment it started with")
             XCTAssertEqual(process.terminationStatus, 0)
         }
+    }
+
+    func testStoredQwenSelectionExportsNothingBecauseQwenHasNoSwitch() throws {
+        let root = try root()
+        let profile = ProviderLaunchProfile(providerID: "qwen", accountID: UUID().uuidString, email: "q@example.test", native: false)
+        try ProviderTerminalLaunch.choose(profile, home: root, environment: ["PATH": "/usr/bin:/bin"])
+        XCTAssertFalse(ProviderTerminalLaunch.switchProviders.contains("qwen"))
+        XCTAssertNil(ShellLaunchEnvironment.values(home: root)["QWEN_HOME"])
     }
 
     func testCredentialHomesStaySeparateAndExistingSettingsAreNeverOverwritten() throws {
