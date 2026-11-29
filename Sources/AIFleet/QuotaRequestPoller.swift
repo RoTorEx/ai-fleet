@@ -23,6 +23,7 @@ actor QuotaRequestPoller {
     static let gemini = QuotaRequestPoller(provider: ProviderCatalog.gemini)
     static let antigravity = QuotaRequestPoller(provider: ProviderCatalog.antigravity)
     static let glm = QuotaRequestPoller(provider: ProviderCatalog.glm)
+    static let qwen = QuotaRequestPoller(provider: ProviderCatalog.qwen)
     static let codexReuseInterval: TimeInterval = 10
     private static let exhaustedInterval: TimeInterval = 20 * 60
     private static let initialBackoff: TimeInterval = 300

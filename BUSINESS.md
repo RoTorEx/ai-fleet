@@ -39,13 +39,18 @@ subscription charges.
   across accounts. [Saved Codex login](business/codex-profiles.md) owns storage.
 - Provider installation, login, and quota support are separate states. Claude
   login comes from the CLI's structured `auth status` result, never from
-  `.claude.json` settings. Qwen reads the native subscription and legacy OAuth
-  token records. Expired access without a refresh token requires sign-in.
+  `.claude.json` settings. Qwen follows `security.auth.selectedType` in its
+  `settings.json`: an API-key type is signed in when its key is configured,
+  otherwise Fleet reads the native subscription and legacy OAuth token records. Expired access without a refresh token requires sign-in.
   Qwen's local check does not validate credentials with the server. Confirmed
   missing login reads `Sign in required` in both Settings and the menu; failed
-  or unrecognized local checks read `Auth status unknown`. Qwen quota retrieval
-  is not implemented and reads `Signed in · quota unsupported` when login is
-  configured. Claude subscription quotas reuse that CLI profile's OAuth token
+  or unrecognized local checks read `Auth status unknown`. A Qwen Code key on an
+  Alibaba Model Studio Token Plan (a `token-plan.*.aliyuncs.com` endpoint) shows
+  the plan's monthly quota as `1m`, read with Alibaba's Bailian CLI command
+  `bl usage token-plan` under its own console login; Fleet stores no Bailian
+  token. Without the CLI or its login the row names the missing step. Other
+  Qwen logins read `Signed in · quota unsupported`. See
+  [Provider statistics](business/provider-statistics.md#qwen-token-plan-quota). Claude subscription quotas reuse that CLI profile's OAuth token
   from its credentials file or its profile-specific Claude Code Keychain item.
   Tokens stay in memory and are never logged; credentials are removed only by an explicit local Sign out action, and
   requests go only to Anthropic's usage endpoint without following redirects.
@@ -89,7 +94,7 @@ subscription charges.
   Independent saved Codex logins retain their
   own quota and normal colors. Signing into one does not switch running sessions
   or change their shared CLI authorization. Claude, Kimi, Qwen and Gemini use account-specific launch profiles under the
-  [universal Switch contract](business/provider-switching.md); native browser login
+  [universal Switch contract](business/provider-switching.md); Qwen has no Switch; native browser login
   remains separate. Shared Codex credential replacement stays blocked while Codex runs. Explicit,
   confirmed Stop/Force Quit controls are available in the Processes tab,
   independently of account selection.
@@ -134,7 +139,7 @@ subscription charges.
   and period. Provider selection persists independently of menu visibility.
   Kimi and Qwen contribute local token/cache accounting.
   Kimi's account quota windows appear under Provider reports.
-  No Qwen quota integration or provider API prices are implied. Missing prices
+  Qwen quota comes only from a Token Plan; no provider API prices are implied. Missing prices
   show no cost estimate, and empty history is explicitly labelled.
   [Provider statistics](business/provider-statistics.md) owns formats, accounting
   boundaries, and verification.

@@ -23,6 +23,9 @@ enum ProviderTerminalLaunch {
     /// Marker of the retired 1.7.x command shims, kept to skip and remove them.
     static let marker = "# AI Fleet provider command integration v1"
     static let providers = ["claude", "kimi", "qwen", "gemini"]
+    /// Providers whose rows offer Switch. Qwen keeps its terminal launch and sign-in but has no
+    /// Switch: one Qwen login is expected, and an API-key setup in settings.json is not per account.
+    static let switchProviders = providers.filter { $0 != "qwen" }
     static let defaultsKey = "terminal.providerProfiles"
 
     static func directory(_ profile: ProviderLaunchProfile, home: URL) throws -> URL {

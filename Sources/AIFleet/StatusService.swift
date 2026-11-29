@@ -465,10 +465,21 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         case "kimi": result = await checkKimi(connection: connection, manualRequestID: manualRequestID)
         case "grok": result = GrokAuthReader.read(connection.credentialURL()!).status(for: provider)
         case "qwen":
-            let urls = connection.configDirectory.map { directory in
-                QwenAuthReader.credentialFiles.map { URL(fileURLWithPath: directory).appendingPathComponent($0) }
-            } ?? ProviderCatalog.credentialURLs(for: provider)
-            result = QwenAuthReader.read(urls: urls).status(for: provider)
+            if let directory = connection.configDirectory {
+                result = QwenAuthReader.read(directory: URL(fileURLWithPath: directory)).status(for: provider)
+            } else {
+                let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen")
+                let data = try? Data(contentsOf: home.appendingPathComponent("settings.json"))
+                let settings = data.flatMap { QwenAuthReader.decodeSettings($0, dotenv: (try? String(contentsOf: home.appendingPathComponent(".env"),
+                                                                                                   encoding: .utf8)) ?? "") }
+                let auth = settings ?? QwenAuthReader.read(urls: ProviderCatalog.credentialURLs(for: provider))
+                // A Token Plan key's monthly quota is read through the Bailian CLI; other logins stay unsupported.
+                if auth == .signedIn, let data, QwenTokenPlan.isTokenPlan(settings: data) {
+                    result = await QwenTokenPlan.check(manualRequestID: manualRequestID)
+                } else {
+                    result = auth.status(for: provider)
+                }
+            }
         default: result = LocalProviderAuth.unknown.status(for: provider)
         }
         return connection.status(from: result)

@@ -27,7 +27,8 @@ struct MenuConnectionState {
     var available: Bool { status.hasCurrentQuota }
     var marker: String { available ? "○" : status.authentication.needsAccess ? "×" : "?" }
     var detail: String {
-        if status.providerID == GLMCodingPlan.providerID || status.providerID == "antigravity" && status.quotaFailure == .credentialsExpired {
+        if status.providerID == GLMCodingPlan.providerID || status.providerID == "antigravity" && status.quotaFailure == .credentialsExpired
+            || status.providerID == "qwen" && [.cliMissing, .credentialsUnavailable].contains(status.quotaFailure) {
             return status.detail
         }
         switch status.quotaFailureReason {

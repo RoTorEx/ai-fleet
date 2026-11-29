@@ -70,8 +70,26 @@ Kimi and Qwen token prices are unconfigured. The headline, model and daily cost
 estimates show unavailable, never a fabricated charge or a claim of free usage.
 Kimi quotas remain an independent account measurement. Their summary and detail
 popover retain remaining percent, used/limit counts and reset times, independent
-of local token periods. Empty quota state is unavailable. Qwen quota polling
-remains unsupported; local history does not establish subscription availability.
+of local token periods. Empty quota state is unavailable. Local Qwen history
+does not establish subscription availability.
+
+### Qwen Token Plan quota
+
+Qwen Code's API key does not expose its plan quota, and qwen.ai subscriptions
+have no quota source, so only an Alibaba Model Studio Token Plan reports one.
+Fleet treats Qwen as a Token Plan when the API-key provider selected in
+`~/.qwen/settings.json` (the entry for `model.name`) calls a
+`token-plan.*.aliyuncs.com` endpoint. It then runs the Bailian CLI's read-only
+`bl usage token-plan --output json` at the ordinary quota interval.
+`per1MonthPercentage` is the used fraction (0.02 is the CLI's "2% used") and
+`per1MonthResetTime` the reset in epoch milliseconds; Fleet shows one monthly
+`1m` window. `bl` is a Node script, so Fleet starts the Node installed beside it
+(or the first `node` it finds) with the script; it never edits PATH. The CLI
+needs its own browser login, `bl auth login --console` (with
+`--console-site international` for international accounts); a missing login
+(exit code 3) reads `Run bl auth login --console for limits` and a missing CLI
+`Install Bailian CLI (bl) for limits`, while Qwen itself stays signed in. Quota
+history is not recorded yet: the CLI reports no account identity to scope it.
 
 ## Quota history
 
@@ -85,7 +103,7 @@ hourly tokens form one compact stack in the popover and at the top of Quota
 and Kimi share the layout. The Statistics account picker keeps the quota
 readings and all three chart positions stable when quota data is missing.
 Qwen shows unavailable quota states in those slots and opens only its local
-token chart in the compact popover.
+token chart in the compact popover; its Token Plan quota appears in the menu row only.
 The stack labels the account as the quota account and keeps cycle arrows at
 the right. The overview shows the displayed window and used percentage beneath
 its title. Each chart has one summary row. A reported five-hour account limit

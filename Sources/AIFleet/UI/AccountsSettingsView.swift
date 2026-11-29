@@ -293,7 +293,7 @@ private struct ConnectionRow: View {
                     Button("Sign in") { codex.signIn(codex.ensureProfile(for: account)) }
                 }
             } else {
-                if ProviderTerminalLaunch.providers.contains(connection.providerID) && canSwitch {
+                if ProviderTerminalLaunch.switchProviders.contains(connection.providerID) && canSwitch {
                     Button(switchActionTitle(provider: name, badge: account.badge)) {
                         providerLaunch.switchAccount(account, providerID: connection.providerID,
                                                      global: service.status(for: connection.providerID),
