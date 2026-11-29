@@ -210,10 +210,12 @@ static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTi
 }
 
 // Returns the selected window's number (its CGWindowID), or 0 when the pane was not confirmed.
-// The pane counts as selected once it is current in its own window. That window need not be
-// iTerm's key window yet: a window on another Space, or behind another iTerm window, stays
-// behind until the app fronts it by number (WindowReveal after a notification click).
+// For a notification click (`background`) the pane counts as selected once it is current in its
+// own window: a window on another Space, or behind another iTerm window, stays behind until the
+// app fronts it by number (WindowReveal). A panel click never changes Spaces, so it still
+// requires the pane to be in iTerm's current window.
 static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *pane, NSTimeInterval deadline) {
+    BOOL background = [pane[@"background"] boolValue];
     NSDictionary *target = resolve(app, pane, deadline);
     if (!target) return 0;
     id<FleetITermWindow> window = target[@"window"];
@@ -223,7 +225,8 @@ static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *p
     [app activate];
     NSTimeInterval confirmation = now() + 0.25;
     do {
-        if ([[[window currentSession] id] isEqualToString:pane[@"id"]]) {
+        id<FleetITermWindow> checked = background ? window : [app currentWindow];
+        if ([[[checked currentSession] id] isEqualToString:pane[@"id"]]) {
             return [window id];
         }
         [NSThread sleepForTimeInterval:0.01];

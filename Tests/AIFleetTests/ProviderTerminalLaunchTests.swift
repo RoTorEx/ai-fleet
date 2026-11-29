@@ -292,7 +292,11 @@ final class ProviderTerminalLaunchTests: XCTestCase {
     func testStoredQwenSelectionExportsNothingBecauseQwenHasNoSwitch() throws {
         let root = try root()
         let profile = ProviderLaunchProfile(providerID: "qwen", accountID: UUID().uuidString, email: "q@example.test", native: false)
-        try ProviderTerminalLaunch.choose(profile, home: root, environment: ["PATH": "/usr/bin:/bin"])
+        // A selection left by an older version; written directly so the test needs no installed Qwen.
+        try ProviderTerminalLaunch.prepare(profile, home: root)
+        try CodexTerminalLaunch.atomicWrite(JSONEncoder().encode(profile),
+                                            to: ProviderTerminalLaunch.selectionURL("qwen", home: root), mode: 0o600)
+        XCTAssertEqual(try ProviderTerminalLaunch.read("qwen", home: root)?.accountID, profile.accountID)
         XCTAssertFalse(ProviderTerminalLaunch.switchProviders.contains("qwen"))
         XCTAssertNil(ShellLaunchEnvironment.values(home: root)["QWEN_HOME"])
     }

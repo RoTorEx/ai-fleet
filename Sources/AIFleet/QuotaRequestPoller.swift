@@ -107,7 +107,10 @@ actor QuotaRequestPoller {
             : previous?.cautionUntil.flatMap { $0 > startedAt ? $0 : nil }
         var interval = good?.quotaState == .exhausted ? Self.exhaustedInterval : reuseInterval
         // The 429 itself retries on its backoff deadline; the slower pace starts with the next success.
-        if caution != nil && !result.rateLimited { interval = max(interval, Self.cautionInterval) }
+        // The slower pace never reaches past the end of the period, nor below the normal interval.
+        if let caution, !result.rateLimited {
+            interval = max(interval, min(Self.cautionInterval, caution.timeIntervalSince(startedAt)))
+        }
         let automaticAt = startedAt.addingTimeInterval(interval)
         let entry: Entry
         if result.rateLimited {

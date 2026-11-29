@@ -330,6 +330,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     func joinRefreshBeforeAccountAuth() async {
         task?.cancel()
         await task?.value
+        // A submitted token exchange finishes and saves even though its refresh was cancelled.
+        await ClaudeTokenRefresh.waitForRunning()
     }
 
     static func invalidateClaudeQuota(directory: String?) {
@@ -341,7 +343,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                            presentation: ProviderConnection? = nil) -> ProviderStatus {
         let presented = presentation ?? connection
         let displayed: ProviderStatus
-        let identityMismatch = result.hasCurrentQuotaMeasurement && presented.verifiedIdentity.map { expected in
+        // A cached reading shown during a brief 429 must pass the same identity check as a fresh one.
+        let identityMismatch = (result.remainingPercent != nil || !result.limitWindows.isEmpty) && presented.verifiedIdentity.map { expected in
             ConnectionIdentity(status: result).map { !expected.matches($0) } ?? true
         } == true
         if identityMismatch {
@@ -373,6 +376,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         task?.cancel()
         await task?.value
         task = nil
+        await ClaudeTokenRefresh.waitForRunning()
         suppressAccountSignOut(AccountLoginScope(provider: providerID))
         if providerID == "claude" { Self.invalidateClaudeQuota(directory: nil) }
         let replacement: ProviderStatus
@@ -388,6 +392,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                     return
                 default: break
                 }
+            } else if case ProviderLogout.Failure.qwenAPIKey = error {
+                // Refused before touching anything: the login and its limits stay as they are.
+                accounts.launchError = error.localizedDescription
+                return
             } else {
                 accounts.launchError = "Sign-out could not complete. Some credentials may already be removed. \(error is ProviderLogout.Failure ? error.localizedDescription : "Check local credential access and retry.")"
             }
@@ -475,7 +483,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 let auth = settings ?? QwenAuthReader.read(urls: ProviderCatalog.credentialURLs(for: provider))
                 // A Token Plan key's monthly quota is read through the Bailian CLI; other logins stay unsupported.
                 if auth == .signedIn, let data, QwenTokenPlan.isTokenPlan(settings: data) {
-                    result = await QwenTokenPlan.check(manualRequestID: manualRequestID)
+                    result = await QwenTokenPlan.check(settings: data, manualRequestID: manualRequestID)
                 } else {
                     result = auth.status(for: provider)
                 }
@@ -492,7 +500,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                                                                     force: forceAuth || manualRequestID != nil || quotaSession != nil)
         // An account no session uses keeps an expired access token; renew it as Claude Code would.
         if quotaSession == nil, snapshot.auth == .signedIn, resolution.reason == .credentialsExpired,
-           await ClaudeTokenRefresh.refresh(profile) != .failed {
+           await ClaudeTokenRefresh.refresh(profile, source: resolution.source) != .failed {
             (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL, force: true)
         }
         let status: ProviderStatus

@@ -4,6 +4,12 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Claude token renewal checks that the result can be saved before spending a refresh token, keeps Claude Code's locks fresh and only removes its own, merges into the latest record, finishes even when a refresh is cancelled, and remembers rejected tokens across restarts.
+- Approval text hides likely secrets in commands and addresses; empty approvals wait only for a fresh sample and survive unreadable ones.
+- Agents panel clicks again require the session's window to be in front; only notification clicks front a background window. Notification reveal looks the window up by its exact number.
+- Qwen: quota reads skip the Bailian CLI updater, follow the exact selected endpoint, recognize a missing console login reported on stderr, and are scoped to the console login; the tokens-left estimate counts only Token Plan models; Sign out refuses while an API key is active; a retired Switch selection no longer marks the current account.
+- A cached Claude reading shown during a brief 429 passes the same account identity check as a fresh one, and the post-429 pace never extends past its two hours.
+
 ## [1.7.16] - 2026-11-30
 
 - Claude approval and question banners wait up to 9 seconds for their text instead of arriving blank, and sessions started through Switch show their text too.

@@ -28,17 +28,25 @@ enum WindowReveal {
 
     @MainActor
     static func reveal(windowID: UInt32) {
-        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first,
-              let pid = info[kCGWindowOwnerPID as String] as? pid_t else { return }
+        guard let info = description(of: windowID), let pid = info[kCGWindowOwnerPID as String] as? pid_t else { return }
         var psn = ProcessSerialNumber()
-        if let processForPID, processForPID(pid, &psn) == noErr, let setFront {
-            _ = setFront(&psn, windowID, userGenerated)
-            makeKey(windowID, psn: &psn)
-        }
+        guard let processForPID, processForPID(pid, &psn) == noErr, let setFront,
+              setFront(&psn, windowID, userGenerated) == .success else { return }
+        makeKey(windowID, psn: &psn)
+        // Only a window that came forward takes the pointer; a failed reveal leaves it alone.
         if let bounds = (info[kCGWindowBounds as String] as? NSDictionary)
             .flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) {
             movePointer(into: bounds)
         }
+    }
+
+    /// The description of exactly this window, whatever Space it is on.
+    static func description(of windowID: UInt32) -> [String: Any]? {
+        // The array holds raw CGWindowID values, not objects, as the API expects.
+        var value = UnsafeRawPointer(bitPattern: UInt(windowID))
+        guard value != nil, let ids = CFArrayCreate(nil, &value, 1, nil),
+              let list = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]] else { return nil }
+        return list.first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID }
     }
 
     /// The event record WindowServer sends when a window is clicked; it makes the window key.

@@ -86,7 +86,10 @@ removing account metadata preserves its credential directory and history.
 
 Claude removes the native `Claude Code-credentials` Keychain item,
 `~/.claude/.credentials.json`, and only `oauthAccount` in `~/.claude.json`.
-Kimi, Qwen, and Gemini remove monitored file-backed credentials; Gemini also
+Kimi, Qwen, and Gemini remove monitored file-backed credentials. When Qwen Code's
+settings select an API-key provider, Sign out refuses before touching anything and
+points to `/auth` in Qwen Code: deleting OAuth files would leave the key working
+and remove a dormant subscription login. Gemini also
 clears its cached active Google account, and Kimi clears Fleet's fallback API
 key. An inherited `KIMI_API_KEY` blocks sign-out until removed and the app
 restarted. Redirected credential paths are rejected. External API keys and
@@ -178,15 +181,26 @@ suffix; the account's existing Sign in action remains available.
 Claude Code renews an account's access token (about eight hours) only while a
 session uses that account, so a saved account nobody uses would lose its limits
 a few hours after its last session. When a signed-in Claude account's access
-token has expired, Fleet renews it the way Claude Code does: it takes Claude
-Code's own refresh lock (`<config dir>/.oauth_refresh.lock` and the legacy
-`<config dir>.lock`), re-reads the item, sends the stored refresh token to
-Claude's token endpoint and writes the new tokens back to the same Keychain item
-(through `security -i`, hex on stdin, never argv) or `.credentials.json`, keeping
-every other field. Running sessions re-read the item before renewing, so they
-pick up the new token. Fleet never takes over a held lock, tries at most once per
-account every five minutes, and stops for good on `invalid_grant`, which needs a
-new sign-in.
+token has expired, Fleet renews it the way Claude Code does, in the store the
+quota reader used (the profile's Keychain item or its `.credentials.json`):
+- Before spending the refresh token it checks that the result can be saved: the
+  Keychain item exists and will still fit one `security -i` line (the secret goes
+  hex-encoded on stdin, never in argv), or the file is a regular, writable,
+  non-redirected file.
+- It takes Claude Code's own refresh locks (`<config dir>/.oauth_refresh.lock` and
+  the legacy `<config dir>.lock`), refreshes their timestamps every five seconds
+  while it works, never takes over a held lock and removes them only while they
+  are still its own.
+- Under the lock it re-reads the item, sends that refresh token to Claude's token
+  endpoint, and saves only if it still holds the locks and the item still carries
+  the exchanged token. The reply is merged into the latest record, so every other
+  field survives, and an item removed meanwhile is never recreated.
+- The exchange runs detached from the refresh cycle, and account sign-in and
+  sign-out wait for it: once a token is spent its replacement is always saved.
+- Running sessions re-read the item before renewing, so they pick up the new token.
+- It tries at most once per account every five minutes. A refresh token Claude
+  rejects with `invalid_grant` is remembered by fingerprint, also across restarts,
+  and never sent again; only a new sign-in helps.
 
 ## Storage and preservation
 
@@ -220,8 +234,9 @@ new sign-in.
   requires sign-in; it is not a network error. Rate limiting, server failures,
   malformed responses and transport failures retain their distinct quota reasons.
   Failed refreshes preserve the saved credentials. Qwen
-  reads the native subscription and legacy OAuth token records. Qwen quota
-  remains unsupported.
+  reads the native subscription and legacy OAuth token records. Qwen quota is
+  available only for an Alibaba Model Studio Token Plan key, through the Bailian
+  CLI (see Provider statistics); other Qwen logins remain unsupported.
 - `codex.activeAccountID` tracks the saved checkpoint of the standard credentials.
   `codex.nextLaunchAccountID` mirrors the account selected in CodexLaunch/default.json;
   it never claims that already running processes changed identity.

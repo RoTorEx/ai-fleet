@@ -41,6 +41,29 @@ final class QwenTokenPlanTests: XCTestCase {
         XCTAssertEqual(other.quotaFailure, .unavailable)
     }
 
+    func testMissingLoginReportedOnStderrStillNamesTheCommand() {
+        let status = QwenTokenPlan.decode(Data(), exitCode: 3)
+        XCTAssertEqual(status.quotaFailure, .credentialsUnavailable)
+        XCTAssertEqual(MenuConnectionState(status: status).detail, QwenTokenPlan.signInRequired)
+    }
+
+    func testQuotaReadSkipsTheCLIUpdaterWithoutTouchingPath() {
+        let environment = QwenTokenPlan.environment(["PATH": "/usr/bin", "HOME": "/h"])
+        XCTAssertEqual(environment, ["PATH": "/usr/bin", "HOME": "/h", "NO_UPDATE_NOTIFIER": "1"])
+    }
+
+    func testReadingIsScopedToTheBailianConsoleLogin() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appendingPathComponent("config.json")
+        try #"{"console_site":"international","workspace_id":"ws-1","access_token":"secret"}"#.write(to: config, atomically: true, encoding: .utf8)
+        let first = QwenTokenPlan.requestKey(config: config)
+        try #"{"console_site":"international","workspace_id":"ws-2","access_token":"secret"}"#.write(to: config, atomically: true, encoding: .utf8)
+        XCTAssertNotEqual(first, QwenTokenPlan.requestKey(config: config))
+        XCTAssertFalse(first.contains("ws-1") || first.contains("secret"))
+    }
+
     func testMissingCLIIsShownAsAnInstallHint() {
         let status = QwenTokenPlan.status(QwenTokenPlan.missingCLI, reason: .cliMissing)
         XCTAssertEqual(MenuConnectionState(status: status).detail, QwenTokenPlan.missingCLI)
@@ -66,6 +89,23 @@ final class QwenTokenPlanTests: XCTestCase {
         XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: settings(type: "openai", model: "x",
                                                                     providers: [("x", "https://token-plan.example.test/v1")])))
         XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: Data("{}".utf8)))
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: settings(type: "openai", model: "missing",
+                                                                    providers: [("qwen4-max", plan)])),
+                       "An unmatched model never falls back to other entries")
+
+        // Same model on two endpoints: model.baseUrl picks the route, as Qwen's picker does.
+        func pinned(_ baseUrl: String) -> Data {
+            try! JSONSerialization.data(withJSONObject: [
+                "security": ["auth": ["selectedType": "openai"]],
+                "model": ["name": "qwen4-max", "baseUrl": baseUrl],
+                "modelProviders": ["openai": [["id": "qwen4-max", "baseUrl": payg], ["id": "qwen4-max", "baseUrl": plan + "/"]]]
+            ])
+        }
+        XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: pinned(payg)))
+        XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: pinned(plan)))
+        XCTAssertEqual(QwenTokenPlan.planModels(settings: pinned(plan)), [], "A model on both routes is not attributable")
+        XCTAssertEqual(QwenTokenPlan.planModels(settings: settings(type: "openai", model: "qwen4-max",
+                                                                   providers: [("qwen4-max", plan), ("other", payg)])), ["qwen4-max"])
     }
 
     func testNodeScriptRunsThroughResolvedNodeWithoutChangingPath() throws {
@@ -107,15 +147,17 @@ final class QwenTokenPlanTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try """
-        {"timestamp":"2026-11-29T19:21:27.458Z","authType":"openai","totalTokens":100}
-        {"timestamp":"2026-11-29T19:22:00Z","authType":"openai","totalTokens":50}
-        {"timestamp":"2026-11-01T10:00:00.000Z","authType":"openai","totalTokens":1000}
-        {"timestamp":"2026-11-29T19:23:00.000Z","authType":"qwen-oauth","totalTokens":7}
+        {"timestamp":"2026-11-29T19:21:27.458Z","authType":"openai","model":"qwen4-max","totalTokens":100}
+        {"timestamp":"2026-11-29T19:22:00Z","authType":"openai","model":"qwen4-max","totalTokens":50}
+        {"timestamp":"2026-11-01T10:00:00.000Z","authType":"openai","model":"qwen4-max","totalTokens":1000}
+        {"timestamp":"2026-11-29T19:23:00.000Z","authType":"qwen-oauth","model":"qwen4-max","totalTokens":7}
         not json
         """.write(to: root.appendingPathComponent("token-usage-2026-11.jsonl"), atomically: true, encoding: .utf8)
         try "{}".write(to: root.appendingPathComponent("other.jsonl"), atomically: true, encoding: .utf8)
         let start = ISO8601DateFormatter().date(from: "2026-11-20T00:00:00Z")!
-        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, directory: root), 150)
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, models: ["qwen4-max"], directory: root), 150)
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, models: ["other"], directory: root), 0,
+                       "Traffic to models outside the plan is not plan usage")
     }
 
     func testEstimateTextStaysShortForTheValueColumn() {

@@ -52,8 +52,9 @@ subscription charges.
   Qwen logins read `Signed in · quota unsupported`. See
   [Provider statistics](business/provider-statistics.md#qwen-token-plan-quota). Claude subscription quotas reuse that CLI profile's OAuth token
   from its credentials file or its profile-specific Claude Code Keychain item.
-  Tokens stay in memory and are never logged; credentials are removed only by an explicit local Sign out action, and
-  requests go only to Anthropic's usage endpoint without following redirects.
+  Tokens stay in memory and are never logged; credentials are removed only by an explicit local Sign out action.
+  Requests go to Anthropic's usage endpoint and, to renew an expired access token of an idle account, to Claude's
+  OAuth token endpoint (see [Accounts](business/accounts.md)); neither follows redirects.
   The main `five_hour` and `seven_day` windows display remaining percentages
   and reset times using the existing quota and notification rules. Missing or
   invalid measurements never become 100% remaining. API-key login or unavailable

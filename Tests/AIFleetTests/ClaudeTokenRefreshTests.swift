@@ -66,15 +66,70 @@ final class ClaudeTokenRefreshTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let store = ClaudeTokenRefresh.Store(directory: directory, keychainService: nil)
 
-        let release = try XCTUnwrap(ClaudeTokenRefresh.acquireLock(store))
+        let lease = try XCTUnwrap(ClaudeTokenRefresh.Lease(store))
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(".oauth_refresh.lock").path))
-        XCTAssertNil(ClaudeTokenRefresh.acquireLock(store), "A held lock means someone else is renewing")
-        release()
+        XCTAssertNil(ClaudeTokenRefresh.Lease(store), "A held lock means someone else is renewing")
+        XCTAssertTrue(lease.isOwned())
+        lease.release()
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.lock.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.legacyLock.path))
 
         try FileManager.default.createDirectory(at: store.legacyLock, withIntermediateDirectories: false)
-        XCTAssertNil(ClaudeTokenRefresh.acquireLock(store), "An older Claude Code holding the legacy lock also blocks")
+        XCTAssertNil(ClaudeTokenRefresh.Lease(store), "An older Claude Code holding the legacy lock also blocks")
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.lock.path), "The half-taken lock is given back")
+    }
+
+    func testAReclaimedLockIsNeitherWrittenUnderNorRemoved() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = ClaudeTokenRefresh.Store(directory: root, keychainService: nil)
+        let lease = try XCTUnwrap(ClaudeTokenRefresh.Lease(store))
+        // Claude Code found it stale (say, after a sleep), removed it and took its own.
+        try FileManager.default.removeItem(at: store.lock)
+        try FileManager.default.createDirectory(at: store.lock, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)], ofItemAtPath: store.lock.path)
+        XCTAssertFalse(lease.isOwned())
+        lease.release()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.lock.path), "Claude Code's lock stays")
+    }
+
+    func testUnwritableDestinationsAreFoundBeforeAnyTokenIsSpent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("profile")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = ClaudeTokenRefresh.Store(directory: directory, keychainService: nil)
+        XCTAssertFalse(ClaudeTokenRefresh.canWrite(stored, to: store), "No file to update")
+        let elsewhere = root.appendingPathComponent("real.json")
+        try stored.write(to: elsewhere)
+        try FileManager.default.createSymbolicLink(at: store.file, withDestinationURL: elsewhere)
+        XCTAssertFalse(ClaudeTokenRefresh.canWrite(stored, to: store), "A redirected file is never written")
+        try FileManager.default.removeItem(at: store.file)
+        try stored.write(to: store.file)
+        XCTAssertTrue(ClaudeTokenRefresh.canWrite(stored, to: store))
+        XCTAssertNil(ClaudeTokenRefresh.keychainCommand(account: "a", service: "s",
+                                                        secret: Data(count: 1100) + Data(count: ClaudeTokenRefresh.growthAllowance)),
+                     "An item that would not fit one line after renewal is refused up front")
+    }
+
+    func testRejectedRefreshTokensStayRetiredAcrossRestarts() throws {
+        let suite = TestDefaults.suite("claude-token-refresh")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        XCTAssertFalse(ClaudeTokenRefresh.isDead("refresh-1", defaults: defaults))
+        ClaudeTokenRefresh.markDead("refresh-1", defaults: defaults)
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertTrue(ClaudeTokenRefresh.isDead("refresh-1", defaults: reopened))
+        XCTAssertFalse(ClaudeTokenRefresh.isDead("refresh-2", defaults: reopened))
+        XCTAssertFalse((reopened.stringArray(forKey: ClaudeTokenRefresh.deadTokensKey) ?? []).contains("refresh-1"),
+                       "Only fingerprints are stored")
+    }
+
+    func testRenewalUsesTheStoreTheQuotaReaderUsed() {
+        let profile = ClaudeProfile(id: "p", name: "p", configDirectory: "/tmp/fleet-profile")
+        XCTAssertNil(ClaudeTokenRefresh.Store.of(profile, source: .file)?.keychainService)
+        XCTAssertEqual(ClaudeTokenRefresh.Store.of(profile, source: .keychain)?.keychainService, profile.keychainService)
+        XCTAssertNil(ClaudeTokenRefresh.Store.of(profile, source: nil))
     }
 }

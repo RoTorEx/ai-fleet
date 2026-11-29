@@ -94,7 +94,9 @@ func accountProviderRows(accounts: [FleetAccount], providerID: String, global: P
         guard let connection = account.connection(for: providerID) else { return nil }
         let status = providerID == "codex" ? connection.status(from: codex.status(for: account, global: global, accounts: accounts))
             : statusForConnection(connection) ?? connection.status(from: LocalProviderAuth.unknown.status(for: ProviderCatalog.definition(for: providerID)!))
-        let futureDefault = providerID == "codex" ? codex.nextLaunchAccountID : ProviderLaunchStore.shared.selected[providerID]
+        // A stored selection for a provider without Switch (Qwen) no longer reaches any shell.
+        let futureDefault = providerID == "codex" ? codex.nextLaunchAccountID
+            : ProviderTerminalLaunch.switchProviders.contains(providerID) ? ProviderLaunchStore.shared.selected[providerID] : nil
         // A provider that reports no identity can only be matched when one account is linked.
         let reportsIdentity = !(global.account?.email ?? "").isEmpty
         let currentCLI = futureDefault != nil ? futureDefault == account.id :
