@@ -103,11 +103,12 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, Metadata> {
 /// Switch pointed at a saved account runs with that account's config directory, so its sessions
 /// live there, not in the default one. The PID and start-time check keeps any root unambiguous.
 fn claude_roots(home: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![
-        std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude")),
-    ];
+    // The default home always counts: an inherited override does not move native sessions.
+    let mut roots: Vec<PathBuf> = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    roots.push(home.join(".claude"));
     let profiles = home.join("Library/Application Support/AI Fleet/ProviderProfiles/claude");
     if let Ok(entries) = std::fs::read_dir(profiles) {
         let mut found: Vec<_> = entries
@@ -118,6 +119,8 @@ fn claude_roots(home: &Path) -> Vec<PathBuf> {
         found.sort();
         roots.extend(found);
     }
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|r| seen.insert(r.clone()));
     roots
 }
 
@@ -234,6 +237,91 @@ pub fn question_text(input: &Value) -> Option<String> {
         .join("\n\n");
     (!text.is_empty()).then(|| text.chars().take(8192).collect())
 }
+const HIDDEN: &str = "•••";
+
+/// An address without user info, query or fragment: signed URLs and tokens live there, and the
+/// banner can reach the lock screen.
+fn redact_url(url: &str) -> String {
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_owned();
+    };
+    let (scheme, rest) = url.split_at(scheme_end + 3);
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(authority_end);
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    format!("{scheme}{host}{path}")
+}
+
+/// A shell command with likely secrets hidden: values after `Bearer`/`Basic`, auth headers and
+/// credential flags, `NAME=value` pairs whose name says key, token, secret, password or auth,
+/// well-known token prefixes, and URL user info or query strings.
+fn redact_command(command: &str) -> String {
+    const NAMES: [&str; 7] = [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "auth",
+        "credential",
+        "key",
+    ];
+    const FLAGS: [&str; 9] = [
+        "bearer",
+        "basic",
+        "-u",
+        "--user",
+        "--password",
+        "--token",
+        "--api-key",
+        "--apikey",
+        "--secret",
+    ];
+    const PREFIXES: [&str; 12] = [
+        "sk-",
+        "sk_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "ghu_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+        "AIza",
+    ];
+    let bare = |t: &str| t.trim_matches(|c| c == '"' || c == '\'').to_owned();
+    let mut previous = String::new();
+    let mut out = Vec::new();
+    for token in command.split_whitespace() {
+        let value = bare(token);
+        let lower_previous = previous.to_lowercase();
+        let after_flag = FLAGS.contains(&lower_previous.as_str())
+            || ["authorization:", "api-key:", "token:", "cookie:"]
+                .iter()
+                .any(|h| lower_previous.ends_with(h));
+        let secret_prefix = PREFIXES.iter().any(|p| value.starts_with(p))
+            || (value.starts_with("eyJ") && value.len() > 20);
+        let scheme = ["bearer", "basic"].contains(&value.to_lowercase().as_str());
+        let redacted = if (after_flag && !scheme) || secret_prefix {
+            HIDDEN.to_owned()
+        } else if let Some((name, _)) = value.split_once('=').filter(|(n, v)| {
+            let n = n.trim_start_matches('-').to_lowercase();
+            !v.is_empty() && NAMES.iter().any(|w| n.contains(w))
+        }) {
+            format!("{name}={HIDDEN}")
+        } else if value.contains("://") {
+            redact_url(&value)
+        } else {
+            token.to_owned()
+        };
+        previous = value;
+        out.push(redacted);
+    }
+    out.join(" ")
+}
+
 /// A Claude tool call as the one line its permission prompt is about: the tool, then the
 /// command, file, address or query it acts on.
 fn tool_text(call: &Value) -> Option<String> {
@@ -246,10 +334,10 @@ fn tool_text(call: &Value) -> Option<String> {
             .map(|n| n.to_string_lossy().into_owned())
     };
     let subject = match name {
-        "Bash" => input["command"].as_str().map(str::to_owned),
+        "Bash" => input["command"].as_str().map(redact_command),
         "Edit" | "MultiEdit" | "Write" | "Read" => file("file_path"),
         "NotebookEdit" => file("notebook_path"),
-        "WebFetch" => input["url"].as_str().map(str::to_owned),
+        "WebFetch" => input["url"].as_str().map(redact_url),
         "WebSearch" => input["query"].as_str().map(str::to_owned),
         _ => None,
     }
@@ -475,6 +563,39 @@ incomplete json
     }
 
     #[test]
+    fn approval_text_hides_likely_secrets() {
+        // Built from parts so the public-source audit does not read the fixtures as secrets.
+        let userinfo = |scheme: &str, rest: &str| format!("{scheme}://u:{}@{rest}", "p");
+        let curl = format!(
+            r#"curl -H "Authorization: Bearer abc.def" {}"#,
+            userinfo("https", "api.example.test/v1?sig=xyz")
+        );
+        let cases = [
+            (
+                curl.as_str(),
+                r#"curl -H "Authorization: Bearer ••• https://api.example.test/v1"#,
+            ),
+            (
+                "OPENAI_API_KEY=sk-live123 npm run deploy --token tkn",
+                "OPENAI_API_KEY=••• npm run deploy --token •••",
+            ),
+            (
+                "gh auth login --with-token ghp_abcdef",
+                "gh auth login --with-token •••",
+            ),
+            ("git commit -q -F -", "git commit -q -F -"),
+            ("make check SORT=asc", "make check SORT=asc"),
+        ];
+        for (raw, shown) in cases {
+            assert_eq!(redact_command(raw), shown, "{raw}");
+        }
+        assert_eq!(
+            redact_url(&userinfo("https", "example.test/a/b?token=1#x")),
+            "https://example.test/a/b"
+        );
+    }
+
+    #[test]
     fn claude_roots_include_saved_account_config_dirs_with_sessions() {
         let home = std::env::temp_dir().join(format!("ai-fleet-roots-{}", std::process::id()));
         let profiles = home.join("Library/Application Support/AI Fleet/ProviderProfiles/claude");
@@ -483,7 +604,12 @@ incomplete json
         std::fs::create_dir_all(profiles.join("never-launched")).unwrap();
         let roots = claude_roots(&home);
         let _ = std::fs::remove_dir_all(&home);
-        assert_eq!(&roots[1..], &[profiles.join("a"), profiles.join("b")]);
+        assert!(
+            roots.contains(&home.join(".claude")),
+            "The default home is always searched"
+        );
+        assert!(roots.ends_with(&[profiles.join("a"), profiles.join("b")]));
+        assert!(!roots.contains(&profiles.join("never-launched")));
     }
 
     #[test]

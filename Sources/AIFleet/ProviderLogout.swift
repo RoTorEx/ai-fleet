@@ -21,16 +21,19 @@ struct ProviderLogout {
     }
 
     enum Failure: LocalizedError {
-        case unsupported, keychain, environmentKey, unsafePath
+        case unsupported, keychain, environmentKey, unsafePath, qwenAPIKey
         var errorDescription: String? {
             switch self {
             case .unsupported: return "This provider's local sign-out is unsupported."
             case .keychain: return "Could not remove Claude login from Keychain. Check Keychain access and retry."
             case .environmentKey: return "Remove KIMI_API_KEY from the app environment and restart before signing out."
             case .unsafePath: return "Sign-out cannot modify a redirected credential path. Use the provider's native account settings."
+            case .qwenAPIKey: return ProviderLogout.qwenAPIKeyMessage
             }
         }
     }
+
+    static let qwenAPIKeyMessage = "Qwen Code uses an API key from its settings. Change or remove it with /auth in Qwen Code."
 
     func signOut(_ providerID: String) throws {
         // Antigravity's sign-in is a Keychain item its CLI owns; Fleet removes nothing there.
@@ -39,6 +42,10 @@ struct ProviderLogout {
             throw Failure.unsupported
         }
         if providerID == "kimi", !(environment["KIMI_API_KEY"] ?? "").isEmpty { throw Failure.environmentKey }
+        // Deleting OAuth files would leave the API key working and remove a dormant subscription login.
+        if providerID == "qwen", QwenAuthReader.usesAPIKey(directory: home.appendingPathComponent(".qwen")) {
+            throw Failure.qwenAPIKey
+        }
         let kimiSlot = ".kimi-code/" + KimiCodeEnvironment(root: home.appendingPathComponent(".kimi-code")).credentialFile
         let files = providerID == "claude" ? [".claude/.credentials.json"]
             : providerID == "kimi" ? Array(Set(provider.credentialPaths + [kimiSlot])) : provider.credentialPaths

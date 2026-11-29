@@ -194,8 +194,7 @@ enum ProviderTerminalLaunch {
                 throw Failure.invalidProfile
             }
         case "qwen":
-            let files = QwenAuthReader.credentialFiles.map { directory.appendingPathComponent($0) }
-            guard QwenAuthReader.read(urls: files) == .signedIn else { throw Failure.invalidProfile }
+            guard QwenAuthReader.read(directory: directory) == .signedIn else { throw Failure.invalidProfile }
         case "gemini":
             let login = GeminiLoginSnapshot.read(home: directory.deletingLastPathComponent())
             guard login.supported, login.auth == .signedIn || login.canRefresh,
@@ -425,7 +424,7 @@ final class ProviderLaunchStore: ObservableObject {
             try ProviderTerminalLaunch.prepare(profile, home: home)
             guard ["claude", "kimi"].contains(providerID) else {
                 message = providerID == "qwen"
-                    ? "Select Switch, start qwen in your terminal and use /auth to connect your Qwen account or API provider."
+                    ? "Start qwen in your terminal and use /auth to connect your Qwen account or API provider."
                     : "Complete native sign-in on the first \(providerID) launch after Switch. Existing sessions and their logins are unchanged."
                 return
             }
@@ -525,6 +524,9 @@ final class ProviderLaunchStore: ObservableObject {
                                 return "Native sign-out did not complete. Credentials were not removed by AI Fleet."
                             }
                         } else {
+                            if providerID == "qwen", QwenAuthReader.usesAPIKey(directory: directory) {
+                                return ProviderLogout.qwenAPIKeyMessage
+                            }
                             let names = providerID == "gemini" ? ["oauth_creds.json"] : QwenAuthReader.credentialFiles
                             for name in names { try CodexTerminalLaunch.checkPath(directory.appendingPathComponent(name)) }
                             for name in names {

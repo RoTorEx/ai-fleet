@@ -200,12 +200,17 @@ banner shows the request and the first reply line, an open one shows it all.
 Markdown marks are dropped and whitespace collapsed.
 A waiting state is read from the pane but its text from the transcript, which
 Claude Code can write a moment later. An approval or question that has no text
-yet waits up to 9 seconds for it instead of sounding as a blank banner; it fires
-as soon as the text arrives, fires anyway at the limit, and is dropped if the
-session moves on meanwhile. Done never waits. Claude sessions started through
+yet waits up to 9 seconds for it instead of sounding as a blank banner. Only a
+fresh pane sample decides: the alert fires once the session still shows the
+request with its text, or still shows it at the limit; Unknown samples keep it
+waiting; it is dropped once the session shows it moved on. Done and blockers
+never wait. Approval text hides likely secrets: Bash values after `Bearer` or
+`Basic`, auth headers and credential flags, `NAME=value` pairs whose name says
+key, token, secret, password or auth, well-known token prefixes, and URL user
+info and query strings; WebFetch shows the address without its query. Claude sessions started through
 Switch register in their saved account's config directory
 (`ProviderProfiles/claude/<id>/sessions`), so Fleet looks there as well as in
-the default one to find their transcript.
+`~/.claude` (and an inherited `CLAUDE_CONFIG_DIR`) to find their transcript.
 
 The place is the last paragraph, out of the header because a click already
 opens the exact pane: `Personal AI — tab 8`. It names the window only when the
@@ -245,11 +250,13 @@ Spaces on app activation, and moves the pointer into the window when it is
 outside, so the window's display takes keyboard and mouse input. Activation alone
 cannot change Spaces with that setting off, so Fleet fronts the window through
 the private SkyLight call window switchers use; if a future macOS removes it, the
-pane is still selected and only the Space change is lost. The pane counts as
-selected once it is current in its own window, even while another iTerm2 window
-on the current Space keeps focus; requiring it to be iTerm2's key window made a
-click from another window fail before the window could be fronted. A row click
-in the Agents panel never changes Spaces.
+pane is still selected and only the Space change is lost. For a notification
+click the pane counts as selected once it is current in its own window, even
+while another iTerm2 window keeps focus; requiring iTerm2's key window made a
+click from another window fail before the window could be fronted. The window is
+looked up by its exact number, and the pointer moves only after the window came
+forward. A row click in the Agents panel never changes Spaces, so it still
+requires the pane to be in iTerm2's front window.
 If the session has ended or the pane cannot be verified, Fleet opens Agents with
 the reason. A successful click never shows Fleet's own menu. macOS activates the
 app to deliver a click, and that activation also arrives as a relaunch, which

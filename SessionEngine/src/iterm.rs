@@ -80,9 +80,18 @@ pub fn observe(panes: &[Pane]) -> Result<Observed> {
     call(c"observe", &panes)
 }
 
-/// Selects the pane and returns its window number (the macOS CGWindowID).
-pub fn jump(pane: &Pane) -> Result<u32> {
-    match call::<u32>(c"jump", pane)? {
+/// Selects the pane and returns its window number (the macOS CGWindowID). With `background`
+/// the pane only has to be current in its own window: the caller fronts that window itself.
+/// Otherwise it must also be iTerm2's current window, so a jump never reports success while the
+/// window stays behind another one.
+pub fn jump(pane: &Pane, background: bool) -> Result<u32> {
+    #[derive(Serialize)]
+    struct Input<'a> {
+        #[serde(flatten)]
+        pane: &'a Pane,
+        background: bool,
+    }
+    match call::<u32>(c"jump", &Input { pane, background })? {
         0 => bail!("Selected pane could not be confirmed"),
         window => Ok(window),
     }

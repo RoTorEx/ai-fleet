@@ -151,13 +151,24 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         _ = await poller.status(key: "work", now: start.addingTimeInterval(1560), manualRequestID: UUID(), fetch: ok)
         count = await counts.value
         XCTAssertEqual(count, 5, "Manual refresh is not slowed")
-        // The period survives a restart and ends two hours after the 429.
+        // The period survives a restart: a fresh poller still waits 15 minutes after its own check.
         let restarted = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
-        let after = start.addingTimeInterval(300 + QuotaRequestPoller.cautionPeriod)
-        _ = await restarted.status(key: "work", now: after, fetch: ok)
-        _ = await restarted.status(key: "work", now: after.addingTimeInterval(300), fetch: ok)
+        _ = await restarted.status(key: "work", now: start.addingTimeInterval(2459), fetch: ok)
         count = await counts.value
-        XCTAssertEqual(count, 7, "After the period checks return to every 5 minutes")
+        XCTAssertEqual(count, 5, "The manual reading at 1560 is reused for 15 minutes after the restart")
+        _ = await restarted.status(key: "work", now: start.addingTimeInterval(2460), fetch: ok)
+        _ = await restarted.status(key: "work", now: start.addingTimeInterval(2760), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 6, "A check made after the restart still sets the 15-minute pace")
+        // Near the end the wait shrinks to the period's end, then checks return to every 5 minutes.
+        let periodEnd = start.addingTimeInterval(300 + QuotaRequestPoller.cautionPeriod)
+        _ = await restarted.status(key: "work", now: periodEnd.addingTimeInterval(-60), fetch: ok)
+        _ = await restarted.status(key: "work", now: periodEnd.addingTimeInterval(240), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 8, "A check one minute before the end allows the next at the normal 5 minutes")
+        _ = await restarted.status(key: "work", now: periodEnd.addingTimeInterval(540), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 9, "After the period checks return to every 5 minutes")
     }
 
     func testBackoffDoublesSurvivesRestartAndHonorsLongServerDelay() async throws {

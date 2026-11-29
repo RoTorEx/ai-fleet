@@ -94,9 +94,13 @@ struct AgentNotificationTracker {
 
 /// A waiting state is read from the pane, its text from the transcript, which Claude Code can
 /// write a moment later. An approval or question with no text yet waits up to `limit` for it
-/// instead of sounding as an empty banner; it is dropped if the session moves on meanwhile.
+/// instead of sounding as an empty banner. Only a fresh pane sample decides: a held alert fires
+/// when its session still shows the request (with text, or at the limit), survives unreadable
+/// samples, and is dropped once the session shows it moved on.
 struct AgentAlertHold {
     static let limit: TimeInterval = 9
+    private static let held: Set<AgentNotificationReason> = [.approval, .question]
+    private static let movedOn: Set<String> = ["Working", "Opened", "New reply", "Approval", "Question", "Blocked", "Idle"]
     private var held: [String: (reason: AgentNotificationReason, since: Date)] = [:]
 
     mutating func release(_ fired: [(AgentSession, AgentNotificationReason)], in sessions: [AgentSession],
@@ -104,17 +108,21 @@ struct AgentAlertHold {
         var ready: [(AgentSession, AgentNotificationReason)] = []
         let firing = Set(fired.map(\.0.id))
         for (id, hold) in held where !firing.contains(id) {
-            guard let live = sessions.first(where: { $0.id == id }), live.state == hold.reason.rawValue else {
-                held.removeValue(forKey: id); continue
-            }
-            if Self.hasText(live, hold.reason) || now.timeIntervalSince(hold.since) >= Self.limit {
+            guard let live = sessions.first(where: { $0.id == id }) else { held.removeValue(forKey: id); continue }
+            // A snapshot without a pane sample repeats old state and cannot release or drop anything.
+            guard let state = live.activityState else { continue }
+            if state == hold.reason.rawValue {
+                if Self.hasText(live, hold.reason) || now.timeIntervalSince(hold.since) >= Self.limit {
+                    held.removeValue(forKey: id)
+                    ready.append((live, hold.reason))
+                }
+            } else if Self.movedOn.contains(state) {
                 held.removeValue(forKey: id)
-                ready.append((live, hold.reason))
             }
         }
         for (session, reason) in fired {
             held.removeValue(forKey: session.id)
-            if reason.needsYou && !Self.hasText(session, reason) {
+            if Self.held.contains(reason) && !Self.hasText(session, reason) {
                 held[session.id] = (reason, now)
             } else {
                 ready.append((session, reason))
@@ -397,13 +405,15 @@ final class AgentSessionsService: ObservableObject {
         notificationJump = (sessionID, completion)
         jumpError = nil
         if transport != nil, !isStale, sessions.contains(where: { $0.id == sessionID && $0.location != nil }) {
-            sendJump(to: sessionID)
+            sendJump(to: sessionID, background: true)
         } else {
             startObservation()
         }
     }
 
-    private func sendJump(to sessionID: String) {
+    /// `background`: a notification click fronts the window itself (WindowReveal), so the pane
+    /// only has to be selected in its own window. A panel click needs it in iTerm's front window.
+    private func sendJump(to sessionID: String, background: Bool = false) {
         selectedID = sessionID
         jumpError = nil
         do {
@@ -412,7 +422,7 @@ final class AgentSessionsService: ObservableObject {
             pendingJump = nextID
             jumpingID = sessionID
             jumpStarted = Date()
-            try transport?.send(["requestId": nextID, "command": "jump", "sessionId": sessionID])
+            try transport?.send(["requestId": nextID, "command": "jump", "sessionId": sessionID, "background": background])
         } catch {
             finishJump(error: error.localizedDescription)
         }
@@ -470,7 +480,7 @@ final class AgentSessionsService: ObservableObject {
                 if late || reply.error != nil {
                     finishJump(error: reply.error ?? "Session scan took too long. Try opening the notification again.")
                 } else if reply.sessions?.contains(where: { $0.id == target && $0.location != nil }) == true {
-                    sendJump(to: target)
+                    sendJump(to: target, background: true)
                 } else {
                     finishJump(error: "This session has ended or its iTerm2 pane could not be found.")
                 }

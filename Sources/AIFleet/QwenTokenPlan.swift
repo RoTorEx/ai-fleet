@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Qwen Code on an Alibaba Model Studio Token Plan key. The plan's monthly quota is not exposed
@@ -7,18 +8,53 @@ enum QwenTokenPlan {
     static let missingCLI = "Install Bailian CLI (bl) for limits"
     static let signInRequired = "Run bl auth login --console for limits"
 
-    /// True when the selected API-key provider in Qwen Code's settings calls a Token Plan endpoint.
+    /// True when the route Qwen Code uses calls a Token Plan endpoint: the provider entry whose
+    /// id is the selected model and, when settings pin one, whose base URL is `model.baseUrl`
+    /// (Qwen's picker tells same-named models on different endpoints apart that way).
     static func isTokenPlan(settings data: Data) -> Bool {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
-        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return false }
-        let providers = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
-        let model = (root["model"] as? [String: Any])?["name"] as? String
-        let selected = providers.first { $0["id"] as? String == model }.map { [$0] } ?? providers
-        return selected.contains {
-            guard let host = ($0["baseUrl"] as? String).flatMap({ URL(string: $0)?.host?.lowercased() }) else { return false }
-            return host.hasPrefix("token-plan.") && host.hasSuffix(".aliyuncs.com")
+        guard let route = selectedRoute(settings: data) else { return false }
+        return isPlanHost(route["baseUrl"] as? String)
+    }
+
+    /// Models whose every configured route is a Token Plan endpoint. Nil when no settings
+    /// resolve; a model also reachable through another endpoint is left out, since the usage
+    /// journal records the model but not the endpoint.
+    static func planModels(settings data: Data) -> Set<String>? {
+        guard let (_, entries) = providerEntries(settings: data) else { return nil }
+        var plan = Set<String>(), other = Set<String>()
+        for entry in entries {
+            guard let id = entry["id"] as? String else { continue }
+            if isPlanHost(entry["baseUrl"] as? String) { plan.insert(id) } else { other.insert(id) }
         }
+        return plan.subtracting(other)
+    }
+
+    private static func providerEntries(settings data: Data) -> (root: [String: Any], entries: [[String: Any]])? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
+        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return nil }
+        return (root, (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? [])
+    }
+
+    private static func selectedRoute(settings data: Data) -> [String: Any]? {
+        guard let (root, entries) = providerEntries(settings: data) else { return nil }
+        let model = root["model"] as? [String: Any]
+        guard let name = model?["name"] as? String else { return nil }
+        let pinned = (model?["baseUrl"] as? String).map(normalized)
+        return entries.first { entry in
+            entry["id"] as? String == name && (pinned == nil || (entry["baseUrl"] as? String).map(normalized) == pinned)
+        }
+    }
+
+    private static func normalized(_ url: String) -> String {
+        var text = url.trimmingCharacters(in: .whitespaces).lowercased()
+        while text.hasSuffix("/") { text.removeLast() }
+        return text
+    }
+
+    private static func isPlanHost(_ url: String?) -> Bool {
+        guard let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }) else { return false }
+        return host.hasPrefix("token-plan.") && host.hasSuffix(".aliyuncs.com")
     }
 
     /// `bl` is a Node script started through `/usr/bin/env node`, and an app opened from Finder
@@ -46,20 +82,38 @@ enum QwenTokenPlan {
         return ProviderInstallDetector.executableURL(named: ["node"])
     }
 
-    static func check(manualRequestID: UUID? = nil) async -> ProviderStatus {
+    static func check(settings: Data? = nil, manualRequestID: UUID? = nil) async -> ProviderStatus {
+        let models = settings.flatMap(planModels(settings:))
         guard let command = command(bl: ProviderInstallDetector.executableURL(named: ["bl", "bailian"]),
                                     node: nodeExecutable(for:)) else {
             return status(missingCLI, reason: .cliMissing)
         }
-        return await QuotaRequestPoller.qwen.status(key: "token-plan", manualRequestID: manualRequestID) {
+        return await QuotaRequestPoller.qwen.status(key: requestKey(), manualRequestID: manualRequestID) {
             let result = await Task.detached(priority: .utility) {
-                LocalCommandReader.read(executableURL: command.executable, arguments: command.arguments, timeout: 30)
+                LocalCommandReader.read(executableURL: command.executable, arguments: command.arguments, timeout: 30,
+                                        environment: environment())
             }.value
             guard let result else { return QuotaFetchResult(status: status("Signed in · quota unavailable", reason: .network)) }
-            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode, tokensSince: { start in
-                localTokens(since: start)
+            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode, tokensSince: models.map { models in
+                { start in localTokens(since: start, models: models) }
             }))
         }
+    }
+
+    /// The reading belongs to the Bailian console login, not to the Qwen key, so reuse is scoped
+    /// to that login's site and workspace: signing the CLI in elsewhere never shows the old quota.
+    /// Only a hash of the site and workspace is kept as the key.
+    static func requestKey(config: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".bailian/config.json")) -> String {
+        let root = (try? Data(contentsOf: config)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let scope = [root?["console_site"], root?["workspace_id"]].map { $0 as? String ?? "" }.joined(separator: "\n")
+        let digest = SHA256.hash(data: Data(scope.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "token-plan:\(digest)"
+    }
+
+    /// The inherited environment plus `NO_UPDATE_NOTIFIER=1`: without it every quota read also
+    /// checks for, and may install, a Bailian CLI update. PATH is passed through unchanged.
+    static func environment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        base.merging(["NO_UPDATE_NOTIFIER": "1"]) { _, new in new }
     }
 
     static func status(_ detail: String, reason: ProviderStatus.QuotaFailure) -> ProviderStatus {
@@ -81,9 +135,9 @@ enum QwenTokenPlan {
     /// shorter month adds at most three days of the previous cycle.
     static func cycleStart(reset: Date) -> Date { reset.addingTimeInterval(-31 * 24 * 60 * 60) }
 
-    /// Tokens Qwen Code recorded for API-key requests since `start`, from its monthly usage
-    /// journals (`~/.qwen/usage/token-usage-YYYY-MM.jsonl`).
-    static func localTokens(since start: Date,
+    /// Tokens Qwen Code recorded for API-key requests to Token Plan models since `start`, from
+    /// its monthly usage journals (`~/.qwen/usage/token-usage-YYYY-MM.jsonl`).
+    static func localTokens(since start: Date, models: Set<String>,
                             directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen/usage")) -> Int {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let parser = ISO8601DateFormatter()
@@ -94,6 +148,7 @@ enum QwenTokenPlan {
             for line in text.split(whereSeparator: \.isNewline) {
                 guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                       record["authType"] as? String != "qwen-oauth",
+                      let model = record["model"] as? String, models.contains(model),
                       let stamp = record["timestamp"] as? String,
                       let time = parser.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp), time >= start,
                       let tokens = (record["totalTokens"] as? NSNumber)?.intValue, tokens > 0 else { continue }
@@ -109,6 +164,8 @@ enum QwenTokenPlan {
     static func decode(_ data: Data, exitCode: Int32, now: Date = Date(),
                        tokensSince: ((Date) -> Int)? = nil) -> ProviderStatus {
         let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        // Newer CLI versions print the error object to stderr, leaving stdout empty.
+        if exitCode == 3 && root?["error"] == nil { return status(signInRequired, reason: .credentialsUnavailable) }
         if let error = root?["error"] as? [String: Any] {
             let message = (error["message"] as? String ?? "").lowercased()
             if exitCode == 3 || error["code"] as? Int == 3 || message.contains("token") && message.contains("found") {

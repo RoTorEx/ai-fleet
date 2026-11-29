@@ -16,18 +16,23 @@ enum ClaudeTokenRefresh {
     static let interactiveLineLimit = 4000
     /// One attempt per account at a time: a failed renewal waits for the next quota cycle.
     static let retryInterval: TimeInterval = 5 * 60
+    /// Room for a longer token pair when checking that the renewed item still fits one line.
+    static let growthAllowance = 1024
+    static let deadTokensKey = "claude.tokenRefresh.rejected"
 
-    /// Where Claude Code keeps this profile's credentials.
+    /// Where Claude Code keeps this profile's credentials: the store the quota reader used.
     struct Store {
         let directory: URL
         let keychainService: String?
 
-        static func of(_ profile: ClaudeProfile) -> Store {
+        static func of(_ profile: ClaudeProfile, source: ClaudeQuotaCredential.Resolution.Source?) -> Store? {
             let home = FileManager.default.homeDirectoryForCurrentUser
             let directory = profile.configDirectory.map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".claude")
-            let file = directory.appendingPathComponent(".credentials.json")
-            return Store(directory: directory,
-                         keychainService: FileManager.default.fileExists(atPath: file.path) ? nil : profile.keychainService)
+            switch source {
+            case .file: return Store(directory: directory, keychainService: nil)
+            case .keychain: return Store(directory: directory, keychainService: profile.keychainService)
+            case nil: return nil
+            }
         }
 
         var file: URL { directory.appendingPathComponent(".credentials.json") }
@@ -38,32 +43,54 @@ enum ClaudeTokenRefresh {
 
     private actor Attempts {
         var last: [String: Date] = [:]
-        var dead: Set<SHA256.Digest> = []
+        var running: [UUID: Task<Outcome, Never>] = [:]
 
-        func begin(_ key: String, refreshToken: String, now: Date) -> Bool {
-            if dead.contains(SHA256.hash(data: Data(refreshToken.utf8))) { return false }
+        func begin(_ key: String, now: Date) -> Bool {
             if let previous = last[key], now.timeIntervalSince(previous) < ClaudeTokenRefresh.retryInterval { return false }
             last[key] = now
             return true
         }
 
-        func reject(_ refreshToken: String) { dead.insert(SHA256.hash(data: Data(refreshToken.utf8))) }
+        func track(_ id: UUID, _ task: Task<Outcome, Never>) { running[id] = task }
+        func finish(_ id: UUID) { running.removeValue(forKey: id) }
+        func all() -> [Task<Outcome, Never>] { Array(running.values) }
     }
 
     private static let attempts = Attempts()
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
 
-    static func refresh(_ profile: ClaudeProfile, now: Date = Date()) async -> Outcome {
-        let store = Store.of(profile)
-        guard let raw = read(store), let oauth = oauthObject(raw), let refreshToken = oauth["refreshToken"] as? String,
-              !refreshToken.isEmpty, let accessToken = oauth["accessToken"] as? String else { return .failed }
+    /// Renews the expired token in `source`. The exchange runs detached: once Claude has accepted
+    /// a refresh token, cancelling the caller must not drop the replacement before it is saved.
+    static func refresh(_ profile: ClaudeProfile, source: ClaudeQuotaCredential.Resolution.Source?,
+                        defaults: UserDefaults = .standard, now: Date = Date()) async -> Outcome {
+        guard let store = Store.of(profile, source: source) else { return .failed }
+        guard await attempts.begin(store.directory.path + "\n" + (store.keychainService ?? "file"), now: now) else { return .busy }
+        let id = UUID()
+        let task = Task.detached(priority: .utility) { await perform(store, defaults: defaults, now: now) }
+        await attempts.track(id, task)
+        let outcome = await task.value
+        await attempts.finish(id)
+        return outcome
+    }
+
+    /// Account sign-in and sign-out wait for any exchange already submitted.
+    static func waitForRunning() async {
+        for task in await attempts.all() { _ = await task.value }
+    }
+
+    private static func perform(_ store: Store, defaults: UserDefaults, now: Date) async -> Outcome {
+        guard let raw = read(store), let oauth = oauthObject(raw), oauth["refreshToken"] as? String != nil,
+              let accessToken = oauth["accessToken"] as? String else { return .failed }
         guard isExpired(oauth, now: now) else { return .notNeeded }
-        guard await attempts.begin(store.directory.path, refreshToken: refreshToken, now: now) else { return .busy }
-        guard let release = acquireLock(store) else { return .busy }
-        defer { release() }
+        // Everything that could stop the save is checked before a refresh token is spent.
+        guard canWrite(raw, to: store) else { return .failed }
+        guard let lease = Lease(store) else { return .busy }
+        defer { lease.release() }
         // Another process may have renewed it while Fleet waited for the lock.
-        guard let current = read(store), let currentOAuth = oauthObject(current) else { return .failed }
+        guard let current = read(store), let currentOAuth = oauthObject(current),
+              let submitted = currentOAuth["refreshToken"] as? String, !submitted.isEmpty else { return .failed }
         if currentOAuth["accessToken"] as? String != accessToken || !isExpired(currentOAuth, now: now) { return .notNeeded }
+        if isDead(submitted, defaults: defaults) { return .rejected }
 
         var request = URLRequest(url: tokenURL)
         request.httpMethod = "POST"
@@ -74,14 +101,42 @@ enum ClaudeTokenRefresh {
               let http = response as? HTTPURLResponse else { return .failed }
         guard http.statusCode == 200 else {
             if isRejection(status: http.statusCode, data: data) {
-                await attempts.reject(refreshToken)
+                markDead(submitted, defaults: defaults)
                 return .rejected
             }
             return .failed
         }
-        guard let updated = updatedCredentials(current, response: data, now: Date()), write(updated, to: store),
-              let saved = read(store), saved == updated else { return .failed }
+        // Save only while Fleet still holds the lock and the item still carries the exchanged
+        // token; the reply merges into the latest record so fields written meanwhile survive.
+        guard lease.isOwned(), let latest = read(store), oauthObject(latest)?["refreshToken"] as? String == submitted,
+              let updated = updatedCredentials(latest, response: data, now: Date()),
+              write(updated, to: store), read(store) == updated else { return .failed }
         return .refreshed
+    }
+
+    static func canWrite(_ raw: Data, to store: Store) -> Bool {
+        guard let service = store.keychainService else {
+            var info = stat()
+            return lstat(store.file.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+                && FileManager.default.isWritableFile(atPath: store.file.path)
+                && FileManager.default.isWritableFile(atPath: store.directory.path)
+        }
+        guard let account = keychainAccount(service) else { return false }
+        return keychainCommand(account: account, service: service, secret: raw + Data(count: growthAllowance)) != nil
+    }
+
+    static func fingerprint(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Rejected refresh tokens are remembered across restarts by fingerprint only.
+    static func isDead(_ token: String, defaults: UserDefaults) -> Bool {
+        (defaults.stringArray(forKey: deadTokensKey) ?? []).contains(fingerprint(token))
+    }
+
+    static func markDead(_ token: String, defaults: UserDefaults) {
+        let list = (defaults.stringArray(forKey: deadTokensKey) ?? []).filter { $0 != fingerprint(token) }
+        defaults.set(Array((list + [fingerprint(token)]).suffix(32)), forKey: deadTokensKey)
     }
 
     static func isExpired(_ oauth: [String: Any], now: Date) -> Bool {
@@ -151,7 +206,7 @@ enum ClaudeTokenRefresh {
         return data
     }
 
-    private static func keychainAccount(_ service: String) -> String? {
+    static func keychainAccount(_ service: String) -> String? {
         guard let result = LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/usr/bin/security"),
                                                    arguments: ["find-generic-password", "-s", service]),
               result.exitCode == 0, let text = String(data: result.data, encoding: .utf8) else { return nil }
@@ -163,8 +218,11 @@ enum ClaudeTokenRefresh {
         return nil
     }
 
+    /// Updates an existing item only: a login removed meanwhile is never recreated.
     private static func write(_ data: Data, to store: Store) -> Bool {
         guard let service = store.keychainService else {
+            var info = stat()
+            guard lstat(store.file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
             do {
                 try CodexTerminalLaunch.atomicWrite(data, to: store.file, mode: 0o600)
                 return true
@@ -191,18 +249,58 @@ enum ClaudeTokenRefresh {
         return process.terminationStatus == 0
     }
 
-    /// Claude Code's locks are directories (proper-lockfile). Fleet never takes over a held
-    /// lock, even a stale one: Claude Code recovers stale locks itself.
-    static func acquireLock(_ store: Store) -> (() -> Void)? {
-        let manager = FileManager.default
-        guard (try? manager.createDirectory(at: store.lock, withIntermediateDirectories: false)) != nil else { return nil }
-        guard (try? manager.createDirectory(at: store.legacyLock, withIntermediateDirectories: false)) != nil else {
-            try? manager.removeItem(at: store.lock)
-            return nil
+    /// Claude Code's refresh locks are proper-lockfile directories: held while their mtime is
+    /// refreshed every few seconds, stale after 60 s. Fleet takes both, keeps them fresh while it
+    /// works, never takes over a held one, and removes them only while they are still its own.
+    final class Lease {
+        static let heartbeat: TimeInterval = 5
+        private let paths: [URL]
+        private var stamp = Date()
+        private let queue = DispatchQueue(label: "ai-fleet.claude-refresh-lease")
+        private var timer: DispatchSourceTimer?
+
+        init?(_ store: Store) {
+            let manager = FileManager.default
+            guard (try? manager.createDirectory(at: store.lock, withIntermediateDirectories: false)) != nil else { return nil }
+            guard (try? manager.createDirectory(at: store.legacyLock, withIntermediateDirectories: false)) != nil else {
+                try? manager.removeItem(at: store.lock)
+                return nil
+            }
+            paths = [store.lock, store.legacyLock]
+            touch()
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + Self.heartbeat, repeating: Self.heartbeat)
+            timer.setEventHandler { [weak self] in self?.touch() }
+            timer.resume()
+            self.timer = timer
         }
-        return {
-            try? manager.removeItem(at: store.legacyLock)
-            try? manager.removeItem(at: store.lock)
+
+        private func touch() {
+            let now = Date()
+            guard owned(at: stamp) else { return }
+            for path in paths { try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: path.path) }
+            stamp = now
+        }
+
+        private func owned(at stamp: Date) -> Bool {
+            paths.allSatisfy { path in
+                guard let date = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.modificationDate] as? Date else {
+                    return false
+                }
+                return abs(date.timeIntervalSince(stamp)) < 1
+            }
+        }
+
+        /// False once another process reclaimed either lock (after a sleep, for example).
+        func isOwned() -> Bool { queue.sync { owned(at: stamp) } }
+
+        func release() {
+            queue.sync {
+                timer?.cancel()
+                timer = nil
+                guard owned(at: stamp) else { return }
+                for path in paths.reversed() { try? FileManager.default.removeItem(at: path) }
+            }
         }
     }
 

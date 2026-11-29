@@ -178,8 +178,8 @@ pub fn validate(selected: &Session) -> Result<&Pane> {
     Ok(pane)
 }
 
-pub fn jump(selected: &Session) -> Result<u32> {
-    iterm::jump(validate(selected)?)
+pub fn jump(selected: &Session, background: bool) -> Result<u32> {
+    iterm::jump(validate(selected)?, background)
 }
 
 pub(crate) fn valid_identity(selected: &Session, pane: &Pane, table: &[Process]) -> bool {

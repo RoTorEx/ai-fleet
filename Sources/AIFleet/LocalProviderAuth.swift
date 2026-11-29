@@ -215,6 +215,13 @@ enum QwenAuthReader {
         return read(urls: credentialFiles.map { directory.appendingPathComponent($0) }, now: now)
     }
 
+    /// True when Qwen Code's settings in `directory` select an API-key provider. Its key lives
+    /// in those settings, which only Qwen's own `/auth` should change.
+    static func usesAPIKey(directory: URL) -> Bool {
+        guard let settings = try? Data(contentsOf: directory.appendingPathComponent("settings.json")) else { return false }
+        return decodeSettings(settings) != nil
+    }
+
     /// nil when settings select qwen.ai OAuth (or nothing), leaving the decision to the token files.
     static func decodeSettings(_ data: Data, dotenv: String = "") -> LocalProviderAuth? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }

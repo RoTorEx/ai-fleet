@@ -144,9 +144,10 @@ final class AgentSessionsTests: XCTestCase {
     }
 
     func testEmptyApprovalWaitsBrieflyForItsTextInsteadOfSoundingBlank() throws {
-        func session(_ state: String, answer: String? = nil) throws -> AgentSession {
+        func session(_ state: String, answer: String? = nil, sampled: Bool = true) throws -> AgentSession {
             let answerField = answer.map { #","answer":"\#($0)""# } ?? ""
-            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","explanation":"","location":null\#(answerField)}"#
+            let activity = sampled ? #","activityState":"\#(state)""# : ""
+            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","explanation":"","location":null\#(answerField)\#(activity)}"#
             return try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))
         }
         let start = Date(timeIntervalSince1970: 1000)
@@ -165,9 +166,23 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
         let moved = try session("Working")
         XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(10)).isEmpty, "Answered meanwhile: no banner")
+        XCTAssertTrue(hold.release([], in: [blank], now: start.addingTimeInterval(11)).isEmpty, "And it stays dropped")
+
+        // Unreadable samples prove nothing; the request then returns with its text.
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        XCTAssertTrue(hold.release([], in: [try session("Unknown")], now: start.addingTimeInterval(4)).isEmpty)
+        XCTAssertEqual(hold.release([], in: [filled], now: start.addingTimeInterval(8)).count, 1, "Unknown kept the hold")
+
+        // A cached snapshot past the limit waits for a fresh sample before firing.
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        let cached = try session("Approval", sampled: false)
+        XCTAssertTrue(hold.release([], in: [cached], now: start.addingTimeInterval(20)).isEmpty)
+        XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(21)).isEmpty, "The fresh sample shows it was answered")
 
         let done = try session("New reply")
         XCTAssertEqual(hold.release([(done, .replyReady)], in: [done], now: start).count, 1, "A finished reply never waits")
+        let blocked = try session("Blocked")
+        XCTAssertEqual(hold.release([(blocked, .blocked)], in: [blocked], now: start).count, 1, "Nor does a blocker")
     }
 
     func testAlertStaysUntilItsSessionIsOpenedMovesOnOrEnds() throws {

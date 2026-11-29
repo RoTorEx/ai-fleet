@@ -27,6 +27,9 @@ struct Request {
     #[serde(default)]
     force: bool,
     session_id: Option<String>,
+    /// A notification click fronts the window itself; the pane need not be in the key window.
+    #[serde(default)]
+    background: bool,
 }
 
 fn emit(output: &Mutex<std::io::Stdout>, request_id: u64, mut value: Value) {
@@ -361,7 +364,7 @@ fn main() {
                     .cloned();
                 let result = selected
                     .ok_or_else(|| anyhow::anyhow!("Session exited; refresh Agents"))
-                    .and_then(|s| model::jump(&s));
+                    .and_then(|s| model::jump(&s, request.background));
                 emit(
                     &output,
                     request.request_id,
