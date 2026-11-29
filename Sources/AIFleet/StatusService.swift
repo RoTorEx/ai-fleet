@@ -25,13 +25,15 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     @Published private(set) var isManualRefresh = false
     @Published private(set) var isMonitoring = false
     private var refreshID: UUID?
+    private var pendingManualRequestID: UUID?
     @Published var notificationStatusText = "Checking"
     @Published var notificationsEnabled = false
 
     private var timer: Timer?
     private var task: Task<Void, Never>?
     private let session: URLSession
-    private let codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
+    private let codexQuotaPoller: QuotaRequestPoller
+    private let kimiQuotaPoller: QuotaRequestPoller
     private var kimiProfiles: [String: (endpoint: URL, tokenDigest: SHA256.Digest, identity: ProviderAccountIdentity)] = [:]
     private let connectionCheck: ((ProviderConnection) async -> ProviderStatus)?
     private let accountSignOutAlerts: AccountSignOutAlerts?
@@ -74,6 +76,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private override init() {
         session = URLSession(configuration: .ephemeral)
         connectionCheck = nil
+        codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
+        kimiQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.kimi, reuseInterval: 0)
         accountSignOutAlerts = AccountSignOutAlerts(defaults: .standard, home: FileManager.default.homeDirectoryForCurrentUser)
         super.init()
     }
@@ -81,6 +85,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     init(session: URLSession, connectionCheck: ((ProviderConnection) async -> ProviderStatus)? = nil) {
         self.session = session
         self.connectionCheck = connectionCheck
+        codexQuotaPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.codex,
+                                             reuseInterval: QuotaRequestPoller.codexReuseInterval)
+        kimiQuotaPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.kimi, reuseInterval: 0)
         accountSignOutAlerts = nil
         super.init()
     }
@@ -235,24 +242,45 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         task?.cancel()
         task = nil
         refreshID = nil
+        pendingManualRequestID = nil
         isRefreshing = false
         isManualRefresh = false
     }
 
-    func refresh(manual: Bool = false) {
+    func refreshAll() {
+        guard !isManualRefresh else { return }
+        let requestID = UUID()
+        refresh(manualRequestID: requestID)
+        if AppSettings.shared.isEnabled("codex") {
+            CodexMonitoringStore.shared.refresh(force: true, manualRequestID: requestID)
+        }
+    }
+
+    func refresh(manualRequestID: UUID? = nil) {
         guard SwitchCoordinator.shared.active.isEmpty else { return }
         guard signingOutProvider == nil, !ProviderLaunchStore.shared.busy else { return }
         if isRefreshing {
-            if manual { isManualRefresh = true }
+            if let manualRequestID, !isManualRefresh {
+                pendingManualRequestID = manualRequestID
+                isManualRefresh = true
+            }
             return
         }
         let id = UUID()
         let polledAt = Date()
         refreshID = id
-        isManualRefresh = manual
+        isManualRefresh = manualRequestID != nil
         isRefreshing = true
         task = Task { @MainActor in
-            defer { if refreshID == id { isRefreshing = false; isManualRefresh = false } }
+            defer {
+                if refreshID == id {
+                    let pending = pendingManualRequestID
+                    pendingManualRequestID = nil
+                    isRefreshing = false
+                    isManualRefresh = false
+                    if !Task.isCancelled, let pending { refresh(manualRequestID: pending) }
+                }
+            }
             guard !Task.isCancelled else { return }
             lastError = nil
             let connections = ProviderCatalog.all.filter { !$0.executableNames.isEmpty }.map { ProviderConnection.global($0.id) }
@@ -260,7 +288,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             var results: [ProviderStatus] = []
             await withTaskGroup(of: ProviderStatus.self) { group in
                 for connection in connections {
-                    group.addTask { await self.checkConnection(connection, forceClaudeAuth: manual) }
+                    group.addTask { await self.checkConnection(connection, manualRequestID: manualRequestID) }
                 }
                 for await result in group { results.append(result) }
             }
@@ -285,12 +313,12 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                                     accountID: account.id, polledAt: polledAt)
             }
             let claudeConnections = privateConnections.filter { $0.0.providerID == "claude" }
-            await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0, forceClaudeAuth: manual) }) { pair, result in
+            await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0, manualRequestID: manualRequestID) }) { pair, result in
                 applyPrivateStatus(connection: pair.0, original: pair.1, result: result)
             }
             guard !Task.isCancelled else { return }
             for (connection, original) in privateConnections where connection.providerID != "claude" {
-                let result = await checkConnection(connection)
+                let result = await checkConnection(connection, manualRequestID: manualRequestID)
                 guard !Task.isCancelled else { return }
                 applyPrivateStatus(connection: connection, original: original, result: result)
             }
@@ -415,7 +443,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         grok = results.first { $0.providerID == "grok" } ?? Self.initialStatus(for: ProviderCatalog.grok)
     }
 
-    private func checkConnection(_ connection: ProviderConnection, forceClaudeAuth: Bool = false) async -> ProviderStatus {
+    private func checkConnection(_ connection: ProviderConnection, manualRequestID: UUID? = nil) async -> ProviderStatus {
         if let connectionCheck { return await connectionCheck(connection) }
         guard let provider = ProviderCatalog.definition(for: connection.providerID) else {
             return connection.status(from: LocalProviderAuth.unknown.status(for: ProviderCatalog.claude))
@@ -424,17 +452,17 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         guard AppSettings.shared.isEnabled(provider.id) else { return connection.status(from: Self.disabledStatus(for: provider)) }
         let result: ProviderStatus
         switch provider.id {
-        case GLMCodingPlan.providerID: result = await GLMCodingPlan.check(connection)
+        case GLMCodingPlan.providerID: result = await GLMCodingPlan.check(connection, manualRequestID: manualRequestID)
         case "gemini":
             result = await GeminiQuota.check(home: connection.configDirectory.map {
                 URL(fileURLWithPath: $0).deletingLastPathComponent()
-            } ?? FileManager.default.homeDirectoryForCurrentUser)
-        case "antigravity": result = await AntigravityQuota.check()
+            } ?? FileManager.default.homeDirectoryForCurrentUser, manualRequestID: manualRequestID)
+        case "antigravity": result = await AntigravityQuota.check(manualRequestID: manualRequestID)
         case "claude":
             result = await Self.checkClaudeProfile(connection.claudeProfile, executableURL: ProviderCatalog.executableURL(for: provider),
-                                                   forceAuth: forceClaudeAuth)
-        case "codex": result = await checkCodex(connection: connection)
-        case "kimi": result = await checkKimi(connection: connection)
+                                                   manualRequestID: manualRequestID)
+        case "codex": result = await checkCodex(connection: connection, manualRequestID: manualRequestID)
+        case "kimi": result = await checkKimi(connection: connection, manualRequestID: manualRequestID)
         case "grok": result = GrokAuthReader.read(connection.credentialURL()!).status(for: provider)
         case "qwen":
             let urls = connection.configDirectory.map { directory in
@@ -447,9 +475,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     static func checkClaudeProfile(_ profile: ClaudeProfile, executableURL: URL?,
-                                   quotaSession: URLSession? = nil, forceAuth: Bool = false) async -> ProviderStatus {
+                                   quotaSession: URLSession? = nil, forceAuth: Bool = false,
+                                   manualRequestID: UUID? = nil) async -> ProviderStatus {
         let (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL,
-                                                                    force: forceAuth || quotaSession != nil)
+                                                                    force: forceAuth || manualRequestID != nil || quotaSession != nil)
         let status: ProviderStatus
         if snapshot.auth != .signedIn {
             status = snapshot.auth.status(for: ProviderCatalog.claude)
@@ -458,7 +487,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 status = await ClaudeQuota.fetch(credential: credential, session: quotaSession)
             } else {
                 let key = ClaudeQuota.requestKey(profile: profile, identity: snapshot.account, credential: credential)
-                status = await QuotaRequestPoller.claude.status(key: key) {
+                status = await QuotaRequestPoller.claude.status(key: key, manualRequestID: manualRequestID) {
                     await ClaudeQuota.request(credential: credential)
                 }
             }
@@ -735,10 +764,15 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     // MARK: - Kimi
 
-    func checkKimi(connection: ProviderConnection) async -> ProviderStatus {
+    func checkKimi(connection: ProviderConnection, manualRequestID: UUID? = nil) async -> ProviderStatus {
         // 1. Prefer Kimi Code subscription credentials.
-        if let auth = readKimiCodeAuth(connection: connection) {
-            let result = await checkKimiCode(auth: auth, connection: connection)
+        if let auth = readKimiCodeAuth(connection: connection),
+           let credential = [auth.refreshToken, auth.accessToken].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            let source = kimiEnvironment(connection).usagesURL.absoluteString + "\u{0}" + credential
+            let key = SHA256.hash(data: Data(source.utf8)).description
+            let result = await kimiQuotaPoller.status(key: key, manualRequestID: manualRequestID) {
+                await self.checkKimiCode(auth: auth, connection: connection)
+            }
             if result.state != .noKey {
                 return result
             }
@@ -748,7 +782,13 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         guard connection.configDirectory == nil, let key = AppConfig.load().resolvedKimiKey, !key.isEmpty else {
             return Self.unavailableStatus(for: ProviderCatalog.kimi)
         }
+        let digest = SHA256.hash(data: Data(("balance\u{0}" + key).utf8)).description
+        return await kimiQuotaPoller.status(key: digest, manualRequestID: manualRequestID) {
+            await self.fetchKimiBalance(key: key)
+        }
+    }
 
+    private func fetchKimiBalance(key: String) async -> QuotaFetchResult {
         let url = URL(string: "https://api.moonshot.ai/v1/users/me/balance")!
         var request = URLRequest(url: url)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -757,62 +797,75 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Unavailable", lastUpdated: Date(), quotaFailure: (response as? HTTPURLResponse)?.statusCode == 403 ? .accessDenied : ((response as? HTTPURLResponse)?.statusCode == 429 ? .rateLimited : .unavailable))
+                return kimiQuotaFailure(response)
             }
             let decoded = try JSONDecoder().decode(KimiBalanceResponse.self, from: data)
             guard let balance = decoded.data?.availableBalance else {
-                return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Bad response", lastUpdated: Date(), quotaFailure: .invalidResponse)
+                return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .offline,
+                    detail: "Bad response", lastUpdated: Date(), quotaFailure: .invalidResponse))
             }
             let state: ProviderStatus.State = balance > 0 ? .ok : .limited
-            return ProviderStatus(id: "kimi", name: "Kimi", state: state, detail: String(format: "$%.2f", balance), lastUpdated: Date())
+            return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: state,
+                detail: String(format: "$%.2f", balance), lastUpdated: Date(), quotaState: balance <= 0 ? .exhausted : nil))
         } catch {
-            return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network)
+            return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Offline",
+                lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network))
         }
     }
 
-    private func checkKimiCode(auth: KimiCodeAuth, connection: ProviderConnection) async -> ProviderStatus {
+    private func checkKimiCode(auth: KimiCodeAuth, connection: ProviderConnection) async -> QuotaFetchResult {
         var activeAuth = auth
         if auth.needsRefresh {
             switch await refreshKimiCodeAuth(auth: auth, connection: connection) {
             case .refreshed(let refreshed):
                 activeAuth = refreshed
             case .unauthorized:
-                return Self.unavailableStatus(for: ProviderCatalog.kimi)
-            case .failed(let reason):
-                return kimiRefreshFailure(reason)
+                return .init(status: Self.unavailableStatus(for: ProviderCatalog.kimi))
+            case .failed(let reason, let retryAt):
+                return kimiRefreshFailure(reason, retryAt: retryAt)
             }
         }
 
         guard let token = activeAuth.accessToken, !token.isEmpty else {
-            return Self.unavailableStatus(for: ProviderCatalog.kimi)
+            return .init(status: Self.unavailableStatus(for: ProviderCatalog.kimi))
         }
 
-        let status = await fetchKimiCodeStatus(accessToken: token, connection: connection)
-        if status.state != .noKey {
-            return status
+        let result = await fetchKimiCodeStatus(accessToken: token, connection: connection)
+        if result.status.state != .noKey {
+            return result
         }
 
         switch await refreshKimiCodeAuth(auth: activeAuth, connection: connection) {
         case .refreshed(let refreshed):
-            guard let token = refreshed.accessToken else { return status }
+            guard let token = refreshed.accessToken else { return result }
             return await fetchKimiCodeStatus(accessToken: token, connection: connection)
         case .unauthorized:
-            return Self.unavailableStatus(for: ProviderCatalog.kimi)
-        case .failed(let reason):
-            return kimiRefreshFailure(reason)
+            return .init(status: Self.unavailableStatus(for: ProviderCatalog.kimi))
+        case .failed(let reason, let retryAt):
+            return kimiRefreshFailure(reason, retryAt: retryAt)
         }
     }
 
-    private func kimiRefreshFailure(_ reason: ProviderStatus.QuotaFailure) -> ProviderStatus {
-        ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Refresh failed",
-                       lastUpdated: Date(), quotaFailure: reason)
+    private func kimiRefreshFailure(_ reason: ProviderStatus.QuotaFailure, retryAt: Date?) -> QuotaFetchResult {
+        .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Refresh failed",
+                                     lastUpdated: Date(), quotaFailure: reason),
+              rateLimited: reason == .rateLimited, retryAt: retryAt)
+    }
+
+    private func kimiQuotaFailure(_ response: URLResponse) -> QuotaFetchResult {
+        let http = response as? HTTPURLResponse
+        let limited = http?.statusCode == 429
+        let reason: ProviderStatus.QuotaFailure = limited ? .rateLimited : (http?.statusCode == 403 ? .accessDenied : .unavailable)
+        return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Unavailable",
+                                            lastUpdated: Date(), quotaFailure: reason),
+                     rateLimited: limited, retryAt: limited ? QuotaFetchResult.retryDate(http?.value(forHTTPHeaderField: "Retry-After"), now: Date()) : nil)
     }
 
     private func kimiEnvironment(_ connection: ProviderConnection) -> KimiCodeEnvironment {
         KimiCodeEnvironment(root: connection.credentialURL()!.deletingLastPathComponent().deletingLastPathComponent())
     }
 
-    private func fetchKimiCodeStatus(accessToken token: String, connection: ProviderConnection) async -> ProviderStatus {
+    private func fetchKimiCodeStatus(accessToken token: String, connection: ProviderConnection) async -> QuotaFetchResult {
         let url = kimiEnvironment(connection).usagesURL
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -823,9 +876,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 if let http = response as? HTTPURLResponse, http.statusCode == 401 {
-                    return Self.unavailableStatus(for: ProviderCatalog.kimi)
+                    return .init(status: Self.unavailableStatus(for: ProviderCatalog.kimi))
                 }
-                return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Unavailable", lastUpdated: Date(), quotaFailure: (response as? HTTPURLResponse)?.statusCode == 403 ? .accessDenied : ((response as? HTTPURLResponse)?.statusCode == 429 ? .rateLimited : .unavailable))
+                return kimiQuotaFailure(response)
             }
             let decoded = try decoder.decode(KimiCodeUsageResponse.self, from: data)
 
@@ -859,7 +912,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 }
             }
             guard let selected = candidates.min(by: { $0.remaining < $1.remaining }) else {
-                return ProviderStatus(id: "kimi", name: "Kimi", state: .ok, detail: "No usage data", lastUpdated: Date())
+                return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .ok,
+                    detail: "No usage data", lastUpdated: Date()))
             }
 
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
@@ -867,7 +921,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let windows = candidates.map(\.providerWindow)
             let identity = windows.contains { $0.historyPeriod != nil }
                 ? await kimiIdentity(accessToken: token, usagesURL: url, connectionID: connection.id) : nil
-            return ProviderStatus(
+            return .init(status: ProviderStatus(
                 id: "kimi",
                 name: "Kimi",
                 state: state,
@@ -878,9 +932,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 resetAt: selected.resetAt,
                 limitWindows: windows,
                 account: identity
-            )
+            ))
         } catch {
-            return ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network)
+            return .init(status: ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Offline",
+                lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network))
         }
     }
 
@@ -917,7 +972,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private enum KimiRefreshResult {
         case refreshed(KimiCodeAuth)
         case unauthorized
-        case failed(ProviderStatus.QuotaFailure)
+        case failed(ProviderStatus.QuotaFailure, retryAt: Date? = nil)
     }
 
     private func refreshKimiCodeAuth(auth: KimiCodeAuth, connection: ProviderConnection) async -> KimiRefreshResult {
@@ -954,7 +1009,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 return .unauthorized
             }
             guard (200..<300).contains(http.statusCode) else {
-                return .failed(http.statusCode == 429 ? .rateLimited : .unavailable)
+                if http.statusCode == 429 {
+                    return .failed(.rateLimited, retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+                }
+                return .failed(.unavailable)
             }
 
             let refresh = try decoder.decode(KimiOAuthRefreshResponse.self, from: data)
@@ -975,14 +1033,16 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     // MARK: - Codex
 
-    func checkCodex(connection: ProviderConnection) async -> ProviderStatus {
+    func checkCodex(connection: ProviderConnection, manualRequestID: UUID? = nil) async -> ProviderStatus {
         guard let credentials = readCodexCredentials(connection: connection) else {
             return Self.unavailableStatus(for: ProviderCatalog.codex)
         }
         // The same authorization can be measured by both the native and saved profile schedules.
         let source = (credentials.accountID ?? "") + "\u{0}" + credentials.accessToken
         let key = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
-        let status = await codexQuotaPoller.status(key: key) { await self.fetchCodexStatus(credentials: credentials) }
+        let status = await codexQuotaPoller.status(key: key, manualRequestID: manualRequestID) {
+            await self.fetchCodexStatus(credentials: credentials)
+        }
         return status.withAccount(credentials.identity)
     }
 

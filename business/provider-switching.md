@@ -94,9 +94,10 @@ has the broader explicit shared-state contract documented in its adapter.
 
 The quota loop measures private connections independently. At most two private
 Claude accounts are checked at the same time, after the standard-login phase.
-Claude's quota endpoint still has a five-minute minimum interval per isolated
-login, even during manual refresh. Fleet checks local CLI authentication before
-reusing a cached quota response. Claude's
+Claude's quota endpoint uses a five-minute automatic minimum per isolated
+login, or 20 minutes when its account balance is zero. Manual Refresh rechecks
+all saved logins that aren't in a server cooldown. Fleet checks local CLI
+authentication before reusing a cached quota response. Claude's
 native status and Gemini's server identity must match an expected email before
 quota is attributed. Qwen remains local-auth-only with quota unsupported. Kimi's
 reader retains its documented format/identity limits; isolated launch support

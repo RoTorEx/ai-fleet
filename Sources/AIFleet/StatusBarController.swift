@@ -476,7 +476,7 @@ final class StatusBarController: NSObject {
                event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
                 switch event.charactersIgnoringModifiers {
                 case "r":
-                    StatusService.shared.refresh(manual: true); CodexMonitoringStore.shared.refresh(force: true)
+                    StatusService.shared.refreshAll()
                     return nil
                 case ",":
                     self.openWindowFromMenu(self.openSettings)

@@ -64,7 +64,8 @@ enum AntigravityQuota {
                        quotaState: auth == .signedIn ? .unavailable : .unknown, quotaFailure: reason)
     }
 
-    static func check(read: @escaping @Sendable () -> AntigravityLoginSnapshot = { .read() }) async -> ProviderStatus {
+    static func check(manualRequestID: UUID? = nil,
+                      read: @escaping @Sendable () -> AntigravityLoginSnapshot = { .read() }) async -> ProviderStatus {
         let snapshot = await Task.detached(priority: .utility) { read() }.value
         let account = ProviderAccountIdentity(email: snapshot.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
         switch snapshot.auth {
@@ -75,8 +76,10 @@ enum AntigravityQuota {
         case .signedIn: break // Locally usable credential; server identity still needs verification.
         }
         guard let token = snapshot.accessToken else { return status("Sign in required", account: account) }
-        let key = "antigravity:" + SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
-        return await GeminiQuotaPoller.shared.status(key: key) { await fetch(token: token, cachedEmail: snapshot.email) }
+        let key = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        return await QuotaRequestPoller.antigravity.status(key: key, manualRequestID: manualRequestID) {
+            await fetch(token: token, cachedEmail: snapshot.email)
+        }
     }
 
     static func fetch(token: String, cachedEmail: String? = nil, session: URLSession = liveSession) async -> GeminiQuota.Result {
@@ -112,12 +115,14 @@ enum AntigravityQuota {
         } catch let failure as GeminiQuota.RequestFailure {
             if failure.code != 401 && !identityConfirmed {
                 return Result(status: status("Sign in required", account: identity),
+                              rateLimited: failure.code == 429,
                               retryAt: failure.code == 429 ? failure.retryAt ?? Date().addingTimeInterval(300) : nil)
             }
             switch failure.code {
             case 401: return Result(status: status("Sign in required", auth: .signInRequired, account: identity))
             case 403: return Result(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: .accessDenied))
             case 429: return Result(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: .rateLimited),
+                                   rateLimited: true,
                                    retryAt: failure.retryAt ?? Date().addingTimeInterval(300))
             default: return Result(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity))
             }

@@ -10,6 +10,7 @@ Tracks real product and release progress.
 - Keep removed account cards out of Settings when a native fallback already exists.
 - Notify once when a confirmed account login is unexpectedly lost and open Accounts from the banner.
 - Keep agent tracking and reply alerts working when iTerm2 has a window without a current tab.
+- Poll exhausted accounts every 20 minutes, including after an app restart. Refresh requests current quotas across enabled accounts immediately when the server cooldown allows it.
 
 ## [1.7.10] - 2026-11-27
 

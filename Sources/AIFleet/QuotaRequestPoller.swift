@@ -19,42 +19,64 @@ struct QuotaFetchResult {
 }
 
 actor QuotaRequestPoller {
-    static let claude = QuotaRequestPoller(provider: ProviderCatalog.claude, reuseInterval: 300)
+    static let claude = QuotaRequestPoller(provider: ProviderCatalog.claude)
+    static let gemini = QuotaRequestPoller(provider: ProviderCatalog.gemini)
+    static let antigravity = QuotaRequestPoller(provider: ProviderCatalog.antigravity)
+    static let glm = QuotaRequestPoller(provider: ProviderCatalog.glm)
     static let codexReuseInterval: TimeInterval = 10
+    private static let exhaustedInterval: TimeInterval = 20 * 60
     private static let initialBackoff: TimeInterval = 300
     private static let maxBackoff: TimeInterval = 3600
 
-    private struct Entry {
+    private struct Entry: Codable {
         let status: ProviderStatus
         let lastGood: ProviderStatus?
-        let nextAttempt: Date
+        let automaticAt: Date
+        let retryAt: Date?
         let rateLimitFailures: Int
     }
-    private var entries: [String: Entry] = [:]
+    private var entries: [String: Entry]
     private var inFlight: [String: Task<ProviderStatus, Never>] = [:]
-    private let defaults: UserDefaults
+    private var lastManualRequest: [String: UUID] = [:]
+    private let defaults: UserDefaults?
     private let provider: ProviderDefinition
     private let reuseInterval: TimeInterval
+    private let storageKey: String
 
-    init(defaults: UserDefaults = .standard, provider: ProviderDefinition, reuseInterval: TimeInterval) {
+    init(defaults: UserDefaults? = .standard, provider: ProviderDefinition, reuseInterval: TimeInterval = 300) {
         self.defaults = defaults
         self.provider = provider
         self.reuseInterval = reuseInterval
+        let key = "\(provider.id).quota.schedule"
+        storageKey = key
+        entries = defaults?.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
     }
 
-    func status(key: String, now: Date = Date(),
+    func status(key: String, now: Date = Date(), manualRequestID: UUID? = nil,
                 fetch: @escaping @Sendable () async -> QuotaFetchResult) async -> ProviderStatus {
-        if let existing = inFlight[key] { return await existing.value }
-        if let entry = entries[key], now < entry.nextAttempt { return entry.status }
+        if let existing = inFlight[key] {
+            if let manualRequestID { lastManualRequest[key] = manualRequestID }
+            return await existing.value
+        }
+        if let entry = entries[key] {
+            if entry.retryAt.map({ now < $0 }) == true { return entry.status }
+            if let manualRequestID {
+                if lastManualRequest[key] == manualRequestID { return entry.status }
+            } else if now < entry.automaticAt {
+                return entry.status
+            }
+        }
+        // An update from an older build can have an active server cooldown.
         let prefix = "\(provider.id).quota.retry.\(key)"
-        let saved = defaults.double(forKey: prefix + ".at")
-        if entries[key] == nil, saved > now.timeIntervalSince1970 {
+        if entries[key] == nil, let saved = defaults?.double(forKey: prefix + ".at"), saved > now.timeIntervalSince1970 {
             let deadline = Date(timeIntervalSince1970: saved)
-            let failures = defaults.integer(forKey: prefix + ".failures")
+            let failures = defaults?.integer(forKey: prefix + ".failures") ?? 0
             let status = paused(lastGood: nil, retryAt: deadline)
-            entries[key] = Entry(status: status, lastGood: nil, nextAttempt: deadline, rateLimitFailures: failures)
+            entries[key] = Entry(status: status, lastGood: nil, automaticAt: deadline, retryAt: deadline, rateLimitFailures: failures)
             return status
         }
+        if let manualRequestID { lastManualRequest[key] = manualRequestID }
         // The shared request survives a cancelled menu refresh; subsequent opens join it.
         let request = Task { () -> ProviderStatus in
             let result = await fetch()
@@ -69,34 +91,52 @@ actor QuotaRequestPoller {
     private func record(_ result: QuotaFetchResult, key: String, startedAt: Date) -> ProviderStatus {
         let prefix = "\(provider.id).quota.retry.\(key)"
         let previous = entries[key]
+        let good: ProviderStatus?
+        if result.rateLimited { good = previous?.lastGood }
+        else if result.status.hasCurrentQuotaMeasurement { good = result.status }
+        else if result.status.authentication.needsAccess { good = nil }
+        else { good = previous?.lastGood }
+        let automaticAt = startedAt.addingTimeInterval(good?.quotaState == .exhausted ? Self.exhaustedInterval : reuseInterval)
+        let entry: Entry
         if result.rateLimited {
-            let failures = min(5, (previous?.rateLimitFailures ?? defaults.integer(forKey: prefix + ".failures")) + 1)
+            let failures = min(5, (previous?.rateLimitFailures ?? defaults?.integer(forKey: prefix + ".failures") ?? 0) + 1)
             let delay = min(Self.maxBackoff, Self.initialBackoff * pow(2, Double(failures - 1)))
             let deadline = max(startedAt.addingTimeInterval(delay), result.retryAt ?? startedAt)
-            let status = paused(lastGood: previous?.lastGood, retryAt: deadline)
-            entries[key] = Entry(status: status, lastGood: previous?.lastGood, nextAttempt: deadline, rateLimitFailures: failures)
-            defaults.set(deadline.timeIntervalSince1970, forKey: prefix + ".at")
-            defaults.set(failures, forKey: prefix + ".failures")
-            return status
+            let status = paused(lastGood: good, retryAt: deadline, evidence: result.status)
+            entry = Entry(status: status, lastGood: good, automaticAt: automaticAt, retryAt: deadline, rateLimitFailures: failures)
+        } else {
+            entry = Entry(status: result.status, lastGood: good, automaticAt: automaticAt, retryAt: nil, rateLimitFailures: 0)
         }
-        defaults.removeObject(forKey: prefix + ".at")
-        defaults.removeObject(forKey: prefix + ".failures")
-        let good = result.status.hasCurrentQuotaMeasurement ? result.status : nil
-        entries[key] = Entry(status: result.status, lastGood: good,
-                            nextAttempt: startedAt.addingTimeInterval(reuseInterval), rateLimitFailures: 0)
-        return result.status
+        entries[key] = entry
+        persist(at: startedAt)
+        defaults?.removeObject(forKey: prefix + ".at")
+        defaults?.removeObject(forKey: prefix + ".failures")
+        return entry.status
     }
 
-    private func paused(lastGood: ProviderStatus?, retryAt: Date) -> ProviderStatus {
+    private func persist(at now: Date) {
+        guard let defaults else { return }
+        let active = entries.filter { _, entry in entry.automaticAt > now || entry.retryAt.map { $0 > now } == true }
+        defaults.set(try? JSONEncoder().encode(active), forKey: storageKey)
+    }
+
+    private func paused(lastGood: ProviderStatus?, retryAt: Date, evidence: ProviderStatus? = nil) -> ProviderStatus {
         let time = retryAt.formatted(date: .omitted, time: .shortened)
-        if let lastGood {
+        // Preserve the existing stale measurements for Claude and Codex. Other
+        // endpoints can be limited before confirming the current user's identity.
+        let keepsLastKnown = provider.id == "claude" || provider.id == "codex"
+        if keepsLastKnown, let lastGood {
             let measured = lastGood.lastUpdated?.formatted(date: .omitted, time: .shortened) ?? "unknown"
             return lastGood.withQuotaNotice("Last known at \(measured) · retry at \(time)", reason: .rateLimited)
+        }
+        let notice = "Update paused · retry at \(time)"
+        if !keepsLastKnown, let evidence {
+            return evidence.withQuotaNotice(notice, reason: .rateLimited)
         }
         let confirmed = provider.id == "claude"
         return ProviderStatus(id: provider.id, name: provider.name, state: .ok,
                               detail: confirmed ? "Signed in · waiting for quota" : "Waiting for quota", lastUpdated: nil,
-                              quotaNotice: "Update paused · retry at \(time)",
+                              quotaNotice: notice,
                               authentication: confirmed ? .signedIn : .unknown, quotaFailure: .rateLimited)
     }
 }

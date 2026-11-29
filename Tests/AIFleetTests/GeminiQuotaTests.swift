@@ -114,12 +114,13 @@ final class GeminiQuotaTests: XCTestCase {
     }
 
     func testRequestGateCachesSeparatelyForEachCredentialAndHonorsRetryDeadline() async {
-        let poller = GeminiQuotaPoller()
+        let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.gemini)
         let calls = CallCounter()
         let now = Date(timeIntervalSince1970: 100)
         let fetch: @Sendable () async -> GeminiQuota.Result = {
             await calls.increment()
-            return GeminiQuota.Result(status: GeminiQuota.status("Paused"), retryAt: now.addingTimeInterval(600))
+            return GeminiQuota.Result(status: GeminiQuota.status("Paused"), rateLimited: true,
+                                      retryAt: now.addingTimeInterval(600))
         }
         _ = await poller.status(key: "credential-a", now: now, fetch: fetch)
         _ = await poller.status(key: "credential-a", now: now.addingTimeInterval(400), fetch: fetch)

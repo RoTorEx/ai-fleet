@@ -55,12 +55,12 @@ enum GLMCodingPlan {
         guard result == errSecSuccess || result == errSecItemNotFound else { throw KeychainFailure.unavailable }
     }
 
-    static func check(_ connection: ProviderConnection) async -> ProviderStatus {
+    static func check(_ connection: ProviderConnection, manualRequestID: UUID? = nil) async -> ProviderStatus {
         guard !connection.isNativeDefault else { return setup }
         do {
             guard let key = try await Task.detached(priority: .utility, operation: { try readKey(for: connection) }).value else { return setup }
             let digest = SHA256.hash(data: Data(key.utf8)).description
-            return await GeminiQuotaPoller.shared.status(key: "glm:\(digest)") { await fetch(key: key) }
+            return await QuotaRequestPoller.glm.status(key: digest, manualRequestID: manualRequestID) { await fetch(key: key) }
         } catch {
             return unavailable("GLM API key unavailable", reason: .credentialsUnavailable)
         }
@@ -95,6 +95,7 @@ enum GLMCodingPlan {
         }
         if http.statusCode == 429 {
             return .init(status: unavailable("Quota requests limited", reason: .rateLimited),
+                         rateLimited: true,
                          retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
         }
         if http.statusCode == 401 || http.statusCode == 403 {
