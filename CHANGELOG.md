@@ -4,6 +4,7 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Renew the expired access token of a Claude account no session uses, so its limits stay visible; Fleet uses Claude Code's refresh lock and credential store.
 - A short 429 pause on the selected account no longer lights the ⓘ attention indicator; its note stays in the ⓘ card.
 
 ## [1.7.15] - 2026-11-29

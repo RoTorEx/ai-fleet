@@ -175,6 +175,19 @@ their named provider.
 Expired or missing access is described without the generic "sign in again"
 suffix; the account's existing Sign in action remains available.
 
+Claude Code renews an account's access token (about eight hours) only while a
+session uses that account, so a saved account nobody uses would lose its limits
+a few hours after its last session. When a signed-in Claude account's access
+token has expired, Fleet renews it the way Claude Code does: it takes Claude
+Code's own refresh lock (`<config dir>/.oauth_refresh.lock` and the legacy
+`<config dir>.lock`), re-reads the item, sends the stored refresh token to
+Claude's token endpoint and writes the new tokens back to the same Keychain item
+(through `security -i`, hex on stdin, never argv) or `.credentials.json`, keeping
+every other field. Running sessions re-read the item before renewing, so they
+pick up the new token. Fleet never takes over a held lock, tries at most once per
+account every five minutes, and stops for good on `invalid_grant`, which needs a
+new sign-in.
+
 ## Storage and preservation
 
 - `fleet.accounts` and `fleet.nextBadge` store labels, stable IDs, and provider
