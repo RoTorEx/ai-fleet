@@ -4,9 +4,9 @@ import XCTest
 final class FleetIntegrationsTests: XCTestCase {
     @MainActor
     func testTerminalChoicePersistsAndExplicitITermDoesNotFallBack() throws {
-        let suite = "terminal-choice-\(UUID())"
+        let suite = TestDefaults.suite("terminal-choice")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let settings = AppSettings(defaults: defaults)
         XCTAssertEqual(settings.terminalApplication, .systemDefault)
         settings.terminalApplication = .iTerm

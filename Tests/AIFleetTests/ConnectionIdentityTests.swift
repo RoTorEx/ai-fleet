@@ -10,13 +10,13 @@ final class ConnectionIdentityTests: XCTestCase {
             authentication: signedIn ? .signedIn : .unknown)
     }
     func store() throws -> (AccountStore, UserDefaults, String) {
-        let name = "connection-identity-\(UUID().uuidString)"
+        let name = TestDefaults.suite("connection-identity")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         return (AccountStore(defaults: defaults), defaults, name)
     }
     func testRepeatedImportRemovalRestartAndExplicitReimport() throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         let observed = status(" PERSON@example.test ")
         let id = try XCTUnwrap(accounts.globalAccount(for: observed))
         let badge = try XCTUnwrap(accounts.accounts.first { $0.id == id }?.badge)
@@ -32,7 +32,7 @@ final class ConnectionIdentityTests: XCTestCase {
     }
     func testUnknownAndConflictingIdentitiesNeverRebind() throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         XCTAssertNil(accounts.globalAccount(for: status("person@example.test", signedIn: false)))
         let id = try XCTUnwrap(accounts.globalAccount(for: status("person@example.test")))
         XCTAssertNil(accounts.globalAccount(for: status("person@example.test", organization: "another")))
@@ -42,7 +42,7 @@ final class ConnectionIdentityTests: XCTestCase {
     }
     func testConnectedEmailCannotRelabelCredentialsAndNewNativeEmailGetsOwnBadge() throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         let first = try XCTUnwrap(accounts.globalAccount(for: status("one@example.test")))
         accounts.update(first, name: "Personal", email: "other@example.test")
         XCTAssertEqual(accounts.accounts.first { $0.id == first }?.email, "one@example.test")
@@ -52,7 +52,7 @@ final class ConnectionIdentityTests: XCTestCase {
     }
     func testCandidateIdentityCommitsOnlyToLiveMatchingAssociation() throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         let account = accounts.add(name: "New", email: "")
         accounts.attachGlobal("claude", to: account.id)
         XCTAssertTrue(accounts.confirmIdentity(ConnectionIdentity(email: "ONE@example.test", organizationID: "org"), provider: "claude", accountID: account.id))
@@ -83,7 +83,7 @@ final class ConnectionIdentityTests: XCTestCase {
 
     func testRemovingLegacyNamedDefaultLeavesOnlyHiddenNativeFallback() throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         accounts.update(FleetAccount.defaultID, name: "Legacy personal", email: "one@example.test")
         accounts.remove(FleetAccount.defaultID)
         XCTAssertFalse(accounts.visibleAccounts.contains { $0.id == FleetAccount.defaultID })
@@ -112,7 +112,7 @@ final class ConnectionIdentityTests: XCTestCase {
 extension ConnectionIdentityTests {
     func testWrongCodexCandidatePreservesExistingCredentialsAndProfile() async throws {
         let (accounts, defaults, name) = try store()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let account = accounts.add(email: "expected@example.test")

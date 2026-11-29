@@ -93,9 +93,9 @@ final class SwitchRecoveryTests: XCTestCase {
 @MainActor
 final class SwitchTransactionTests: XCTestCase {
     func testNextLaunchDefaultPreservesExplicitPolicy() {
-        let name = "SwitchPolicyTests." + UUID().uuidString
+        let name = TestDefaults.suite("SwitchPolicyTests")
         let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { TestDefaults.remove(name, from: defaults) }
         XCTAssertEqual(SwitchCoordinator.policy("codex", defaults: defaults), .nextLaunch)
         defaults.set("invalid", forKey: "switch.policy.codex")
         XCTAssertEqual(SwitchCoordinator.policy("codex", defaults: defaults), .nextLaunch)

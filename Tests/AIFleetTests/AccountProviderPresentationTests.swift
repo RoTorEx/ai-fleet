@@ -104,9 +104,9 @@ final class AccountProviderPresentationTests: XCTestCase {
 
     @MainActor
     func testProviderWithoutIdentityMarksItsOnlyAccountCurrent() throws {
-        let suite = "account-rows-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("account-rows")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: root)
@@ -125,9 +125,9 @@ final class AccountProviderPresentationTests: XCTestCase {
 
     @MainActor
     func testTwoCodexAccountsKeepTheirBadgesAndLimitsWhenWorkingAccountChanges() async throws {
-        let suite = "account-rows-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("account-rows")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -224,9 +224,9 @@ final class AccountProviderPresentationTests: XCTestCase {
 
     @MainActor
     func testAccountMismatchNeverBorrowsAnotherAccountsQuota() throws {
-        let suite = "account-mismatch-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("account-mismatch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults)
         let personal = accounts.add(email: "personal@example.test")
         let work = accounts.add(email: "work@example.test")
@@ -249,9 +249,9 @@ final class AccountProviderPresentationTests: XCTestCase {
 
     @MainActor
     func testLegacySavedLoginAdoptsExistingAccountWithoutMovingCredentialsOrBadge() throws {
-        let suite = "account-adoption-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("account-adoption")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults)
         let account = accounts.add(name: "Work", email: "work@example.test")
         let codex = CodexMonitoringStore(defaults: defaults)
@@ -268,9 +268,9 @@ final class AccountProviderPresentationTests: XCTestCase {
 
     @MainActor
     func testWrongBrowserAccountDoesNotExposeItsQuotaOrTokenTotalUnderWorkBadge() async throws {
-        let suite = "bound-account-mismatch-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("bound-account-mismatch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

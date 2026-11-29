@@ -90,9 +90,9 @@ final class CodexAuthenticationTests: XCTestCase {
     @MainActor
     func testSignInStateRefusalAndCancellationReachUserWithoutChangingLogin() async throws {
         let (_, executable) = try fixture("exec /bin/sleep 10\n")
-        let suite = "codex-signin-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("codex-signin")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults)
         accounts.startCodexSignIn(executable: executable, inventory: { [123] })
         XCTAssertTrue(accounts.codexSigningIn)
@@ -111,9 +111,9 @@ final class CodexAuthenticationTests: XCTestCase {
 
     @MainActor
     func testRefusedNativeLogoutPreservesProviderIdentityAndQuota() async throws {
-        let suite = "codex-auth-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("codex-auth")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults)
         let service = StatusService(session: URLSession(configuration: .ephemeral))
         let codex = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Current", lastUpdated: Date(),

@@ -3,12 +3,12 @@ import XCTest
 
 final class AccountSignOutAlertsTests: XCTestCase {
     private func tracker() throws -> AccountSignOutAlerts {
-        let suite = "account-sign-out-\(UUID())"
+        let suite = TestDefaults.suite("account-sign-out")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(suite)
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         addTeardownBlock {
-            defaults.removePersistentDomain(forName: suite)
+            TestDefaults.remove(suite, from: defaults)
             try FileManager.default.removeItem(at: home)
         }
         return AccountSignOutAlerts(defaults: defaults, home: home)

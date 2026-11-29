@@ -13,9 +13,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testKimiSignInForMigratedDefaultAccountLaunchesAndPreservesNativeCredentials() async throws {
-        let root = try root(), suite = "legacy-kimi-login-\(UUID().uuidString)"
+        let root = try root(), suite = TestDefaults.suite("legacy-kimi-login")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let native = root.appendingPathComponent(".kimi-code/credentials")
         try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
         let credentials = native.appendingPathComponent("kimi-code.json")
@@ -43,9 +43,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testCancellingClaudeSignInReapsItsProcessAndKeepsTheSavedProfile() async throws {
-        let root = try root(), suite = "cancel-claude-login-\(UUID().uuidString)"
+        let root = try root(), suite = TestDefaults.suite("cancel-claude-login")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Saved",
                                    email: "fixture@example.test", connections: [.global("claude")])
         let saved = ProviderLaunchProfile(providerID: "claude", accountID: account.id, email: account.email,
@@ -98,9 +98,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testClaudeBrowserSignInHintsTheAccountAndRejectsADifferentLogin() async throws {
-        let root = try root(), suite = "claude-browser-identity-\(UUID().uuidString)"
+        let root = try root(), suite = TestDefaults.suite("claude-browser-identity")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let account = FleetAccount(id: UUID().uuidString, badgeIndex: 1, name: "Saved",
                                    email: "Target@example.test", connections: [.global("claude")])
         let saved = ProviderLaunchProfile(providerID: "claude", accountID: account.id, email: account.email,
@@ -160,9 +160,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testExplicitClaudeLaunchChecksTheChosenAccountWhileKeepingTheNativeDefault() throws {
-        let home = try root(), suite = "explicit-claude-launch-\(UUID())"
+        let home = try root(), suite = TestDefaults.suite("explicit-claude-launch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let native = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
                                            email: "native@example.test", native: true)
         let saved = ProviderLaunchProfile(providerID: "claude", accountID: UUID().uuidString,
@@ -319,9 +319,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
     @MainActor
     func testDefaultSelectionsPersistIndependentlyAndRemovingOneAccountPreservesOtherDefaults() throws {
-        let root = try root(), suite = "provider-switch-\(UUID().uuidString)"
+        let root = try root(), suite = TestDefaults.suite("provider-switch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: root)
         let first = accounts.add(email: "one@example.test"), second = accounts.add(email: "two@example.test")
         let bin = root.appendingPathComponent("bin")

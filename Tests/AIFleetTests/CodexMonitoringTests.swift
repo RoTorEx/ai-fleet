@@ -7,9 +7,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testAccountReportsWaitForTheirOwnRequestAndSurviveAnOrdinaryQuotaRefresh() async throws {
         let directory = try root()
-        let suite = "codex-report-cadence-\(UUID())"
+        let suite = TestDefaults.suite("codex-report-cadence")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         var requests: [Bool] = []
         let email = "fixture@example.test"
         let owner = CodexCredentialSwitch.Identity(email: email, accountID: "fixture-workspace")
@@ -43,9 +43,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testCodexReadsAtMostTwoHomesAndMeasuresAliasesOnce() async throws {
         let directory = try root()
-        let suite = "codex-parallel-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("codex-parallel")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let homes = (0..<3).map { _ in UUID().uuidString }
         let profiles = (homes + [homes[0]]).map { home in
             CodexMonitoringProfile(id: UUID().uuidString, label: "Fixture", credentialHomeID: home)
@@ -79,9 +79,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testBlockedSwitchPreservesCredentialsAndScopesCompactNoticeToTargetAccount() throws {
         let root = try root()
-        let suite = "blocked-switch-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("blocked-switch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: root)
         let work = accounts.add(name: "Work", email: "work@example.test")
         let personal = accounts.add(name: "Personal", email: "personal@example.test")
@@ -128,9 +128,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testAuthenticationProgressAndFailureStayWithTheirAccount() async throws {
         let root = try root()
-        let suite = "auth-row-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("auth-row")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: root)
         let personal = accounts.add(name: "Personal", email: "personal@example.test")
         let work = accounts.add(name: "Work", email: "work@example.test")
@@ -246,9 +246,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testProfilesPersistIndependentlyAndRefreshKeepsQuotaAndTokensScoped() async throws {
         let root = try root()
-        let suite = "monitoring-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("monitoring")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         var measured: [String] = []
         let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { directory, _ in
             measured.append(directory.lastPathComponent)
@@ -305,9 +305,9 @@ final class CodexMonitoringTests: XCTestCase {
     func testRedirectedProfileCannotAuthenticateOrBeMeasured() async throws {
         let root = try root()
         let outside = try self.root()
-        let suite = "monitor-redirect-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("monitor-redirect")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = CodexMonitoringStore(defaults: defaults, root: root,
             measure: { _, _ in XCTFail("Must not read redirected credentials"); fatalError() },
             authenticate: { _, _, _ in XCTFail("Must not launch native auth") })
@@ -338,9 +338,9 @@ final class CodexMonitoringTests: XCTestCase {
     func testProfileBrowserCancellationAndRedirectedCredentialFile() async throws {
         let root = try root()
         let outside = try self.root()
-        let suite = "monitor-cancel-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("monitor-cancel")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let cli = try executable(root: root, script: "exec /bin/sleep 10\n")
         let store = CodexMonitoringStore(defaults: defaults, root: root, authenticate: { operation, action, directory in
             try operation.run(action, executable: cli, timeout: 2, profileDirectory: directory)
@@ -367,9 +367,9 @@ final class CodexMonitoringTests: XCTestCase {
     @MainActor
     func testAccountsPanelFitsSettingsAndStatisticsInBothAppearances() async throws {
         let root = try root()
-        let suite = "monitor-ui-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("monitor-ui")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { _, _ in
             CodexMonitoringResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
                 detail: "Measured", lastUpdated: Date(), remainingPercent: 25,

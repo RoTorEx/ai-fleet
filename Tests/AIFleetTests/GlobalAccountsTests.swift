@@ -4,9 +4,9 @@ import XCTest
 final class GlobalAccountsTests: XCTestCase {
     @MainActor
     func testObservedGlobalLoginReplacesManualSelectionWithoutLeakingQuota() throws {
-        let suite = "global-accounts-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("global-accounts")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = AccountStore(defaults: defaults)
         store.update(FleetAccount.defaultID, name: "Personal", email: "personal@example.test")
         let work = store.add(name: "Work", email: "work@example.test")
@@ -42,9 +42,9 @@ final class GlobalAccountsTests: XCTestCase {
 
     @MainActor
     func testNewNativeIdentityIsDiscoveredButDuplicateLabelsAreNotGuessed() throws {
-        let suite = "global-discovery-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("global-discovery")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = AccountStore(defaults: defaults)
         let status = ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "Signed in", lastUpdated: Date(),
             account: ProviderAccountIdentity(email: "new@example.test", organizationID: "team", organizationName: nil,
@@ -66,9 +66,9 @@ final class GlobalAccountsTests: XCTestCase {
 
     @MainActor
     func testGlobalStatusDoesNotReadOrRemoveLegacyIsolatedFiles() throws {
-        let suite = "global-legacy-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("global-legacy")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

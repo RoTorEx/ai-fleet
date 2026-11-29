@@ -3,9 +3,9 @@ import XCTest
 
 final class ClaudeQuotaPollerTests: XCTestCase {
     func testExhaustedAccountsKeepTwentyMinuteScheduleAfterRestartAndResetTime() async throws {
-        let suite = "quota-schedule-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("quota-schedule-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let start = Date(timeIntervalSince1970: 1000)
         let providers = [ProviderCatalog.claude, ProviderCatalog.codex, ProviderCatalog.kimi,
                          ProviderCatalog.gemini, ProviderCatalog.antigravity, ProviderCatalog.glm]
@@ -32,9 +32,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
     }
 
     func testManualRefreshBypassesNormalAndExhaustedCadenceButHonorsServerCooldown() async throws {
-        let suite = "manual-quota-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("manual-quota-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude)
         let start = Date(timeIntervalSince1970: 1000)
         let zero = try ClaudeQuota.decode(Data(#"{"seven_day":{"utilization":100}}"#.utf8), now: start)
@@ -66,9 +66,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
     }
 
     func testCodexCoalescesNearbyReadsAndBacksOffOnlyTheLimitedCredential() async throws {
-        let suite = "codex-poller-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("codex-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.codex,
                                         reuseInterval: QuotaRequestPoller.codexReuseInterval)
         let start = Date(timeIntervalSince1970: 1000)
@@ -96,9 +96,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
     }
 
     func testRepeatedMenuRefreshesUseCacheAndCooldownKeepsLastGoodMeasurement() async throws {
-        let suite = "claude-poller-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let counts = RequestCount()
         let start = Date(timeIntervalSince1970: 1000)
@@ -127,9 +127,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
     }
 
     func testBackoffDoublesSurvivesRestartAndHonorsLongServerDelay() async throws {
-        let suite = "claude-poller-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let counts = RequestCount()
         let start = Date(timeIntervalSince1970: 1000)
@@ -165,9 +165,9 @@ final class ClaudeQuotaPollerTests: XCTestCase {
     }
 
     func testConcurrentAndCancelledRefreshesJoinSingleRequest() async throws {
-        let suite = "claude-poller-tests-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
         let gate = FetchGate()
         let good = try ClaudeQuota.decode(Data(#"{"five_hour":{"utilization":30}}"#.utf8))
