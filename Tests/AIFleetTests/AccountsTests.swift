@@ -19,9 +19,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testExplicitNativeImportDoesNotRestoreRemovedLinkOnItsPreviousOwner() throws {
-        let suite = "restore-native-provider-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("restore-native-provider")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = AccountStore(defaults: defaults)
         store.update(FleetAccount.defaultID, name: "Old", email: "old@example.test")
         store.detach("codex", from: FleetAccount.defaultID)
@@ -37,9 +37,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testRemovingNativeProviderLinkPersistsWithoutTouchingCredentialsAndCanReconnect() throws {
-        let suite = "remove-native-provider-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("remove-native-provider")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let credential = home.appendingPathComponent(".kimi-code/credentials/kimi-code.json")
@@ -64,9 +64,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testSharedBadgesProviderSelectionsAndRemovalPreserveLogins() throws {
-        let suite = "ai-fleet-accounts-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("ai-fleet-accounts")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -94,9 +94,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testThirdCorporateCodexSelectionKeepsClaudeAndOtherLoginsAcrossRestart() throws {
-        let suite = "ai-fleet-third-account-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("ai-fleet-third-account")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = AccountStore(defaults: defaults, homeDirectory: home)
         let corporateClaude = store.add(name: "Company A", email: "person@company-a.test")
@@ -122,9 +122,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testMoveKeepsConnectionIdentityAndDefaultRecoveryDoesNotMixProviders() throws {
-        let suite = "ai-fleet-accounts-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("ai-fleet-accounts")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = AccountStore(defaults: defaults)
         let work = store.add(name: "Work")
         let current = try XCTUnwrap(store.accounts.first?.connection(for: "claude"))
@@ -143,9 +143,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testRemovingDuplicateNativeClaudeCardDoesNotRecreateIt() throws {
-        let suite = "remove-duplicate-claude-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("remove-duplicate-claude")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let duplicate = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Default Claude", email: "",
             connections: [ProviderConnection(id: UUID().uuidString, providerID: "claude", configDirectory: nil)])
         defaults.set(try JSONEncoder().encode([FleetAccount.current, duplicate]), forKey: "fleet.accounts")
@@ -158,9 +158,9 @@ final class AccountsTests: XCTestCase {
 
     @MainActor
     func testMigrationPreservesClaudePathsAndSelectionAndNeverDeletesSource() throws {
-        let suite = "ai-fleet-accounts-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("ai-fleet-accounts")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let legacy = [ClaudeProfile.current, ClaudeProfile(id: "work", name: "Company", configDirectory: "/profiles/company")]
         let data = try JSONEncoder().encode(legacy)
         defaults.set(data, forKey: "claude.profiles")

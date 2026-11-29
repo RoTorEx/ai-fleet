@@ -135,9 +135,9 @@ final class ProviderLogoutTests: XCTestCase {
     @MainActor
     func testLogoutWaitsForCancelledRefreshAndSuppressesNewRefreshes() async throws {
         let home = try fixtureHome()
-        let suite = "logout-refresh-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("logout-refresh")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: home)
         let started = expectation(description: "Refresh started")
         let gate = LogoutRefreshGate()
@@ -173,9 +173,9 @@ final class ProviderLogoutTests: XCTestCase {
     @MainActor
     func testSignOutUpdatesEveryBadgeWithoutLaunchingProviderAndKeepsOtherQuotas() async throws {
         let home = try fixtureHome()
-        let suite = "logout-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("logout")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let accounts = AccountStore(defaults: defaults, homeDirectory: home)
         let service = StatusService(session: URLSession(configuration: .ephemeral))
         let claude = ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "Current", lastUpdated: Date(),

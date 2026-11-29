@@ -35,9 +35,9 @@ final class MenuContractTests: XCTestCase {
 
     @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
-        let suite = "stage5-\(UUID())"
+        let suite = TestDefaults.suite("stage5")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = AccountStore(defaults: defaults, homeDirectory: root)
@@ -213,9 +213,9 @@ final class MenuContractTests: XCTestCase {
 
     @MainActor
     func testSetupRowsHaveNoSavedAccountAndDoNotCount() throws {
-        let suite = "stage5-\(UUID())"
+        let suite = TestDefaults.suite("stage5")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let codex = CodexMonitoringStore(defaults: defaults)
         let rows = menuProviderRows(accounts: [], enabled: { $0 != "qwen" }, global: {
             LocalProviderAuth.unknown.status(for: ProviderCatalog.definition(for: $0)!)

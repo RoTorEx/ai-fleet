@@ -110,9 +110,9 @@ final class CodexTerminalLaunchTests: XCTestCase {
     @MainActor
     func testExplicitAccountKeepsDefaultSelectionAndUsesItsSavedWorkspace() throws {
         let f = try fixture()
-        let suite = "explicit-codex-launch-\(UUID())"
+        let suite = TestDefaults.suite("explicit-codex-launch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let profile = CodexMonitoringProfile(id: f.alpha.profileID, label: "Alpha", accountID: f.alpha.accountID)
         defaults.set(try JSONEncoder().encode([profile]), forKey: "codex.monitoringProfiles")
         let root = CodexTerminalLaunch.support(home: f.home).appendingPathComponent("CodexProfiles")

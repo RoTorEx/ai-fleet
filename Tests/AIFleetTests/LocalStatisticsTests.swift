@@ -96,9 +96,9 @@ extension LocalStatisticsTests {
         legacy.codex.total.estimatedCostUSD = 900
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(legacy).write(to: cache.appendingPathComponent("usage-analytics-cache.json"))
-        let suite = "statistics-selection-\(UUID().uuidString)"
+        let suite = TestDefaults.suite("statistics-selection")
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: preferences) }
         let service = UsageAnalyticsService(cacheDirectory: cache, discoverFiles: { CodexUsageLogReader().codexLogFileMetadata(roots: [logs]) }, preferences: preferences)
         XCTAssertFalse(service.snapshot.codex.total.hasCostEstimate)
         let quota = ProviderStatus(id: "kimi", name: "Kimi", state: .offline, detail: "Fixture", lastUpdated: nil)

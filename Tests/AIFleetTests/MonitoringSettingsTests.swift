@@ -4,9 +4,9 @@ import XCTest
 final class MonitoringSettingsTests: XCTestCase {
     @MainActor
     func testPollingIntervalsPersistIndependentlyAndClampToTheSliderRange() throws {
-        let suite = "monitoring-intervals-\(UUID())"
+        let suite = TestDefaults.suite("monitoring-intervals")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let settings = AppSettings(defaults: defaults)
         XCTAssertEqual(settings.quotaPollMinutes, 1)
         XCTAssertEqual(settings.agentPollSeconds, 2)

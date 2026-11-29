@@ -33,9 +33,9 @@ final class GLMCodingPlanTests: XCTestCase {
     }
 
     @MainActor func testAccountScopedQuotaNeverBecomesAnotherAccountsQuota() throws {
-        let suite = "GLMCodingPlanTests.\(UUID())"
+        let suite = TestDefaults.suite("GLMCodingPlanTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { TestDefaults.remove(suite, from: defaults) }
         let store = AccountStore(defaults: defaults)
         let first = store.add(name: "First", email: "first@example.test")
         let second = store.add(name: "Second", email: "second@example.test")
