@@ -131,7 +131,8 @@ reading is at most 30 minutes old, the row keeps its color, mark and place among
 its provider's accounts. A rate limit says nothing about the account, and
 greying the active account and moving it below other providers for a few
 minutes read as a failure. Older readings turn gray as before. Quota summaries,
-alerts and the Lowest recommendation still treat the paused reading as stale. Quota rows sit in shared columns (period, right-aligned remaining,
+alerts and the Lowest recommendation still treat the paused reading as stale. The pause note still appears in the ⓘ card, but
+as information: it does not light the ⓘ or the menu-bar indicator. Quota rows sit in shared columns (period, right-aligned remaining,
 reset) indented slightly inside the provider name; the reset date keeps a clear
 gap from the value. An unavailable row shows its short reason on one line.
 "Login status unknown" means the login check gave no answer; "Sign in required"

@@ -10,7 +10,9 @@ func fleetStatusNotes(connections: [MenuAccountConnection], accounts: AccountSto
     }
     for entry in connections {
         if let notice = entry.status.quotaNotice {
-            notes.append(.init(label: label(entry), text: notice, severity: entry.isSelected ? .warning : .info))
+            // A short 429 pause with recent limits still shown is routine: keep the note, skip the alert.
+            let alert = entry.isSelected && !entry.status.isBrieflyRateLimited
+            notes.append(.init(label: label(entry), text: notice, severity: alert ? .warning : .info))
         }
         if providerLaunch.messageIsError, let message = providerLaunch.message,
            providerLaunch.messageAccountID == entry.account.id, providerLaunch.messageProviderID == entry.status.providerID {

@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- A short 429 pause on the selected account no longer lights the ⓘ attention indicator; its note stays in the ⓘ card.
+
 ## [1.7.15] - 2026-11-29
 
 - Keep a rate-limited account's last-known limits in place and in color for up to 30 minutes instead of greying it and moving it below other providers.
