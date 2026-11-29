@@ -34,6 +34,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private let codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
     private var kimiProfiles: [String: (endpoint: URL, tokenDigest: SHA256.Digest, identity: ProviderAccountIdentity)] = [:]
     private let connectionCheck: ((ProviderConnection) async -> ProviderStatus)?
+    private let accountSignOutAlerts: AccountSignOutAlerts?
     @Published private(set) var signingOutProvider: String?
     @Published private(set) var signOutFailedProvider: String?
     private let iso8601 = ISO8601DateFormatter()
@@ -73,12 +74,14 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private override init() {
         session = URLSession(configuration: .ephemeral)
         connectionCheck = nil
+        accountSignOutAlerts = AccountSignOutAlerts(defaults: .standard, home: FileManager.default.homeDirectoryForCurrentUser)
         super.init()
     }
 
     init(session: URLSession, connectionCheck: ((ProviderConnection) async -> ProviderStatus)? = nil) {
         self.session = session
         self.connectionCheck = connectionCheck
+        accountSignOutAlerts = nil
         super.init()
     }
 
@@ -244,6 +247,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             return
         }
         let id = UUID()
+        let polledAt = Date()
         refreshID = id
         isManualRefresh = manual
         isRefreshing = true
@@ -261,15 +265,24 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 for await result in group { results.append(result) }
             }
             guard !Task.isCancelled else { return }
-            applyGlobalStatuses(results, accounts: AccountStore.shared)
+            let accounts = AccountStore.shared
+            applyGlobalStatuses(results, accounts: accounts)
+            // Raw observations retain the native credential source. Saved rows can contain
+            // synthetic "not signed in globally" placeholders for other accounts.
+            for status in results where status.id == status.providerID {
+                observeAccountLogin(status, scope: AccountLoginScope(provider: status.providerID),
+                                    accountID: globalAccountIDs[status.providerID], polledAt: polledAt)
+            }
             let privateConnections = ProviderLaunchStore.shared.profiles.compactMap { profile -> (ProviderConnection, ProviderConnection)? in
                 guard let source = ProviderLaunchStore.shared.connection(profile, accounts: AccountStore.shared.accounts),
                       let original = AccountStore.shared.accounts.first(where: { $0.id == profile.accountID })?.connection(for: profile.providerID) else { return nil }
                 return (source, original)
             }
             @MainActor func applyPrivateStatus(connection: ProviderConnection, original: ProviderConnection, result: ProviderStatus) {
-                let expected = AccountStore.shared.accounts.first { $0.connection(for: connection.providerID)?.id == connection.id }?.email
-                applyScopedStatus(result, connection: connection, expectedEmail: expected, presentation: original)
+                guard let account = accounts.accounts.first(where: { $0.connection(for: connection.providerID)?.id == connection.id }) else { return }
+                let status = applyScopedStatus(result, connection: connection, expectedEmail: account.email, presentation: original)
+                observeAccountLogin(status, scope: AccountLoginScope(provider: connection.providerID, directory: connection.configDirectory),
+                                    accountID: account.id, polledAt: polledAt)
             }
             let claudeConnections = privateConnections.filter { $0.0.providerID == "claude" }
             await QuotaRefreshBatch.run(claudeConnections, measure: { await self.checkConnection($0.0, forceClaudeAuth: manual) }) { pair, result in
@@ -295,8 +308,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         claudeAuthorization.invalidate(directory: directory)
     }
 
+    @discardableResult
     func applyScopedStatus(_ result: ProviderStatus, connection: ProviderConnection, expectedEmail: String?,
-                           presentation: ProviderConnection? = nil) {
+                           presentation: ProviderConnection? = nil) -> ProviderStatus {
         let presented = presentation ?? connection
         let displayed: ProviderStatus
         let identityMismatch = result.hasCurrentQuotaMeasurement && presented.verifiedIdentity.map { expected in
@@ -314,6 +328,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         } else { displayed = presented.status(from: result) }
         subscriptions.removeAll { $0.id == presented.statusID }
         subscriptions.append(displayed)
+        return displayed
     }
 
     func signOutGlobally(_ providerID: String, accounts suppliedAccounts: AccountStore? = nil,
@@ -330,6 +345,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         task?.cancel()
         await task?.value
         task = nil
+        suppressAccountSignOut(AccountLoginScope(provider: providerID))
         if providerID == "claude" { Self.invalidateClaudeQuota(directory: nil) }
         let replacement: ProviderStatus
         do {
@@ -546,6 +562,41 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         return "\(status.name) \(account.badge)"
     }
 
+    func suppressAccountSignOut(_ scope: AccountLoginScope) {
+        accountSignOutAlerts?.suppress(scope)
+    }
+
+    func observeAccountLogin(_ status: ProviderStatus, scope: AccountLoginScope, accountID: String?, polledAt: Date) {
+        guard let accountSignOutAlerts, AppSettings.shared.isEnabled(scope.provider) else { return }
+        if scope.directory != nil, let accountID, let identity = ConnectionIdentity(status: status),
+           let expected = AccountStore.shared.accounts.first(where: { $0.id == accountID }),
+           (!expected.email.isEmpty && ConnectionIdentity.normalize(expected.email) != identity.email ||
+             expected.connection(for: scope.provider)?.verifiedIdentity.map { !$0.matches(identity) } == true) {
+            accountSignOutAlerts.suppress(scope)
+            return
+        }
+        guard let loss = accountSignOutAlerts.observe(status, scope: scope, accountID: accountID, polledAt: polledAt) else { return }
+        let account = loss.accountID.flatMap { id in AccountStore.shared.accounts.first { $0.id == id } }
+        if loss.accountID != nil && account?.connection(for: scope.provider) == nil { return }
+        if scope.directory == nil, let account {
+            // A saved profile has its own observation. The legacy Codex mirror uses the native home.
+            if scope.provider == "codex" {
+                let codex = CodexMonitoringStore.shared
+                if codex.activeAccountID != account.id && codex.profile(for: account) != nil { return }
+            } else if ProviderLaunchStore.shared.profile(scope.provider, accountID: account.id)?.native == false {
+                return
+            }
+        }
+        let name = ProviderCatalog.definition(for: scope.provider)?.name ?? status.name
+        let title = account.map { $0.badge.isEmpty ? name : "\(name) (\($0.badge))" } ?? name
+        sendNotification(
+            identifier: "aifleet-signout-\(UUID().uuidString)",
+            text: FleetNotificationText(title: "\(title) signed out", body: "Open AI Fleet Accounts to sign in again."),
+            kind: .accountSignOut,
+            soundEvent: .accountSignOut
+        )
+    }
+
     private func sendLimitNotification(
         providerName: String,
         windowLabel: String,
@@ -590,7 +641,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     private static func agentIdentifier(_ sessionID: String) -> String { "aifleet-agent-\(sessionID)" }
 
-    enum NotificationKind: String { case agent, quota, test }
+    enum NotificationKind: String { case agent, quota, accountSignOut, test }
     private nonisolated static let agentSessionKey = "agentSessionID"
     private nonisolated static let kindKey = "kind"
     var onNotificationAction: ((FleetNotificationAction) -> Void)?
@@ -668,8 +719,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         }
     }
 
-    /// Where a click on a banner leads: its session's pane, Providers for a quota alert, the menu
-    /// for a test. Dismissing does nothing.
+    /// Opens the corresponding session, provider list, account settings, or menu on a click.
     nonisolated static func notificationAction(
         identifier: String, kind: String?, sessionID: String?
     ) -> FleetNotificationAction? {
@@ -677,6 +727,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         if let sessionID, !sessionID.isEmpty { return .openSession(sessionID) }
         switch kind.flatMap(NotificationKind.init(rawValue:)) {
         case .quota: return .providers
+        case .accountSignOut: return .accounts
         case .test: return .menu
         case .agent, nil: return nil
         }
@@ -1156,6 +1207,7 @@ private final class KimiProfileRedirectGuard: NSObject, URLSessionTaskDelegate {
 enum FleetNotificationAction: Equatable {
     case openSession(String)
     case providers
+    case accounts
     case menu
 }
 

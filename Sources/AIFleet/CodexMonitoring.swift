@@ -19,7 +19,7 @@ struct CodexMonitoringResult {
 /// Independent, monitor-only logins. Never imports or overwrites the native home.
 @MainActor
 final class CodexMonitoringStore: ObservableObject {
-    static let shared = CodexMonitoringStore()
+    static let shared = CodexMonitoringStore(tracksAccountSignOuts: true)
     private static let minimumQuotaInterval: TimeInterval = 5 * 60
     @Published private(set) var profiles: [CodexMonitoringProfile]
     @Published private(set) var results: [String: CodexMonitoringResult] = [:]
@@ -37,6 +37,7 @@ final class CodexMonitoringStore: ObservableObject {
     private let defaults: UserDefaults
     private let root: URL
     private let loginAccounts: AccountStore?
+    private let tracksAccountSignOuts: Bool
     private var operation: CodexAuthenticationOperation?
     private var timer: Timer?
     private var quotaInterval = CodexMonitoringStore.minimumQuotaInterval
@@ -50,12 +51,14 @@ final class CodexMonitoringStore: ObservableObject {
     private let authenticate: @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void
 
     init(defaults: UserDefaults = .standard, root: URL? = nil, loginAccounts: AccountStore? = nil,
+         tracksAccountSignOuts: Bool = false,
          measure: ((URL, Bool) async -> CodexMonitoringResult)? = nil,
          authenticate: @escaping @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void = {
              try $0.run($1, timeout: $1 == .login ? 600 : 30, profileDirectory: $2)
          }) {
         self.defaults = defaults
         self.loginAccounts = loginAccounts
+        self.tracksAccountSignOuts = tracksAccountSignOuts
         sharedSnapshots = defaults.data(forKey: "codex.sharedLimitSnapshots")
             .flatMap { try? JSONDecoder().decode([String: CodexSharedLimitSnapshot].self, from: $0) } ?? [:]
         self.root = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -461,6 +464,14 @@ final class CodexMonitoringStore: ObservableObject {
         self.operation = operation
         authenticatingID = profile.id
         authenticationAction = action
+        if tracksAccountSignOuts, action == .logout {
+            let native = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+            let scope = AccountLoginScope(provider: "codex", directory: directory == native ? nil : directory.path)
+            StatusService.shared.suppressAccountSignOut(scope)
+            if directory == native, let saved = try? self.directory(for: profile) {
+                StatusService.shared.suppressAccountSignOut(AccountLoginScope(provider: "codex", directory: saved.path))
+            }
+        }
         let authenticate = self.authenticate
         let loginCandidate = candidate
         Task {
@@ -544,6 +555,7 @@ final class CodexMonitoringStore: ObservableObject {
         refreshing = true
         fetchingReports = includeReports
         let profiles = self.profiles
+        let polledAt = Date()
         refreshTask = Task {
             var byHome: [URL: [CodexMonitoringProfile]] = [:]
             var homes: [URL] = []
@@ -568,8 +580,9 @@ final class CodexMonitoringStore: ObservableObject {
                     let directory = try self.measurementDirectory(for: profile)
                     // An unconnected profile must not launch app-server or create credentials.
                     guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("auth.json").path) else {
-                        self.results[profile.id] = CodexMonitoringResult(status: LocalProviderAuth.signedOut.status(for: ProviderCatalog.codex),
-                                                                       usage: nil, usageError: nil)
+                        let status = LocalProviderAuth.signedOut.status(for: ProviderCatalog.codex)
+                        self.results[profile.id] = CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+                        self.observeAccountLogin(status, profile: profile, directory: directory, polledAt: polledAt)
                         continue
                     }
                     if byHome[directory] == nil { homes.append(directory) }
@@ -588,6 +601,7 @@ final class CodexMonitoringStore: ObservableObject {
                     } else {
                         self.results[profile.id] = result
                     }
+                    self.observeAccountLogin(result.status, profile: profile, directory: directory, polledAt: polledAt)
                     guard let active = self.activeAccountID, profile.accountID == active else { continue }
                     do {
                         let saved = try self.directory(for: profile)
@@ -600,6 +614,13 @@ final class CodexMonitoringStore: ObservableObject {
                 }
             }
         }
+    }
+
+    private func observeAccountLogin(_ status: ProviderStatus, profile: CodexMonitoringProfile, directory: URL, polledAt: Date) {
+        let native = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        guard tracksAccountSignOuts, directory != native, let accountID = profile.accountID else { return }
+        StatusService.shared.observeAccountLogin(status, scope: AccountLoginScope(provider: "codex", directory: directory.path),
+                                                 accountID: accountID, polledAt: polledAt)
     }
 
     private func recordMeasurementError(_ error: Error, profile: CodexMonitoringProfile) {

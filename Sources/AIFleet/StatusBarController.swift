@@ -400,6 +400,9 @@ final class StatusBarController: NSObject {
         case .providers:
             screen.tab = .providers
             showPopoverIfNeeded()
+        case .accounts:
+            SettingsNavigation.shared.tab = "accounts"
+            openWindowFromMenu(openSettings)
         case .menu:
             showPopoverIfNeeded()
         }

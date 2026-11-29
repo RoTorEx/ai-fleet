@@ -3,7 +3,7 @@ import CryptoKit
 import UserNotifications
 
 enum NotificationSoundEvent: String, CaseIterable, Identifiable {
-    case done, needsYou, quota
+    case done, needsYou, quota, accountSignOut
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum NotificationSoundEvent: String, CaseIterable, Identifiable {
         case .done: return "Reply ready"
         case .needsYou: return "Needs you"
         case .quota: return "Quota warning"
+        case .accountSignOut: return "Unexpected sign-out"
         }
     }
 
@@ -23,7 +24,7 @@ enum NotificationSoundEvent: String, CaseIterable, Identifiable {
         switch self {
         case .done: return "agent/complete-felt-fifth.wav"
         case .needsYou: return "agent/help-chirp-pair.wav"
-        case .quota: return NotificationSoundChoice.systemDefault.id
+        case .quota, .accountSignOut: return NotificationSoundChoice.systemDefault.id
         }
     }
 
@@ -31,7 +32,7 @@ enum NotificationSoundEvent: String, CaseIterable, Identifiable {
         switch self {
         case .done: return "system/Glass.aiff"
         case .needsYou: return "system/Funk.aiff"
-        case .quota: return NotificationSoundChoice.systemDefault.id
+        case .quota, .accountSignOut: return NotificationSoundChoice.systemDefault.id
         }
     }
 }

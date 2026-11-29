@@ -349,6 +349,14 @@ enum CodexTerminalLaunch {
                     }
                 } else if !loginStatus { marker = try registerSession(directory: plan.directory, owner: plan.selection.map { ("codex", $0.accountID, $0.profileID) }) }
             }
+            if TerminalSignOutIntent.isLogout(arguments, command: subcommand(arguments)) {
+                let native = home.appendingPathComponent(".codex").standardizedFileURL.path
+                let directory = plan.environment["CODEX_HOME"].flatMap {
+                    $0.isEmpty ? nil : URL(fileURLWithPath: $0).standardizedFileURL.path
+                }
+                TerminalSignOutIntent.record(for: AccountLoginScope(provider: "codex", directory: directory == native ? nil : directory),
+                                             home: home)
+            }
             for key in environment.keys where plan.environment[key] == nil { unsetenv(key) }
             for (key, value) in plan.environment { setenv(key, value, 1) }
             let values = ([plan.executable.path] + plan.arguments).map { strdup($0) }
