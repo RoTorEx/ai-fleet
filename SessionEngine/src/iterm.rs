@@ -80,9 +80,10 @@ pub fn observe(panes: &[Pane]) -> Result<Observed> {
     call(c"observe", &panes)
 }
 
-pub fn jump(pane: &Pane) -> Result<()> {
-    if !call::<bool>(c"jump", pane)? {
-        bail!("Selected pane could not be confirmed");
+/// Selects the pane and returns its window number (the macOS CGWindowID).
+pub fn jump(pane: &Pane) -> Result<u32> {
+    match call::<u32>(c"jump", pane)? {
+        0 => bail!("Selected pane could not be confirmed"),
+        window => Ok(window),
     }
-    Ok(())
 }

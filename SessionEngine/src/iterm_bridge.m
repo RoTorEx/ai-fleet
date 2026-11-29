@@ -209,19 +209,22 @@ static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTi
     return @{@"texts": texts, @"titles": titles, @"focused": focused ?: NSNull.null};
 }
 
-static BOOL jump(SBApplication<FleetITermApplication> *app, NSDictionary *pane, NSTimeInterval deadline) {
+// Returns the selected window's number (its CGWindowID), or 0 when the pane was not confirmed.
+static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *pane, NSTimeInterval deadline) {
     NSDictionary *target = resolve(app, pane, deadline);
-    if (!target) return NO;
+    if (!target) return 0;
     [(id<FleetITermWindow>)target[@"window"] select];
     [(id<FleetITermTab>)target[@"tab"] select];
     [(id<FleetITermSession>)target[@"session"] select];
     [app activate];
     NSTimeInterval confirmation = now() + 0.25;
     do {
-        if ([[[[app currentWindow] currentSession] id] isEqualToString:pane[@"id"]]) return YES;
+        if ([[[[app currentWindow] currentSession] id] isEqualToString:pane[@"id"]]) {
+            return [(id<FleetITermWindow>)target[@"window"] id];
+        }
         [NSThread sleepForTimeInterval:0.01];
     } while (now() < confirmation);
-    return NO;
+    return 0;
 }
 
 static NSDictionary *request(const char *operation, id input) {
@@ -240,7 +243,8 @@ static NSDictionary *request(const char *operation, id input) {
     if (strcmp(operation, "list") == 0) return @{@"value": listPanes(app, input, deadline)};
     if (strcmp(operation, "observe") == 0) return @{@"value": observe(app, input, deadline)};
     if (strcmp(operation, "jump") == 0) {
-        return jump(app, input, deadline) ? @{@"value": @YES} : @{@"error": @"Selected pane could not be confirmed"};
+        NSInteger window = jump(app, input, deadline);
+        return window > 0 ? @{@"value": @(window)} : @{@"error": @"Selected pane could not be confirmed"};
     }
     return @{@"error": @"Invalid iTerm2 operation"};
 }

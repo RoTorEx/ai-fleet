@@ -30,7 +30,8 @@ Input (one JSON object per line):
 ```
 
 Responses contain protocol: 1, requestID, kind and optional error. Snapshots
-contain sessions and observedAt in epoch seconds. Sessions retain process
+contain sessions and observedAt in epoch seconds. A successful jump adds
+windowID, the selected iTerm2 window's macOS window number. Sessions retain process
 identity, project, terminal-derived name, optional location, observed activity
 and optional bound provider metadata. Errors are not empty successful snapshots.
 EOF joins workers and drops their helpers. There is no accepted terminal text or

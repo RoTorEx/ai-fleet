@@ -232,6 +232,13 @@ leaves. Alerts delivered before a Fleet restart are not tracked and stay in
 Notification Center until dismissed.
 
 Clicking an alert selects that exact iTerm2 window, tab and pane by session ID.
+It then brings that window's Space forward, even when macOS is set not to switch
+Spaces on app activation, and moves the pointer into the window when it is
+outside, so the window's display takes keyboard and mouse input. Activation alone
+cannot change Spaces with that setting off, so Fleet fronts the window through
+the private SkyLight call window switchers use; if a future macOS removes it, the
+pane is still selected and only the Space change is lost. A row click in the
+Agents panel never changes Spaces.
 If the session has ended or the pane cannot be verified, Fleet opens Agents with
 the reason. A successful click never shows Fleet's own menu. macOS activates the
 app to deliver a click, and that activation also arrives as a relaunch, which

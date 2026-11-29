@@ -132,6 +132,8 @@ struct AgentReply: Decodable {
     let observedAt: Double?
     let sessionID: String?
     let error: String?
+    /// The jumped-to iTerm2 window number (its CGWindowID), sent with a successful jump.
+    var windowID: UInt32? = nil
 }
 
 /// One bundled process, JSON lines over pipes; no shell and no external CLI lookup.
@@ -215,7 +217,7 @@ final class AgentSessionsService: ObservableObject {
     private let executableURL: URL?
     private var notificationHandler: ((AgentAlert) -> Void)?
     private var notificationTracker: AgentNotificationTracker?
-    private var notificationJump: (sessionID: String, completion: (String?) -> Void)?
+    private var notificationJump: (sessionID: String, completion: (_ error: String?, _ windowID: UInt32?) -> Void)?
     private var isObserving: Bool { isVisible || notificationHandler != nil || notificationJump != nil }
 
     init(executableURL: URL? = nil) {
@@ -350,7 +352,7 @@ final class AgentSessionsService: ObservableObject {
         sendJump(to: session.id)
     }
 
-    func jumpFromNotification(_ sessionID: String, completion: @escaping (String?) -> Void) {
+    func jumpFromNotification(_ sessionID: String, completion: @escaping (_ error: String?, _ windowID: UInt32?) -> Void) {
         guard pendingJump == nil, notificationJump == nil else { return }
         notificationJump = (sessionID, completion)
         jumpError = nil
@@ -376,14 +378,14 @@ final class AgentSessionsService: ObservableObject {
         }
     }
 
-    private func finishJump(error: String?) {
+    private func finishJump(error: String?, windowID: UInt32? = nil) {
         pendingJump = nil
         jumpingID = nil
         jumpError = error
         let completion = notificationJump?.completion
         notificationJump = nil
         if !isObserving { stopObservation() }
-        completion?(error)
+        completion?(error, error == nil ? windowID : nil)
     }
 
     func receive(_ data: Data) {
@@ -433,7 +435,7 @@ final class AgentSessionsService: ObservableObject {
                 }
             }
         } else if reply.kind == "jump", reply.requestID == pendingJump {
-            finishJump(error: reply.error)
+            finishJump(error: reply.error, windowID: reply.windowID)
         }
     }
 }

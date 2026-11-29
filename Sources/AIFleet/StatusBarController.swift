@@ -409,10 +409,12 @@ final class StatusBarController: NSObject {
     }
 
     private func openAgentSession(_ sessionID: String) {
-        agents.jumpFromNotification(sessionID) { [weak self] error in
+        agents.jumpFromNotification(sessionID) { [weak self] error, windowID in
             guard let self else { return }
             if error == nil {
                 self.closePopoverIfNeeded()
+                // Only a notification click may change Spaces; a row click in the panel never does.
+                if let windowID { WindowReveal.reveal(windowID: windowID) }
             } else {
                 self.screen.tab = .agents
                 self.showPopoverIfNeeded()

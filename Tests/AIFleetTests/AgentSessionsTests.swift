@@ -273,7 +273,7 @@ final class AgentSessionsTests: XCTestCase {
         printf '%s\n' '{"protocol":1,"requestID":1,"kind":"snapshot","sessions":\#(rowJSON)}'
         IFS= read -r request || exit 0
         case "$request" in
-            *'"sessionId":"7-10"'*) printf '%s\n' '{"protocol":1,"requestID":2,"kind":"jump","sessionID":"7-10"}' ;;
+            *'"sessionId":"7-10"'*) printf '%s\n' '{"protocol":1,"requestID":2,"kind":"jump","sessionID":"7-10","windowID":4242}' ;;
             *) printf '%s\n' '{"protocol":1,"requestID":2,"kind":"jump","error":"Wrong session"}' ;;
         esac
         while IFS= read -r request; do :; done
@@ -283,8 +283,9 @@ final class AgentSessionsTests: XCTestCase {
 
         let live = AgentSessionsService(executableURL: executable)
         var didOpen = false
-        live.jumpFromNotification("7-10") { error in
+        live.jumpFromNotification("7-10") { error, window in
             XCTAssertNil(error)
+            XCTAssertEqual(window, 4242, "The notification click needs the window to reveal its Space")
             didOpen = true
         }
         for _ in 0..<100 where !didOpen { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -294,7 +295,7 @@ final class AgentSessionsTests: XCTestCase {
 
         let expired = AgentSessionsService(executableURL: executable)
         var error: String?
-        expired.jumpFromNotification("7-09") { error = $0 }
+        expired.jumpFromNotification("7-09") { error = $0; XCTAssertNil($1) }
         for _ in 0..<100 where error == nil { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(error, "This session has ended or its iTerm2 pane could not be found.")
         XCTAssertNil(expired.selectedID)
