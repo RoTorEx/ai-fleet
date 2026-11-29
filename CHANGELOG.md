@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.15] - 2026-11-29
+
 - Keep a rate-limited account's last-known limits in place and in color for up to 30 minutes instead of greying it and moving it below other providers.
 - After an HTTP 429, check that account's quota every 15 minutes for two hours instead of every 5, so Fleet stops competing with the provider's own CLI.
 
