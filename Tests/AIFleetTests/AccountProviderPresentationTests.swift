@@ -294,4 +294,25 @@ final class AccountProviderPresentationTests: XCTestCase {
         XCTAssertEqual(displayed.authentication, .unknown)
         XCTAssertNil(codex.usage(for: account, global: displayed, accounts: accounts.visibleAccounts))
     }
+
+    func testBriefRateLimitPauseKeepsLastKnownLimitsLookingCurrent() {
+        let window = ProviderLimitWindow(id: "5h", label: "5h", remainingPercent: 88, resetAt: nil)
+        func paused(measuredAgo: TimeInterval) -> ProviderStatus {
+            ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "88% left",
+                           lastUpdated: Date().addingTimeInterval(-measuredAgo), remainingPercent: 88,
+                           limitWindows: [window], authentication: .signedIn)
+                .withQuotaNotice("Last known at 22:01 · retry at 22:12", reason: .rateLimited)
+        }
+        let recent = paused(measuredAgo: 9 * 60)
+        XCTAssertFalse(recent.hasCurrentQuota, "Quota summaries still count it as not freshly measured")
+        XCTAssertTrue(recent.isBrieflyRateLimited)
+        XCTAssertTrue(MenuConnectionState(status: recent).available)
+        let old = paused(measuredAgo: ProviderStatus.briefRateLimitAge + 60)
+        XCTAssertFalse(MenuConnectionState(status: old).available)
+        XCTAssertEqual(MenuConnectionState(status: old).marker, "?")
+        let network = ProviderStatus(id: "claude", name: "Claude", state: .ok, detail: "", lastUpdated: Date(),
+                                     remainingPercent: 88, authentication: .signedIn)
+            .withQuotaNotice("Last known", reason: .network)
+        XCTAssertFalse(network.isBrieflyRateLimited, "Only a 429 pause is brief by design")
+    }
 }

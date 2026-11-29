@@ -24,7 +24,7 @@ func menuConnectionMark(_ entry: MenuAccountConnection, lowestID: String?) -> St
 
 struct MenuConnectionState {
     let status: ProviderStatus
-    var available: Bool { status.hasCurrentQuota }
+    var available: Bool { status.hasCurrentQuota || status.isBrieflyRateLimited }
     var marker: String { available ? "○" : status.authentication.needsAccess ? "×" : "?" }
     var detail: String {
         if status.providerID == GLMCodingPlan.providerID || status.providerID == "antigravity" && status.quotaFailure == .credentialsExpired

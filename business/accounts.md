@@ -126,7 +126,12 @@ Claude's provider color and lowest-quota comparison use its tightest
 account-wide window. Model caps such as Fable display their own percentage
 and window color.
 Any connection without current limits is gray, even if its CLI reports a configured login; a missing measurement never
-looks ready. Quota rows sit in shared columns (period, right-aligned remaining,
+looks ready. The exception is a short HTTP 429 pause: while the last successful
+reading is at most 30 minutes old, the row keeps its color, mark and place among
+its provider's accounts. A rate limit says nothing about the account, and
+greying the active account and moving it below other providers for a few
+minutes read as a failure. Older readings turn gray as before. Quota summaries,
+alerts and the Lowest recommendation still treat the paused reading as stale. Quota rows sit in shared columns (period, right-aligned remaining,
 reset) indented slightly inside the provider name; the reset date keeps a clear
 gap from the value. An unavailable row shows its short reason on one line.
 "Login status unknown" means the login check gave no answer; "Sign in required"
