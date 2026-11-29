@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.13] - 2026-11-29
+
 - Show the monthly quota of a Qwen Code Alibaba Model Studio Token Plan key through Alibaba's Bailian CLI (`bl usage token-plan`), with install and sign-in hints when the CLI or its login is missing.
 - Remove Switch from Qwen rows: one Qwen login is expected, and an API-key setup is not per account. A stored Qwen selection no longer exports `QWEN_HOME`.
 - Detect Qwen Code API-key logins from `settings.json` instead of requiring qwen.ai credentials.
