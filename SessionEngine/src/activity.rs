@@ -212,15 +212,19 @@ pub struct Progress {
     pub last_message: Option<String>,
     /// The pending question from the bound transcript.
     pub question: Option<String>,
+    /// The tool call awaiting its result in the bound transcript.
+    pub pending_tool: Option<String>,
     pub native_metadata: bool,
 }
 impl Progress {
-    /// The agent's text for the row: its pending question while the session waits on it,
-    /// otherwise its latest message.
+    /// The agent's text for the row: its pending question while the session waits on it, the
+    /// tool call it asks to approve, otherwise its latest message.
     pub fn text(&self) -> Option<&str> {
+        let label = self.label();
         self.question
             .as_deref()
-            .filter(|_| self.label() == "Question")
+            .filter(|_| label == "Question")
+            .or(self.pending_tool.as_deref().filter(|_| label == "Approval"))
             .or(self.last_message.as_deref())
     }
 }
@@ -601,6 +605,23 @@ mod tests {
                 .state,
             State::Idle
         );
+    }
+    #[test]
+    fn approval_shows_the_tool_call_it_approves() {
+        let claude = process::Provider::Claude;
+        let prompt = " Bash command\n\n   git commit -q -F -\n   Commit the fix\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No";
+        let mut p = Progress {
+            native_metadata: true,
+            last_message: Some("Both tests pass.".into()),
+            pending_tool: Some("Bash: git commit -q -F -".into()),
+            ..Progress::default()
+        };
+        p.observe(Some(&Observation::parse(prompt, claude)), false);
+        assert_eq!(p.label(), "Approval");
+        assert_eq!(p.text(), Some("Bash: git commit -q -F -"));
+        // Without a pending call the latest message still speaks for the session.
+        p.pending_tool = None;
+        assert_eq!(p.text(), Some("Both tests pass."));
     }
     #[test]
     fn pending_tool_question_is_the_text_while_the_session_waits_on_it() {

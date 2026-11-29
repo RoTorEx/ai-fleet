@@ -81,6 +81,7 @@ fn apply(
             progress.requested_at = None;
             progress.updated_at = None;
             progress.question = None;
+            progress.pending_tool = None;
         }
     }
     let mut activity_states = HashMap::new();
@@ -106,6 +107,7 @@ fn apply(
             p.request = metadata.request.or(p.request.take());
             p.last_message = metadata.last_message;
             p.question = metadata.question;
+            p.pending_tool = metadata.pending_tool;
         }
     }
     activity_states

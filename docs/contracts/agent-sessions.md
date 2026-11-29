@@ -55,6 +55,12 @@ result arrives or the user sends a new message; the asynchronous Codex tool
 returns `{"accepted":true}` at once, which is not an answer. A pending question
 makes an idle session `question`, and `answer` then carries the question instead
 of the latest agent message.
+For Claude, the latest `tool_use` without its `tool_result` is the pending tool
+call; while the session is `approval`, `answer` carries it as one line (`Bash:
+<command>`, `Edit: <file name>`, `WebFetch: <url>`, or the tool name) instead of
+the latest agent message. A new request clears it. A Claude `user` record is a
+request only without `toolUseResult`, `isMeta` or `isCompactSummary`, and with no
+`origin.kind` or `origin.kind` `human`.
 
 ## States
 
