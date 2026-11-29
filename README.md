@@ -136,31 +136,33 @@ sessions keep their current authorization. **Sign out** clears only the selected
 account's saved Codex login, and is refused while its Fleet sessions are running.
 
 Use **Save current login** to retain an already authenticated Codex account.
-**Switch** changes the provider's default for ordinary commands, including
-`codex resume` from an already integrated terminal. **Launch in Terminal**
+**Switch** changes the provider's default for new ordinary commands, including
+`codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal**
 opens one session with that account and preserves the default. Codex and Claude use the policy selected in Settings → General: Next launch
 only (default), Wait for exit, Stop gracefully, or Force quit. Stopping policies
 show the affected PIDs and require confirmation. Unverified account ownership
 requires manual review in Processes. See [Switch recovery](business/switch-recovery.md).
-If a native installer owns the command path, Switch can offer to create a
-new `~/.zlogin` for Codex, Claude, Kimi, Qwen, and Gemini. Review the line in the
-dialog and open a new zsh login terminal after enabling it. For an existing
-login file, add the line yourself and reopen AI Fleet and the terminal.
+AI Fleet never changes `PATH`, shell startup files or provider executables:
+`codex`, `claude` and the other commands always run the vendor installation.
+Switch reaches terminals only through each CLI's documented home variable
+(`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, `QWEN_HOME`,
+`GEMINI_CLI_HOME`). Add this line to your own zsh configuration once:
 
 ```sh
-export PATH="$HOME/.local/share/ai-fleet/bin:$PATH"
+[[ ! -r "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh" ]] || source "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh"
 ```
 
-Run the same line once in a shell already open. Later account switches apply
-on the next command. Native installers keep their own command paths and updates.
-Existing installations may still use their Fleet-owned shims in `~/.local/bin`.
+Before each prompt the hook exports the selected accounts' homes and unsets
+them again for a native default, so open terminals follow a later Switch at
+their next prompt. A value you export yourself is left alone, and running
+programs keep the environment they started with. Without the line, Switch is
+saved but terminals keep the native default; Launch in Terminal still works.
+Credentials stay account-specific while history, settings, instructions and
+skills remain shared. Each Codex home has its own background server.
 
-New interactive launches do not attach to the old shared daemon. Credentials stay
-account-specific while history, settings, instructions and skills remain shared.
-Explicit CODEX_HOME/remote invocations and server-management commands retain their
-native scope. Switching the default leaves session launches to the user.
-To remove the separate command directory from future zsh sessions, remove the
-line from `~/.zlogin`. For legacy setups, remove only the Fleet-owned shims.
+On launch, AI Fleet 1.7.12 removes the command shims and the `~/.zlogin` PATH
+line that 1.7.11 created. Only files carrying Fleet's own marker and that exact
+line are removed.
 
 **Processes** lists recognized Codex, Claude, Kimi, Qwen, Gemini, Antigravity and Grok
 processes, including detached servers and helpers. Use

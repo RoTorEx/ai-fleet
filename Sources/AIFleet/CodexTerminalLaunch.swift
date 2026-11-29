@@ -20,11 +20,9 @@ enum CodexTerminalLaunch {
     ]
 
     enum Failure: LocalizedError {
-        case integrationConflict, redirectedPath, invalidSelection, missingCLI, preparationFailed, conflictingOverride
+        case redirectedPath, invalidSelection, missingCLI, preparationFailed, conflictingOverride
         var errorDescription: String? {
             switch self {
-            case .integrationConflict:
-                return "The codex command path is already owned by another tool. No command or login was replaced."
             case .redirectedPath:
                 return "A launch path is redirected. No account was selected."
             case .invalidSelection:
@@ -65,20 +63,19 @@ enum CodexTerminalLaunch {
         return selection
     }
 
-    static func choose(_ selection: CodexLaunchSelection, home: URL, application: URL,
+    /// Records the account for new ordinary `codex` commands. Terminals receive it through
+    /// the shell launch environment; the native command path is never touched.
+    static func choose(_ selection: CodexLaunchSelection, home: URL,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws {
         guard nativeExecutable(environment: environment) != nil else { throw Failure.missingCLI }
         let saved = try profileDirectory(selection, home: home)
         let directory = selection.usesStandardHome ? home.appendingPathComponent(".codex") : saved
         try validateIdentity(selection, directory: directory)
-        // Preflight before preparing the profile; preserve unrelated command installations.
-        let shim = TerminalCommandIntegration.directory(home, environment: environment).appendingPathComponent("codex")
-        try checkShim(shim)
         if directory != home.appendingPathComponent(".codex") {
             try prepareSharedState(directory: directory, home: home)
         }
-        try installShim(home: home, application: application, environment: environment)
         try atomicWrite(JSONEncoder().encode(selection), to: selectionURL(home: home), mode: 0o600)
+        try ShellLaunchEnvironment.write(home: home)
     }
 
     static func validateIdentity(_ selection: CodexLaunchSelection, directory: URL) throws {
@@ -157,37 +154,12 @@ enum CodexTerminalLaunch {
         return fallback
     }
 
+    /// Recognizes a retired 1.7.x command shim so discovery skips it and cleanup can remove it.
     static func isShim(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         let prefix = (try? handle.read(upToCount: 256)) ?? Data()
         return String(data: prefix, encoding: .utf8)?.contains(shimMarker) == true
-    }
-
-    private static func checkShim(_ url: URL) throws {
-        try checkPath(url)
-        if FileManager.default.fileExists(atPath: url.path), !isShim(url) { throw Failure.integrationConflict }
-    }
-
-    static func validatedShimPath(home: URL, environment: [String: String]) throws -> URL {
-        let shim = TerminalCommandIntegration.directory(home, environment: environment).appendingPathComponent("codex")
-        try checkShim(shim)
-        return shim
-    }
-
-    static func installShim(home: URL, application: URL,
-                            environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        let shim = try validatedShimPath(home: home, environment: environment)
-        let executable = application.appendingPathComponent("Contents/MacOS/AIFleet")
-        let quote = ClaudeProfileLaunch.shellQuote
-        let script = "#!/bin/sh\n\(shimMarker)\nexec \(quote(executable.path)) --fleet-codex \"$@\"\n"
-        try atomicWrite(Data(script.utf8), to: shim, mode: 0o700)
-    }
-
-    /// Keeps an existing shim on the running app; never creates one or replaces another command.
-    static func refreshShimIfInstalled(home: URL, application: URL) throws {
-        guard isShim(TerminalCommandIntegration.directory(home).appendingPathComponent("codex")) else { return }
-        try installShim(home: home, application: application)
     }
 
     static func checkPath(_ url: URL) throws {
@@ -235,16 +207,6 @@ enum CodexTerminalLaunch {
         return nil
     }
 
-    static func shouldRoute(_ arguments: [String], environment: [String: String]) -> Bool {
-        if ProviderConnection.global("codex").overrideKeys.contains(where: { environment[$0] != nil }) { return false }
-        if arguments.contains(where: { $0 == "--remote" || $0.hasPrefix("--remote=") }) { return false }
-        // Server control and diagnostics retain their native scope. User-supplied prompts
-        // and option values must not accidentally be interpreted as subcommands.
-        if arguments.contains("--help") || arguments.contains("-h") || arguments.contains("--version") || arguments.contains("-V") { return false }
-        let nativeCommands = ["agents", "queue", "app-server", "remote-control", "app", "update", "completion", "doctor", "help"]
-        return !nativeCommands.contains(subcommand(arguments) ?? "")
-    }
-
     struct Plan {
         let executable: URL
         let arguments: [String]
@@ -258,8 +220,8 @@ enum CodexTerminalLaunch {
                      explicitSelection: CodexLaunchSelection? = nil) throws -> Plan {
         guard let native = nativeExecutable(environment: environment) else { throw Failure.missingCLI }
         let standard = home.appendingPathComponent(".codex")
-        let selection = try explicitSelection ?? (shouldRoute(arguments, environment: environment) ? readSelection(home: home) : nil)
-        guard let selection else {
+        // Only an explicit one-off launch is routed. Ordinary commands run the native CLI as is.
+        guard let selection = explicitSelection else {
             return Plan(executable: native, arguments: arguments, environment: environment,
                         selection: nil, directory: standard, routed: false)
         }
@@ -321,7 +283,7 @@ enum CodexTerminalLaunch {
         var marker: URL?
         do {
             let info = arguments == ["--fleet-launch-info"]
-            let scoped = explicitSelection != nil || shouldRoute(arguments, environment: environment)
+            let scoped = explicitSelection != nil
             let transition = !info && scoped ? try ProviderTransitionLock(provider: "codex", home: home, exclusive: false) : nil
             defer { withExtendedLifetime(transition) {} }
             let plan = try plan(arguments: info ? [] : arguments, home: home, environment: environment,

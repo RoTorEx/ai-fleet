@@ -820,15 +820,16 @@ struct ProviderLimitRow: View {
 @MainActor
 func confirmTerminalSwitchSetup() -> Bool {
     let alert = NSAlert()
-    alert.messageText = "Enable terminal switching?"
+    alert.messageText = "Terminals are not following Switch yet"
     alert.informativeText = """
-        AI Fleet will create ~/.zlogin with the following line.
+        AI Fleet never changes PATH or your shell files. Add this line to your zsh configuration, \
+        then open a new terminal. Terminals pick up later switches at their next prompt.
 
-        \(TerminalCommandIntegration.zshLoginPath)
+        \(ShellLaunchEnvironment.sourceLine)
 
-        Open a new zsh login terminal for ordinary commands to use the selected account.
+        Switch is saved either way; Launch in Terminal works without this line.
         """
-    alert.addButton(withTitle: "Enable and Switch")
+    alert.addButton(withTitle: "Switch")
     alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
     alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
     return alert.runModal() == .alertFirstButtonReturn

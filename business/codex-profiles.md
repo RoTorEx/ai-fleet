@@ -5,30 +5,29 @@
 Users can keep multiple Codex accounts signed in and select which account the next
 ordinary `codex` command uses. Its UI action is Switch, following the
 [provider-independent contract](provider-switching.md). Selecting an account never replaces standard credentials or retargets an existing
-conversation. Process stopping follows the explicit [Switch recovery](switch-recovery.md) policy. A terminal
-already open needs the selected command directory added to its `PATH` once;
-subsequent selections apply on the next command without reopening the terminal.
+conversation. Process stopping follows the explicit [Switch recovery](switch-recovery.md) policy. Terminals
+that source Fleet's shell hook pick up a selection at their next prompt.
 Launch in Terminal starts Codex under the chosen row's credentials in the configured
 terminal, without changing the default for ordinary commands. Native shared-credential
 replacement remains an internal recovery path guarded by running-process checks.
 
-The command integration is a Fleet-owned shim in the shared
-[terminal command directory](provider-switching.md). It invokes the installed
-app's terminal entry point and reads the atomically written
-`~/Library/Application Support/AI Fleet/CodexLaunch/default.json` on every launch.
-That file contains account/profile/workspace IDs, email and whether the existing
-standard home owns this account; it contains no credential. A conflicting executable
-or redirected installation path is refused rather than replaced. Native executable
-discovery skips the Fleet shim and tracks package-manager updates. The app's own
-quota/login readers always use native Codex rather than the shim.
+The selection is stored atomically in
+`~/Library/Application Support/AI Fleet/CodexLaunch/default.json`. It holds
+account/profile/workspace IDs, the email and whether the existing standard home
+owns this account; it contains no credential. For a profile account, the
+[shell launch environment](provider-switching.md) exports `CODEX_HOME` as that
+profile and `CODEX_SQLITE_HOME` as the standard home. The standard-home account
+exports nothing. Ordinary `codex` runs unmodified from the user's `PATH`.
+Native Codex keeps its app-server control socket under `CODEX_HOME`, so each
+profile uses its own background server and the standard server cannot impose
+its account. Profile homes keep file-based `auth.json` credentials. `resume` and
+`fork` follow the exported home; history remains shared.
 
-New interactive launches use `--no-daemon`, file credential storage and the selected
-workspace ID, so an existing background server cannot impose its account. `resume`
-and `fork` use the same selection; history remains shared. Explicit CODEX_HOME,
-CODEX_SQLITE_HOME, access-token and remote-server invocations retain their native
-scope. Server control, agents/queue, installation, help and version commands retain
-native behavior. `codex agents` describes the native shared server, not all isolated
-processes; Fleet's Agents view remains the local session overview.
+Launch in Terminal additionally passes `--no-daemon`, file credential storage, the
+saved workspace ID and an explicit `sqlite_home`, and checks the saved identity
+first. Native executable discovery skips retired Fleet shims and tracks
+package-manager updates. `codex agents` describes the native shared server, not
+all isolated processes; Fleet's Agents view remains the local session overview.
 
 For the account already owning the standard login, new commands retain that home:
 Fleet never creates a second refresh consumer from its saved checkpoint. Other
@@ -43,9 +42,10 @@ Only the exact standard config link is accepted by the profile path validator;
 redirected credential files/directories remain refused. Standard config changes
 therefore apply to subsequent launches without copying stale configuration.
 
-A session marker follows the terminal entry point's PID through exec. Login/logout
-refuses while that account has registered live sessions; selecting another account
-remains allowed. Stale markers are removed on later launches. Provider quota
+A session marker follows a Launch in Terminal PID through exec. Ordinary commands
+started through the shell hook register no marker. Login/logout refuses while
+that account has registered live sessions; selecting another account remains
+allowed. Stale markers are removed on later launches. Provider quota
 selection does not migrate running requests or establish cross-account resumability;
 that full live transition remains a separate user check. Account-wide tokens never
 borrow the shared local history's model/cost accounting.
