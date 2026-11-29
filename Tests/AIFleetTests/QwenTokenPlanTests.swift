@@ -87,4 +87,41 @@ final class QwenTokenPlanTests: XCTestCase {
         XCTAssertNil(QwenTokenPlan.command(bl: bl, node: { _ in nil }), "A Node script without Node cannot run")
         XCTAssertNil(QwenTokenPlan.command(bl: nil, node: { _ in node }))
     }
+
+    func testTokensLeftScaleThisMacsCycleUsageByTheUsedFraction() {
+        XCTAssertEqual(QwenTokenPlan.estimateTokensLeft(localTokens: 2_000_000, usedFraction: 0.02), 98_000_000)
+        XCTAssertNil(QwenTokenPlan.estimateTokensLeft(localTokens: 2_000_000, usedFraction: 0.004), "A rounded sub-1% fraction cannot be scaled")
+        XCTAssertNil(QwenTokenPlan.estimateTokensLeft(localTokens: 0, usedFraction: 0.5))
+        XCTAssertNil(QwenTokenPlan.estimateTokensLeft(localTokens: 10, usedFraction: 1))
+
+        let data = Data(#"{"per1MonthPercentage":0.25,"per1MonthResetTime":1798646400000,"hasQuotaData":true}"#.utf8)
+        var asked: Date?
+        let status = QwenTokenPlan.decode(data, exitCode: 0, tokensSince: { asked = $0; return 1_000_000 })
+        XCTAssertEqual(status.limitWindows.first?.estimatedTokensLeft, 3_000_000)
+        XCTAssertEqual(asked, Date(timeIntervalSince1970: 1_798_646_400 - 31 * 86_400))
+        XCTAssertNil(QwenTokenPlan.decode(data, exitCode: 0).limitWindows.first?.estimatedTokensLeft)
+    }
+
+    func testLocalTokensCountApiKeyRequestsInTheCycleOnly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try """
+        {"timestamp":"2026-11-29T19:21:27.458Z","authType":"openai","totalTokens":100}
+        {"timestamp":"2026-11-29T19:22:00Z","authType":"openai","totalTokens":50}
+        {"timestamp":"2026-11-01T10:00:00.000Z","authType":"openai","totalTokens":1000}
+        {"timestamp":"2026-11-29T19:23:00.000Z","authType":"qwen-oauth","totalTokens":7}
+        not json
+        """.write(to: root.appendingPathComponent("token-usage-2026-11.jsonl"), atomically: true, encoding: .utf8)
+        try "{}".write(to: root.appendingPathComponent("other.jsonl"), atomically: true, encoding: .utf8)
+        let start = ISO8601DateFormatter().date(from: "2026-11-20T00:00:00Z")!
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, directory: root), 150)
+    }
+
+    func testEstimateTextStaysShortForTheValueColumn() {
+        XCTAssertEqual(estimatedTokensText(157_180_000), "≈157M")
+        XCTAssertEqual(estimatedTokensText(1_240_000_000), "≈1.2B")
+        XCTAssertEqual(estimatedTokensText(820_000), "≈820K")
+        XCTAssertEqual(estimatedTokensText(4_200_000), "≈4.2M")
+    }
 }

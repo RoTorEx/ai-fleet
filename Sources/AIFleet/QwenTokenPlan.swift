@@ -56,7 +56,9 @@ enum QwenTokenPlan {
                 LocalCommandReader.read(executableURL: command.executable, arguments: command.arguments, timeout: 30)
             }.value
             guard let result else { return QuotaFetchResult(status: status("Signed in · quota unavailable", reason: .network)) }
-            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode))
+            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode, tokensSince: { start in
+                localTokens(since: start)
+            }))
         }
     }
 
@@ -65,10 +67,47 @@ enum QwenTokenPlan {
                        authentication: .signedIn, quotaState: .unavailable, quotaFailure: reason)
     }
 
+    /// The plan reports only a used fraction, in weighted credits rather than tokens. Scaling the
+    /// tokens Qwen Code recorded on this Mac in the cycle by that fraction gives a rough figure:
+    /// it ignores other devices and per-model weights, so it is labeled an estimate. Below 1%
+    /// used the rounded fraction says too little to scale.
+    static func estimateTokensLeft(localTokens: Int, usedFraction: Double) -> Int? {
+        guard localTokens > 0, usedFraction.isFinite, usedFraction >= 0.01, usedFraction < 1 else { return nil }
+        let left = Double(localTokens) * (1 - usedFraction) / usedFraction
+        return left.isFinite && left < Double(Int.max) ? Int(left.rounded()) : nil
+    }
+
+    /// The monthly cycle ends at the reset. 31 days before it covers the longest month; a
+    /// shorter month adds at most three days of the previous cycle.
+    static func cycleStart(reset: Date) -> Date { reset.addingTimeInterval(-31 * 24 * 60 * 60) }
+
+    /// Tokens Qwen Code recorded for API-key requests since `start`, from its monthly usage
+    /// journals (`~/.qwen/usage/token-usage-YYYY-MM.jsonl`).
+    static func localTokens(since start: Date,
+                            directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen/usage")) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var total = 0
+        for file in files where file.lastPathComponent.hasPrefix("token-usage-") && file.pathExtension == "jsonl" {
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            for line in text.split(whereSeparator: \.isNewline) {
+                guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      record["authType"] as? String != "qwen-oauth",
+                      let stamp = record["timestamp"] as? String,
+                      let time = parser.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp), time >= start,
+                      let tokens = (record["totalTokens"] as? NSNumber)?.intValue, tokens > 0 else { continue }
+                total += tokens
+            }
+        }
+        return total
+    }
+
     /// `{"per1MonthPercentage":0.0196,"per1MonthResetTime":1798646400000,"hasQuotaData":true}`:
     /// the percentage is the used fraction (the CLI's text output reads "2% used").
     /// Exit code 3 with an error object means the CLI has no console login.
-    static func decode(_ data: Data, exitCode: Int32, now: Date = Date()) -> ProviderStatus {
+    static func decode(_ data: Data, exitCode: Int32, now: Date = Date(),
+                       tokensSince: ((Date) -> Int)? = nil) -> ProviderStatus {
         let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if let error = root?["error"] as? [String: Any] {
             let message = (error["message"] as? String ?? "").lowercased()
@@ -84,7 +123,10 @@ enum QwenTokenPlan {
         }
         let remaining = (1 - min(1, max(0, used))) * 100
         let reset = (root["per1MonthResetTime"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
-        let window = ProviderLimitWindow(id: "monthly", label: "1m", remainingPercent: remaining, resetAt: reset)
+        var window = ProviderLimitWindow(id: "monthly", label: "1m", remainingPercent: remaining, resetAt: reset)
+        if let reset, let tokensSince {
+            window.estimatedTokensLeft = estimateTokensLeft(localTokens: tokensSince(cycleStart(reset: reset)), usedFraction: used)
+        }
         return ProviderStatus(id: "qwen", name: "Qwen", state: remaining <= 10 ? .limited : .ok,
                               detail: "\(quotaPercent(remaining)) left", lastUpdated: now,
                               remainingPercent: remaining, windowLabel: window.label, resetAt: reset,

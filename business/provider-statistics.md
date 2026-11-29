@@ -88,7 +88,15 @@ Fleet treats Qwen as a Token Plan when the API-key provider selected in
 needs its own browser login, `bl auth login --console` (with
 `--console-site international` for international accounts); a missing login
 (exit code 3) reads `Run bl auth login --console for limits` and a missing CLI
-`Install Bailian CLI (bl) for limits`, while Qwen itself stays signed in. Quota
+`Install Bailian CLI (bl) for limits`, while Qwen itself stays signed in.
+Hovering the percentage shows an estimate of the plan's tokens left in its
+place, such as `≈157M`, like the reset date turns into a countdown; the
+estimate overlays the value, so no column moves. The plan reports weighted
+credits, not tokens, so Fleet scales the tokens Qwen Code recorded on this Mac
+since the cycle began (`~/.qwen/usage/token-usage-*.jsonl`, API-key requests,
+from 31 days before the reset) by the used fraction: left ≈ local tokens ×
+(1 − used) / used. It ignores other devices and per-model weights. Below 1% used
+the rounded fraction is too coarse, and the estimate is omitted. Quota
 history is not recorded yet: the CLI reports no account identity to scope it.
 
 ## Quota history
