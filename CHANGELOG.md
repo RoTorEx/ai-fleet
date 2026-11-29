@@ -8,6 +8,7 @@ Tracks real product and release progress.
 - Remove Switch from Qwen rows: one Qwen login is expected, and an API-key setup is not per account. A stored Qwen selection no longer exports `QWEN_HOME`.
 - Detect Qwen Code API-key logins from `settings.json` instead of requiring qwen.ai credentials.
 - Show the tool call a Claude approval asks for in its alert and Agents row, so approvals no longer arrive without text.
+- Bring an alert's iTerm2 window and its Space forward when the alert is clicked, and move the pointer into it, even when macOS does not switch Spaces on activation.
 - Stop treating Claude background-task notices, messages from other sessions and compacted-conversation summaries as user requests.
 
 ## [1.7.12] - 2026-11-29

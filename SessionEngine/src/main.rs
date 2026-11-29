@@ -366,7 +366,9 @@ fn main() {
                     &output,
                     request.request_id,
                     match result {
-                        Ok(()) => json!({"kind":"jump", "sessionID":request.session_id}),
+                        Ok(window) => {
+                            json!({"kind":"jump", "sessionID":request.session_id, "windowID":window})
+                        }
                         Err(e) => {
                             json!({"kind":"jump", "sessionID":request.session_id, "error":e.to_string()})
                         }

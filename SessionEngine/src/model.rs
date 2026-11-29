@@ -178,7 +178,7 @@ pub fn validate(selected: &Session) -> Result<&Pane> {
     Ok(pane)
 }
 
-pub fn jump(selected: &Session) -> Result<()> {
+pub fn jump(selected: &Session) -> Result<u32> {
     iterm::jump(validate(selected)?)
 }
 
