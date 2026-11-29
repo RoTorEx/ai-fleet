@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Keep a rate-limited account's last-known limits in place and in color for up to 30 minutes instead of greying it and moving it below other providers.
+- After an HTTP 429, check that account's quota every 15 minutes for two hours instead of every 5, so Fleet stops competing with the provider's own CLI.
+
 ## [1.7.14] - 2026-11-29
 
 - Hover the Qwen Token Plan percentage to see an estimate of the plan's tokens left, scaled from this Mac's Qwen Code usage; the value swaps in place without moving the row.

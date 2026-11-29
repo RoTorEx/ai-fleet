@@ -308,7 +308,11 @@ subscription charges.
   cooldowns survive app restart for the same credential. Claude and Codex show
   their last successful quota with its measurement and retry times while paused.
   Stale quota cannot generate threshold alerts or become the Lowest recommendation.
-  Successful updates clear the retry state. Tests in `ClaudeQuotaPollerTests`
+  Successful updates clear the retry state. A 429 also starts a two-hour caution
+  period for that credential: after the pause, automatic checks run every
+  `15 minutes` instead of every 5, and another 429 restarts the period. The
+  provider's own CLI polls the same endpoint with the same credential, so
+  Fleet backs off instead of competing; Manual Refresh is not slowed. Tests in `ClaudeQuotaPollerTests`
   protect request counts, cancellation, restart, recovery, and account isolation.
 - Claude's local auth check runs off the UI thread and times out after
   `10 seconds`, terminating the owned CLI process so a hung check cannot stall

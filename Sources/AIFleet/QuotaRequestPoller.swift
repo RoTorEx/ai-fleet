@@ -26,6 +26,11 @@ actor QuotaRequestPoller {
     static let qwen = QuotaRequestPoller(provider: ProviderCatalog.qwen)
     static let codexReuseInterval: TimeInterval = 10
     private static let exhaustedInterval: TimeInterval = 20 * 60
+    /// After a 429 the provider is busy with this credential (its own CLI polls the same
+    /// endpoint), so automatic checks slow to this interval for `cautionPeriod`; another 429
+    /// restarts the period. Manual refresh still requests at once.
+    static let cautionInterval: TimeInterval = 15 * 60
+    static let cautionPeriod: TimeInterval = 2 * 60 * 60
     private static let initialBackoff: TimeInterval = 300
     private static let maxBackoff: TimeInterval = 3600
 
@@ -35,6 +40,7 @@ actor QuotaRequestPoller {
         let automaticAt: Date
         let retryAt: Date?
         let rateLimitFailures: Int
+        var cautionUntil: Date? = nil
     }
     private var entries: [String: Entry]
     private var inFlight: [String: Task<ProviderStatus, Never>] = [:]
@@ -97,16 +103,23 @@ actor QuotaRequestPoller {
         else if result.status.hasCurrentQuotaMeasurement { good = result.status }
         else if result.status.authentication.needsAccess { good = nil }
         else { good = previous?.lastGood }
-        let automaticAt = startedAt.addingTimeInterval(good?.quotaState == .exhausted ? Self.exhaustedInterval : reuseInterval)
+        let caution = result.rateLimited ? startedAt.addingTimeInterval(Self.cautionPeriod)
+            : previous?.cautionUntil.flatMap { $0 > startedAt ? $0 : nil }
+        var interval = good?.quotaState == .exhausted ? Self.exhaustedInterval : reuseInterval
+        // The 429 itself retries on its backoff deadline; the slower pace starts with the next success.
+        if caution != nil && !result.rateLimited { interval = max(interval, Self.cautionInterval) }
+        let automaticAt = startedAt.addingTimeInterval(interval)
         let entry: Entry
         if result.rateLimited {
             let failures = min(5, (previous?.rateLimitFailures ?? defaults?.integer(forKey: prefix + ".failures") ?? 0) + 1)
             let delay = min(Self.maxBackoff, Self.initialBackoff * pow(2, Double(failures - 1)))
             let deadline = max(startedAt.addingTimeInterval(delay), result.retryAt ?? startedAt)
             let status = paused(lastGood: good, retryAt: deadline, evidence: result.status)
-            entry = Entry(status: status, lastGood: good, automaticAt: automaticAt, retryAt: deadline, rateLimitFailures: failures)
+            entry = Entry(status: status, lastGood: good, automaticAt: automaticAt, retryAt: deadline, rateLimitFailures: failures,
+                          cautionUntil: caution)
         } else {
-            entry = Entry(status: result.status, lastGood: good, automaticAt: automaticAt, retryAt: nil, rateLimitFailures: 0)
+            entry = Entry(status: result.status, lastGood: good, automaticAt: automaticAt, retryAt: nil, rateLimitFailures: 0,
+                          cautionUntil: caution)
         }
         entries[key] = entry
         persist(at: startedAt)
@@ -117,7 +130,9 @@ actor QuotaRequestPoller {
 
     private func persist(at now: Date) {
         guard let defaults else { return }
-        let active = entries.filter { _, entry in entry.automaticAt > now || entry.retryAt.map { $0 > now } == true }
+        let active = entries.filter { _, entry in
+            entry.automaticAt > now || entry.retryAt.map { $0 > now } == true || entry.cautionUntil.map { $0 > now } == true
+        }
         defaults.set(try? JSONEncoder().encode(active), forKey: storageKey)
     }
 

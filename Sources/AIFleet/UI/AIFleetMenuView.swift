@@ -682,10 +682,10 @@ struct ProviderLimitRow: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(window.label).font(.system(size: 10, weight: .medium, design: .monospaced))
                                     .foregroundColor(color).lineLimit(1)
-                                LimitWindowLine(window: window, status: status, isActive: status.hasCurrentQuotaMeasurement, showsLabel: false)
+                                LimitWindowLine(window: window, status: status, isActive: status.hasCurrentQuotaMeasurement || status.isBrieflyRateLimited, showsLabel: false)
                             }
                         } else {
-                            LimitWindowLine(window: window, status: status, isActive: status.hasCurrentQuotaMeasurement)
+                            LimitWindowLine(window: window, status: status, isActive: status.hasCurrentQuotaMeasurement || status.isBrieflyRateLimited)
                         }
                     }
                 }

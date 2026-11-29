@@ -126,6 +126,40 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         XCTAssertNil(recovered.quotaNotice)
     }
 
+    func testRateLimitSlowsAutomaticChecksForTwoHoursButNotManualRefresh() async throws {
+        let suite = TestDefaults.suite("claude-poller-tests")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
+        let counts = RequestCount()
+        let start = Date(timeIntervalSince1970: 1000)
+        let good = try ClaudeQuota.decode(Data(#"{"five_hour":{"utilization":25}}"#.utf8), now: start)
+        let ok = { @Sendable () async -> QuotaFetchResult in await counts.increment(); return ClaudeQuota.Result(status: good) }
+        _ = await poller.status(key: "work", now: start, fetch: ok)
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(300)) {
+            await counts.increment(); return ClaudeQuota.Result(status: ClaudeQuota.unavailable("429"), rateLimited: true)
+        }
+        // Recovered after the 5-minute pause, then checks wait 15 minutes instead of 5.
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(600), fetch: ok)
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(900), fetch: ok)
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(1499), fetch: ok)
+        var count = await counts.value
+        XCTAssertEqual(count, 3, "Within the caution period a 5-minute-old reading is reused")
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(1500), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 4)
+        _ = await poller.status(key: "work", now: start.addingTimeInterval(1560), manualRequestID: UUID(), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 5, "Manual refresh is not slowed")
+        // The period survives a restart and ends two hours after the 429.
+        let restarted = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.claude, reuseInterval: 300)
+        let after = start.addingTimeInterval(300 + QuotaRequestPoller.cautionPeriod)
+        _ = await restarted.status(key: "work", now: after, fetch: ok)
+        _ = await restarted.status(key: "work", now: after.addingTimeInterval(300), fetch: ok)
+        count = await counts.value
+        XCTAssertEqual(count, 7, "After the period checks return to every 5 minutes")
+    }
+
     func testBackoffDoublesSurvivesRestartAndHonorsLongServerDelay() async throws {
         let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

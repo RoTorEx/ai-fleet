@@ -142,6 +142,16 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         remainingPercent != nil && hasCurrentQuotaMeasurement
     }
 
+    /// Last-known limits held only by a short 429 pause: the data is minutes old, so the menu
+    /// shows it like a current reading instead of greying and moving the row.
+    var isBrieflyRateLimited: Bool {
+        guard authentication == .signedIn, quotaFailure == .rateLimited, quotaState == .stale,
+              remainingPercent != nil, let lastUpdated else { return false }
+        let age = Date().timeIntervalSince(lastUpdated)
+        return age >= -QuotaPace.clockTolerance && age <= Self.briefRateLimitAge
+    }
+    static let briefRateLimitAge: TimeInterval = 30 * 60
+
     var hasCurrentQuotaMeasurement: Bool {
         authentication == .signedIn && quotaNotice == nil &&
             (quotaState == .available || quotaState == .exhausted)
