@@ -488,8 +488,13 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     static func checkClaudeProfile(_ profile: ClaudeProfile, executableURL: URL?,
                                    quotaSession: URLSession? = nil, forceAuth: Bool = false,
                                    manualRequestID: UUID? = nil) async -> ProviderStatus {
-        let (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL,
+        var (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL,
                                                                     force: forceAuth || manualRequestID != nil || quotaSession != nil)
+        // An account no session uses keeps an expired access token; renew it as Claude Code would.
+        if quotaSession == nil, snapshot.auth == .signedIn, resolution.reason == .credentialsExpired,
+           await ClaudeTokenRefresh.refresh(profile) != .failed {
+            (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL, force: true)
+        }
         let status: ProviderStatus
         if snapshot.auth != .signedIn {
             status = snapshot.auth.status(for: ProviderCatalog.claude)
