@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Hover the Qwen Token Plan percentage to see an estimate of the plan's tokens left, scaled from this Mac's Qwen Code usage; the value swaps in place without moving the row.
+
 ## [1.7.13] - 2026-11-29
 
 - Show the monthly quota of a Qwen Code Alibaba Model Studio Token Plan key through Alibaba's Bailian CLI (`bl usage token-plan`), with install and sign-in hints when the CLI or its login is missing.

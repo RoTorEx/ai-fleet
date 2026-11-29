@@ -964,11 +964,22 @@ struct QuotaResetLabel: View {
     }
 }
 
+/// "≈157M": whole millions or billions with one decimal under ten; an estimate needs no more.
+func estimatedTokensText(_ tokens: Int) -> String {
+    let value = Double(max(0, tokens))
+    for (scale, unit) in [(1e9, "B"), (1e6, "M"), (1e3, "K")] where value >= scale {
+        let scaled = value / scale
+        return "≈" + (scaled < 10 ? String(format: "%.1f", scaled) : String(format: "%.0f", scaled)) + unit
+    }
+    return "≈\(Int(value))"
+}
+
 struct LimitWindowLine: View {
     let window: ProviderLimitWindow
     let status: ProviderStatus
     var isActive = true
     var showsLabel = true
+    @State private var valueHovered = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -978,11 +989,28 @@ struct LimitWindowLine: View {
                 .lineLimit(1)
                 .frame(width: 66, alignment: .leading)
 
+            // Hovering swaps the percentage for the estimated tokens left in place, like the reset
+            // countdown: the estimate is an overlay, so the columns never move.
+            let estimate = blockingWindow == nil ? window.estimatedTokensLeft.map(estimatedTokensText) : nil
+            let showsEstimate = valueHovered && estimate != nil
             Text(windowValueText)
                 .font(limitWindowFont)
                 .foregroundColor(windowColor)
                 .lineLimit(1)
+                .opacity(showsEstimate ? 0 : 1)
                 .frame(width: 46, alignment: .trailing)
+                .overlay(alignment: .trailing) {
+                    if showsEstimate, let estimate {
+                        Text(estimate)
+                            .font(limitWindowFont)
+                            .foregroundColor(windowColor)
+                            .fixedSize()
+                    }
+                }
+                .contentShape(Rectangle())
+                .onHover { valueHovered = $0 }
+                .transaction { $0.animation = nil }
+                .help(estimate.map { "\($0) tokens left (estimate from this Mac's usage)" } ?? "")
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)

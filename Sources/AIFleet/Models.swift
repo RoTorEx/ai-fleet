@@ -9,6 +9,8 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     let limitCount: Int?
     let unit: String?
     let weeklyModel: String?
+    /// An estimate of the plan's tokens left, shown on hover; nil when no estimate is possible.
+    var estimatedTokensLeft: Int? = nil
 
     init(
         id: String,
