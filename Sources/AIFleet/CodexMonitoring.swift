@@ -19,7 +19,7 @@ struct CodexMonitoringResult {
 /// Independent, monitor-only logins. Never imports or overwrites the native home.
 @MainActor
 final class CodexMonitoringStore: ObservableObject {
-    static let shared = CodexMonitoringStore(tracksAccountSignOuts: true)
+    static let shared = CodexMonitoringStore(tracksAccountSignOuts: true, syncsShellEnvironment: true)
     private static let minimumQuotaInterval: TimeInterval = 5 * 60
     @Published private(set) var profiles: [CodexMonitoringProfile]
     @Published private(set) var results: [String: CodexMonitoringResult] = [:]
@@ -38,6 +38,9 @@ final class CodexMonitoringStore: ObservableObject {
     private let root: URL
     private let loginAccounts: AccountStore?
     private let tracksAccountSignOuts: Bool
+    private let home: URL
+    private let syncsShellEnvironment: Bool
+    private var standard: URL { home.appendingPathComponent(".codex") }
     private var operation: CodexAuthenticationOperation?
     private var timer: Timer?
     private var quotaInterval = CodexMonitoringStore.minimumQuotaInterval
@@ -53,7 +56,8 @@ final class CodexMonitoringStore: ObservableObject {
     private let authenticate: @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void
 
     init(defaults: UserDefaults = .standard, root: URL? = nil, loginAccounts: AccountStore? = nil,
-         tracksAccountSignOuts: Bool = false,
+         tracksAccountSignOuts: Bool = false, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         syncsShellEnvironment: Bool = false,
          measure: ((URL, Bool) async -> CodexMonitoringResult)? = nil,
          authenticate: @escaping @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void = {
              try $0.run($1, timeout: $1 == .login ? 600 : 30, profileDirectory: $2)
@@ -61,6 +65,8 @@ final class CodexMonitoringStore: ObservableObject {
         self.defaults = defaults
         self.loginAccounts = loginAccounts
         self.tracksAccountSignOuts = tracksAccountSignOuts
+        self.home = home
+        self.syncsShellEnvironment = syncsShellEnvironment
         sharedSnapshots = defaults.data(forKey: "codex.sharedLimitSnapshots")
             .flatMap { try? JSONDecoder().decode([String: CodexSharedLimitSnapshot].self, from: $0) } ?? [:]
         self.root = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -229,9 +235,15 @@ final class CodexMonitoringStore: ObservableObject {
     private func launchTarget(for account: FleetAccount, home: URL) throws -> (selection: CodexLaunchSelection, directory: URL) {
         let profile = profile(for: account)
         let standard = home.appendingPathComponent(".codex")
-        let standardIdentity = activeAccountID == account.id
-            ? try? CodexCredentialSwitch.identity(at: standard.appendingPathComponent("auth.json")) : nil
-        let usesStandard = profile == nil || standardIdentity?.email.caseInsensitiveCompare(account.email) == .orderedSame
+        var usesStandard = true
+        if let profile {
+            // Decided by what the standard home holds, never by remembered state: its saved
+            // copy has a spent refresh token, and using it signs the standard login out.
+            let current = CodexTerminalLaunch.login(in: standard)
+            if current == .unreadable { throw CodexTerminalLaunch.Failure.standardLoginUnreadable }
+            let saved = try? CodexCredentialSwitch.identity(at: self.directory(for: profile).appendingPathComponent("auth.json"))
+            usesStandard = current.holds(email: account.email, accountID: saved?.accountID)
+        }
         let directory = if let profile, !usesStandard { try self.directory(for: profile) } else { standard }
         let identity = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
         guard identity.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw SwitchRecoveryError.identity }
@@ -334,20 +346,29 @@ final class CodexMonitoringStore: ObservableObject {
         }
     }
 
+    /// The standard home owns token refresh whenever it holds this profile's identity, whatever
+    /// Fleet remembered: Codex refresh tokens are single-use, so spending the saved copy's
+    /// token would sign the standard login out. The saved copy is then only checkpointed.
     private func measurementDirectory(for profile: CodexMonitoringProfile) throws -> URL {
         let saved = try directory(for: profile)
-        let shared = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        if let activeAccountID, profile.accountID == activeAccountID {
-            // Only the shared home owns token refresh while this account is active.
-            guard let current = try? CodexCredentialSwitch.identity(at: shared.appendingPathComponent("auth.json")),
-                  let old = try? CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json")), current == old else {
+        switch CodexTerminalLaunch.login(in: standard) {
+        case .unreadable:
+            // Codex may be rewriting its login; never fall back to the saved copy meanwhile.
+            throw CodexMeasurementDeferred()
+        case .holds(let current)
+            where (try? CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json"))) == current:
+            if let accountID = profile.accountID, activeAccountID != accountID {
+                activeAccountID = accountID
+                defaults.set(accountID, forKey: "codex.activeAccountID")
+            }
+            return standard
+        default:
+            if let activeAccountID, profile.accountID == activeAccountID {
                 self.activeAccountID = nil
                 defaults.removeObject(forKey: "codex.activeAccountID")
-                return saved
             }
-            return shared
+            return saved
         }
-        return saved
     }
 
     func status(for account: FleetAccount, global: ProviderStatus, accounts: [FleetAccount]) -> ProviderStatus {
@@ -603,9 +624,15 @@ final class CodexMonitoringStore: ObservableObject {
                     }
                     if byHome[directory] == nil { homes.append(directory) }
                     byHome[directory, default: []].append(profile)
+                } catch is CodexMeasurementDeferred {
+                    continue
                 } catch {
                     self.recordMeasurementError(error, profile: profile)
                 }
+            }
+            if self.syncsShellEnvironment, (try? CodexTerminalLaunch.readSelection(home: self.home)) != nil {
+                // New terminals follow the account the standard home holds now.
+                try? ShellLaunchEnvironment.write(home: self.home)
             }
             await QuotaRefreshBatch.run(homes, measure: { await self.measure($0, includeReports, manualRequestID) }) { directory, result in
                 for profile in byHome[directory] ?? [] {
@@ -659,6 +686,8 @@ func codexMonitoringTokens(_ usage: CodexAccountUsage?, start: Date?, end: Date?
     return usage.daily.filter { (start == nil || $0.day >= start!) && (end == nil || $0.day <= end!) }
         .reduce(0) { $0 + $1.tokens }
 }
+
+private struct CodexMeasurementDeferred: Error {}
 
 private func codexMonitoringIdentity(_ directory: URL) -> String? {
     guard let data = try? Data(contentsOf: directory.appendingPathComponent("auth.json")),

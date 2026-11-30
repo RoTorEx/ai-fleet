@@ -73,9 +73,14 @@ establishing the exact order of every overnight failure.
 
 Changes to the shared CLI login remain protected internally by a conservative
 current-user Codex process check. Account-specific browser logins do not change
-that shared login and do not require terminating existing agents. Stopping Switch policies and manual process controls require explicit confirmation. The active
-account's standard home is the only refresh consumer for its credential bundle;
-its saved copy is checkpointed rather than polled in parallel.
+that shared login and do not require terminating existing agents. Stopping Switch policies and manual process controls require explicit confirmation. Codex refresh
+tokens are single-use, so spending a saved copy's older token signs the standard
+login out. Whenever the standard home holds an account's identity, that home is
+the only refresh consumer for it, whatever Fleet remembered: quota reads, explicit
+launches and the terminal environment all use it, and the saved copy is only
+checkpointed from it. While the standard login cannot be read (Codex may be
+rewriting it), measurement waits, an explicit launch refuses, and terminals keep
+their last routing; none of them falls back to the saved copy.
 Login/logout and account-usage reads are exclusive within each credential home;
 browser login additionally serializes the localhost callback across homes.
 Login allows 600 seconds and logout 30 seconds. Cancel and app termination stop
@@ -247,6 +252,8 @@ quota reader used (the profile's Keychain item or its `.credentials.json`):
   available only for an Alibaba Model Studio Token Plan key, through the Bailian
   CLI (see Provider statistics); other Qwen logins remain unsupported.
 - `codex.activeAccountID` tracks the saved checkpoint of the standard credentials.
+  It follows the identity in the standard home and never decides on its own which
+  copy refreshes.
   `codex.nextLaunchAccountID` mirrors the account selected in CodexLaunch/default.json;
   it never claims that already running processes changed identity.
 - `codex.sharedLimitSnapshots` retains only confirmed numeric windows, email and
