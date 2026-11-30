@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Codex: Fleet no longer signs the main terminal login out. Quota reads, account launches and new terminals use `~/.codex` whenever it holds that account, instead of a saved copy whose refresh token Codex has already replaced; while Codex rewrites its login, Fleet waits instead of falling back to the copy.
+
 ## [1.7.17] - 2026-11-30
 
 - Second review: Claude renewal proves the save with an unchanged trial write before spending a token, uses Claude Code's exact Keychain item, recovers abandoned locks, survives Quit, and offers Sign in again after a rejected token.

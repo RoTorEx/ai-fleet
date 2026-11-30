@@ -41,6 +41,53 @@ final class CodexMonitoringTests: XCTestCase {
     }
 
     @MainActor
+    func testStandardHomeHoldingTheAccountOwnsRefreshAndAnUnreadableOneDefersMeasurement() async throws {
+        let directory = try root()
+        let home = directory.appendingPathComponent("home")
+        let standard = home.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: standard, withIntermediateDirectories: true)
+        let suite = TestDefaults.suite("codex-refresh-owner")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let profile = CodexMonitoringProfile(id: UUID().uuidString, label: "Main", accountID: UUID().uuidString)
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "codex.monitoringProfiles")
+        var measured: [URL] = []
+        let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date())
+        let store = CodexMonitoringStore(defaults: defaults, root: directory.appendingPathComponent("profiles"), home: home,
+            measure: { directory, _ in
+                measured.append(directory)
+                return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+            })
+        let claims = try JSONSerialization.data(withJSONObject: ["email": "main@example.test"]).base64EncodedString()
+        func auth(_ token: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["tokens": ["access_token": token,
+                "id_token": "x.\(claims).y", "account_id": "main-workspace"]])
+        }
+        let saved = try store.directory(for: profile)
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        try auth("spent").write(to: saved.appendingPathComponent("auth.json"))
+        try auth("current").write(to: standard.appendingPathComponent("auth.json"))
+        XCTAssertNil(store.activeAccountID, "A lost marker must not route the account to its saved copy")
+
+        store.refresh(force: true)
+        for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(measured.map(\.path), [standard.path])
+        XCTAssertEqual(store.activeAccountID, profile.accountID)
+        XCTAssertNil(store.error)
+        XCTAssertEqual(try Data(contentsOf: saved.appendingPathComponent("auth.json")),
+                       try Data(contentsOf: standard.appendingPathComponent("auth.json")),
+                       "The saved copy follows the standard home instead of keeping a spent token")
+
+        try Data("{\"tokens\":".utf8).write(to: standard.appendingPathComponent("auth.json"))
+        store.refresh(force: true)
+        for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(measured.map(\.path), [standard.path], "A login Codex is rewriting is never replaced by the saved copy")
+        XCTAssertEqual(store.activeAccountID, profile.accountID)
+        XCTAssertNil(store.error)
+        XCTAssertNotNil(store.results[profile.id])
+    }
+
+    @MainActor
     func testCodexReadsAtMostTwoHomesAndMeasuresAliasesOnce() async throws {
         let directory = try root()
         let suite = TestDefaults.suite("codex-parallel")
