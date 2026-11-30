@@ -411,6 +411,12 @@ final class ProviderLaunchStore: ObservableObject {
             AccountStore.shared.signInGlobally(providerID, accountID: account.id); return
         }
         messageAccountID = account.id; messageProviderID = providerID
+        // Qwen has one native login and no Switch: sign-in happens inside Qwen Code.
+        if providerID == "qwen" {
+            messageIsError = false
+            message = "Start qwen in your terminal and use /auth to connect your Qwen account or API provider."
+            return
+        }
         do {
             var profile = ProviderLaunchProfile(providerID: providerID, accountID: account.id, email: account.email, native: false)
             if providerID == "claude" {
@@ -423,9 +429,7 @@ final class ProviderLaunchStore: ObservableObject {
             try ProviderTerminalLaunch.validateCredentialPaths(profile, home: home)
             try ProviderTerminalLaunch.prepare(profile, home: home)
             guard ["claude", "kimi"].contains(providerID) else {
-                message = providerID == "qwen"
-                    ? "Start qwen in your terminal and use /auth to connect your Qwen account or API provider."
-                    : "Complete native sign-in on the first \(providerID) launch after Switch. Existing sessions and their logins are unchanged."
+                message = "Complete native sign-in on the first \(providerID) launch after Switch. Existing sessions and their logins are unchanged."
                 return
             }
             guard let executable = executable ?? ProviderCatalog.executableURL(for: ProviderCatalog.definition(for: providerID)!) else {
@@ -538,6 +542,7 @@ final class ProviderLaunchStore: ObservableObject {
                     } catch { return error.localizedDescription }
                 }.value
                 busy = false; message = result ?? "This account's local login was cleared. Other account homes were retained."
+                messageIsError = result != nil
                 StatusService.shared.refresh()
             }
         } catch { message = error.localizedDescription; messageIsError = true }

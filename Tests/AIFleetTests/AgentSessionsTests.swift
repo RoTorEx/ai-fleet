@@ -145,7 +145,7 @@ final class AgentSessionsTests: XCTestCase {
 
     func testEmptyApprovalWaitsBrieflyForItsTextInsteadOfSoundingBlank() throws {
         func session(_ state: String, answer: String? = nil, sampled: Bool = true) throws -> AgentSession {
-            let answerField = answer.map { #","answer":"\#($0)""# } ?? ""
+            let answerField = answer.map { #","answer":"\#($0)","waitingText":"\#($0)""# } ?? ""
             let activity = sampled ? #","activityState":"\#(state)""# : ""
             let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","explanation":"","location":null\#(answerField)\#(activity)}"#
             return try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))
@@ -179,10 +179,32 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertTrue(hold.release([], in: [cached], now: start.addingTimeInterval(20)).isEmpty)
         XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(21)).isEmpty, "The fresh sample shows it was answered")
 
+        // The row's answer can be the previous reply; only the request's own text releases early.
+        let previousReply = try JSONDecoder().decode(AgentSession.self, from: Data(#"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"Approval","activityState":"Approval","explanation":"","location":null,"answer":"Tests pass."}"#.utf8))
+        XCTAssertTrue(hold.release([(previousReply, .approval)], in: [previousReply], now: start).isEmpty)
+        XCTAssertEqual(hold.release([], in: [filled], now: start.addingTimeInterval(5)).map(\.0.answer), ["Bash: git push"])
+
         let done = try session("New reply")
         XCTAssertEqual(hold.release([(done, .replyReady)], in: [done], now: start).count, 1, "A finished reply never waits")
         let blocked = try session("Blocked")
         XCTAssertEqual(hold.release([(blocked, .blocked)], in: [blocked], now: start).count, 1, "Nor does a blocker")
+    }
+
+    func testASecondApprovalBetweenSamplesReplacesTheFirst() throws {
+        func sample(_ state: String, id: String?, at seconds: Double) throws -> [AgentSession] {
+            let waiting = id.map { #","waitingID":"\#($0)""# } ?? ""
+            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","activityState":"\#(state)","activityObservedAt":\#(seconds),"explanation":"","location":{"id":"p","window":"w","tab_index":0,"pane_index":0}\#(waiting)}"#
+            return [try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))]
+        }
+        var tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 0))
+        func observe(_ sessions: [AgentSession], _ seconds: Double) -> [AgentNotificationReason] {
+            tracker.observe(sessions, now: Date(timeIntervalSince1970: seconds)).map(\.1)
+        }
+        XCTAssertEqual(observe(try sample("Working", id: nil, at: 100), 100), [])
+        XCTAssertEqual(observe(try sample("Approval", id: nil, at: 105), 105), [.approval])
+        XCTAssertEqual(observe(try sample("Approval", id: "t1", at: 110), 110), [], "The first ID arriving is not a new request")
+        XCTAssertEqual(observe(try sample("Approval", id: "t1", at: 115), 115), [])
+        XCTAssertEqual(observe(try sample("Approval", id: "t2", at: 120), 120), [.approval], "A different call is a new request")
     }
 
     func testAlertStaysUntilItsSessionIsOpenedMovesOnOrEnds() throws {
@@ -256,7 +278,7 @@ final class AgentSessionsTests: XCTestCase {
         #!/bin/sh
         snapshot() {
             timestamp=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.6f", time')
-            printf '{"protocol":1,"requestID":%s,"kind":"snapshot","observedAt":%s,"sessions":[{"id":"7-10","provider":"codex","project":"/work/project","title":"Codex","state":"%s","explanation":"","answer":"%s","activityState":"%s","activityObservedAt":%s,"location":{"id":"pane","window":"Client","tab_index":0,"pane_index":0}}]}\n' "$1" "$timestamp" "$2" "$4" "$3" "$timestamp"
+            printf '{"protocol":1,"requestID":%s,"kind":"snapshot","observedAt":%s,"sessions":[{"id":"7-10","provider":"codex","project":"/work/project","title":"Codex","state":"%s","explanation":"","answer":"%s","waitingText":"%s","activityState":"%s","activityObservedAt":%s,"location":{"id":"pane","window":"Client","tab_index":0,"pane_index":0}}]}\n' "$1" "$timestamp" "$2" "$4" "$4" "$3" "$timestamp"
         }
         IFS= read -r request || exit 1
         snapshot 1 Working Working

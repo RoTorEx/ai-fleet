@@ -499,9 +499,12 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         var (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL,
                                                                     force: forceAuth || manualRequestID != nil || quotaSession != nil)
         // An account no session uses keeps an expired access token; renew it as Claude Code would.
-        if quotaSession == nil, snapshot.auth == .signedIn, resolution.reason == .credentialsExpired,
-           await ClaudeTokenRefresh.refresh(profile, source: resolution.source) != .failed {
-            (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL, force: true)
+        var renewal: ClaudeTokenRefresh.Outcome?
+        if quotaSession == nil, snapshot.auth == .signedIn, resolution.reason == .credentialsExpired {
+            renewal = await ClaudeTokenRefresh.refresh(profile, source: resolution.source)
+            if renewal != .failed && renewal != .rejected {
+                (snapshot, resolution) = await claudeAuthorization.check(profile, executable: executableURL, force: true)
+            }
         }
         let status: ProviderStatus
         if snapshot.auth != .signedIn {
@@ -515,6 +518,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                     await ClaudeQuota.request(credential: credential)
                 }
             }
+        } else if renewal == .rejected {
+            // The native login still exists, but only a new sign-in restores its limits.
+            status = ClaudeQuota.unavailable("Limits access expired · sign in again", reason: .credentialsExpired)
         } else {
             status = ClaudeQuota.unavailable(resolution.detail, reason: resolution.reason)
         }

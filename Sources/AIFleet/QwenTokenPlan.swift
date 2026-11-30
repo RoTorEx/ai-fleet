@@ -8,48 +8,27 @@ enum QwenTokenPlan {
     static let missingCLI = "Install Bailian CLI (bl) for limits"
     static let signInRequired = "Run bl auth login --console for limits"
 
-    /// True when the route Qwen Code uses calls a Token Plan endpoint: the provider entry whose
-    /// id is the selected model and, when settings pin one, whose base URL is `model.baseUrl`
-    /// (Qwen's picker tells same-named models on different endpoints apart that way).
+    /// True when the route Qwen Code uses (`QwenAuthReader.selectedRoute`) calls a Token Plan endpoint.
     static func isTokenPlan(settings data: Data) -> Bool {
-        guard let route = selectedRoute(settings: data) else { return false }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let route = QwenAuthReader.selectedRoute(root: root) else { return false }
         return isPlanHost(route["baseUrl"] as? String)
     }
 
-    /// Models whose every configured route is a Token Plan endpoint. Nil when no settings
-    /// resolve; a model also reachable through another endpoint is left out, since the usage
-    /// journal records the model but not the endpoint.
-    static func planModels(settings data: Data) -> Set<String>? {
-        guard let (_, entries) = providerEntries(settings: data) else { return nil }
+    /// The selected API-key type and the models whose every configured route under it is a
+    /// Token Plan endpoint. A model also reachable through another endpoint is left out, since
+    /// the usage journal records the auth type and model but not the endpoint.
+    static func planModels(settings data: Data) -> (authType: String, models: Set<String>)? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
+        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return nil }
+        let entries = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
         var plan = Set<String>(), other = Set<String>()
         for entry in entries {
             guard let id = entry["id"] as? String else { continue }
             if isPlanHost(entry["baseUrl"] as? String) { plan.insert(id) } else { other.insert(id) }
         }
-        return plan.subtracting(other)
-    }
-
-    private static func providerEntries(settings data: Data) -> (root: [String: Any], entries: [[String: Any]])? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
-        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return nil }
-        return (root, (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? [])
-    }
-
-    private static func selectedRoute(settings data: Data) -> [String: Any]? {
-        guard let (root, entries) = providerEntries(settings: data) else { return nil }
-        let model = root["model"] as? [String: Any]
-        guard let name = model?["name"] as? String else { return nil }
-        let pinned = (model?["baseUrl"] as? String).map(normalized)
-        return entries.first { entry in
-            entry["id"] as? String == name && (pinned == nil || (entry["baseUrl"] as? String).map(normalized) == pinned)
-        }
-    }
-
-    private static func normalized(_ url: String) -> String {
-        var text = url.trimmingCharacters(in: .whitespaces).lowercased()
-        while text.hasSuffix("/") { text.removeLast() }
-        return text
+        return (type, plan.subtracting(other))
     }
 
     private static func isPlanHost(_ url: String?) -> Bool {
@@ -83,30 +62,53 @@ enum QwenTokenPlan {
     }
 
     static func check(settings: Data? = nil, manualRequestID: UUID? = nil) async -> ProviderStatus {
-        let models = settings.flatMap(planModels(settings:))
-        guard let command = command(bl: ProviderInstallDetector.executableURL(named: ["bl", "bailian"]),
-                                    node: nodeExecutable(for:)) else {
+        let plan = settings.flatMap(planModels(settings:))
+        guard let command = command(bl: bailianExecutable(), node: nodeExecutable(for:)) else {
             return status(missingCLI, reason: .cliMissing)
         }
         return await QuotaRequestPoller.qwen.status(key: requestKey(), manualRequestID: manualRequestID) {
             let result = await Task.detached(priority: .utility) {
-                LocalCommandReader.read(executableURL: command.executable, arguments: command.arguments, timeout: 30,
-                                        environment: environment())
+                LocalCommandReader.readWithError(executableURL: command.executable, arguments: command.arguments,
+                                                 timeout: 30, environment: environment())
             }.value
             guard let result else { return QuotaFetchResult(status: status("Signed in · quota unavailable", reason: .network)) }
-            return QuotaFetchResult(status: decode(result.data, exitCode: result.exitCode, tokensSince: models.map { models in
-                { start in localTokens(since: start, models: models) }
-            }))
+            return fetchResult(stdout: result.data, stderr: result.error, exitCode: result.exitCode,
+                               tokensSince: plan.map { plan in
+                                   { start in localTokens(since: start, authType: plan.authType, models: plan.models) }
+                               })
         }
     }
 
-    /// The reading belongs to the Bailian console login, not to the Qwen key, so reuse is scoped
-    /// to that login's site and workspace: signing the CLI in elsewhere never shows the old quota.
-    /// Only a hash of the site and workspace is kept as the key.
-    static func requestKey(config: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".bailian/config.json")) -> String {
-        let root = (try? Data(contentsOf: config)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let scope = [root?["console_site"], root?["workspace_id"]].map { $0 as? String ?? "" }.joined(separator: "\n")
-        let digest = SHA256.hash(data: Data(scope.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    /// The first `bl` or `bailian` on the search path that belongs to the Bailian CLI: another
+    /// tool with the same short name is skipped rather than run on every quota cycle.
+    static func bailianExecutable(_ candidates: [URL] = ProviderInstallDetector.executableURLs(named: ["bl", "bailian"])) -> URL? {
+        candidates.first { $0.resolvingSymlinksInPath().path.lowercased().contains("bailian") }
+    }
+
+    /// Bailian prints structured errors, with the HTTP status, to stderr in newer versions. A 429
+    /// goes through the shared poller's cooldown like any other provider's.
+    static func fetchResult(stdout: Data, stderr: Data, exitCode: Int32, now: Date = Date(),
+                            tokensSince: ((Date) -> Int)? = nil) -> QuotaFetchResult {
+        let stdoutRoot = (try? JSONSerialization.jsonObject(with: stdout)) as? [String: Any]
+        let error = (stdoutRoot?["error"] ?? ((try? JSONSerialization.jsonObject(with: stderr)) as? [String: Any])?["error"])
+            as? [String: Any]
+        if exitCode != 0, let error, (error["http_status"] as? NSNumber)?.intValue == 429 {
+            return QuotaFetchResult(status: status("Signed in · quota update paused", reason: .rateLimited), rateLimited: true)
+        }
+        let body = stdoutRoot == nil ? (error.flatMap { try? JSONSerialization.data(withJSONObject: ["error": $0]) } ?? stdout) : stdout
+        return QuotaFetchResult(status: decode(body, exitCode: exitCode, now: now, tokensSince: tokensSince))
+    }
+
+    /// The reading belongs to the Bailian console login, not to the Qwen key, and the CLI may
+    /// keep several named profiles. Reuse is scoped to the whole effective configuration (the
+    /// `BAILIAN_CONFIG_DIR` the CLI honors, else `~/.bailian`): any profile switch or new login
+    /// changes the key. Only a hash is kept.
+    static func requestKey(environment: [String: String] = ProcessInfo.processInfo.environment,
+                           home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
+        let directory = environment["BAILIAN_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".bailian")
+        let config = (try? Data(contentsOf: directory.appendingPathComponent("config.json"))) ?? Data()
+        let digest = SHA256.hash(data: Data(directory.path.utf8) + config).prefix(8).map { String(format: "%02x", $0) }.joined()
         return "token-plan:\(digest)"
     }
 
@@ -137,7 +139,7 @@ enum QwenTokenPlan {
 
     /// Tokens Qwen Code recorded for API-key requests to Token Plan models since `start`, from
     /// its monthly usage journals (`~/.qwen/usage/token-usage-YYYY-MM.jsonl`).
-    static func localTokens(since start: Date, models: Set<String>,
+    static func localTokens(since start: Date, authType: String, models: Set<String>,
                             directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen/usage")) -> Int {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let parser = ISO8601DateFormatter()
@@ -147,7 +149,7 @@ enum QwenTokenPlan {
             guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
             for line in text.split(whereSeparator: \.isNewline) {
                 guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                      record["authType"] as? String != "qwen-oauth",
+                      record["authType"] as? String == authType,
                       let model = record["model"] as? String, models.contains(model),
                       let stamp = record["timestamp"] as? String,
                       let time = parser.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp), time >= start,

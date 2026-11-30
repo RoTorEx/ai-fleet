@@ -81,13 +81,17 @@ Fleet treats Qwen as a Token Plan when the route Qwen Code uses calls a
 `token-plan.*.aliyuncs.com` endpoint: in `~/.qwen/settings.json`, the
 API-key provider entry whose id is `model.name` and, when `model.baseUrl` is set,
 whose base URL matches it (Qwen's picker tells same-named models on different
-endpoints apart that way). An unmatched model is not a Token Plan. It then runs the Bailian CLI's read-only
+endpoints apart that way). An unmatched model is not a Token Plan. Login state
+uses the same route, so the key checked is the key of the endpoint read. It then runs the Bailian CLI's read-only
 `bl usage token-plan --output json` at the ordinary quota interval, with
 `NO_UPDATE_NOTIFIER=1` so a quota read never checks for or installs a CLI update.
 The reading belongs to the Bailian console login, not to the Qwen key; Fleet
-cannot verify they are the same account. Cached readings are scoped to the
-console site and workspace in `~/.bailian/config.json`, so signing the CLI in
-elsewhere never shows the old quota.
+cannot verify they are the same account. Cached readings are scoped to a hash of
+the CLI's effective configuration (`BAILIAN_CONFIG_DIR`, else `~/.bailian`), so a
+profile switch or a new login never shows the old quota. Fleet runs only a `bl` or
+`bailian` that resolves into the Bailian CLI, skipping another tool with the same
+name. A Bailian error with HTTP status 429 (on stdout or stderr) enters the shared
+quota cooldown.
 `per1MonthPercentage` is the used fraction (0.02 is the CLI's "2% used") and
 `per1MonthResetTime` the reset in epoch milliseconds; Fleet shows one monthly
 `1m` window. `bl` is a Node script, so Fleet starts the Node installed beside it
@@ -100,8 +104,8 @@ Hovering the percentage shows an estimate of the plan's tokens left in its
 place, such as `≈157M`, like the reset date turns into a countdown; the
 estimate overlays the value, so no column moves. The plan reports weighted
 credits, not tokens, so Fleet scales the tokens Qwen Code recorded on this Mac
-since the cycle began (`~/.qwen/usage/token-usage-*.jsonl`, API-key requests to
-models whose every configured route is a Token Plan endpoint, from 31 days before
+since the cycle began (`~/.qwen/usage/token-usage-*.jsonl`, requests under the
+selected API-key type to models whose every configured route is a Token Plan endpoint, from 31 days before
 the reset; the journal records the model but not the endpoint, so a model also
 configured on another endpoint is left out) by the used fraction: left ≈ local tokens ×
 (1 − used) / used. It ignores other devices and per-model weights. Below 1% used

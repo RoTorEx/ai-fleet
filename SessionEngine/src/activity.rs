@@ -214,6 +214,8 @@ pub struct Progress {
     pub question: Option<String>,
     /// The tool call awaiting its result in the bound transcript.
     pub pending_tool: Option<String>,
+    pub pending_tool_id: Option<String>,
+    pub question_id: Option<String>,
     pub native_metadata: bool,
 }
 impl Progress {
@@ -226,6 +228,20 @@ impl Progress {
             .filter(|_| label == "Question")
             .or(self.pending_tool.as_deref().filter(|_| label == "Approval"))
             .or(self.last_message.as_deref())
+    }
+
+    /// What the session waits on, without the latest-message fallback: the question or the
+    /// tool call, and its provider ID when known. An alert uses it to tell a request that has
+    /// no text yet from one that does, and one request from the next.
+    pub fn waiting(&self) -> (Option<&str>, Option<&str>) {
+        match self.label() {
+            "Question" => (self.question.as_deref(), self.question_id.as_deref()),
+            "Approval" => (
+                self.pending_tool.as_deref(),
+                self.pending_tool_id.as_deref(),
+            ),
+            _ => (None, None),
+        }
     }
 }
 impl Progress {

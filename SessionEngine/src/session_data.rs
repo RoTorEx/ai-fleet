@@ -23,6 +23,9 @@ pub struct Metadata {
     pub question: Option<String>,
     /// The latest tool call still waiting for its result, as one line: what an approval approves.
     pub pending_tool: Option<String>,
+    /// Provider IDs of the pending tool call and question, so a new request reads as new.
+    pub pending_tool_id: Option<String>,
+    pub question_id: Option<String>,
 }
 
 // A bounded tail keeps refresh work independent of the complete conversation size.
@@ -88,9 +91,11 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, Metadata> {
                     }
                     (path, first["payload"]["id"].as_str()?.to_owned())
                 }
-                Provider::Claude => claude_roots
-                    .iter()
-                    .find_map(|root| claude_binding(s, root))?,
+                Provider::Claude => unique_binding(
+                    claude_roots
+                        .iter()
+                        .filter_map(|root| claude_binding(s, root)),
+                )?,
                 _ => return None,
             };
             let text = tail(&binding.0)?;
@@ -122,6 +127,19 @@ fn claude_roots(home: &Path) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     roots.retain(|r| seen.insert(r.clone()));
     roots
+}
+
+/// One conversation across all roots. Roots may share `projects` through a link, so the same
+/// transcript can be found twice; two different transcripts mean the binding is ambiguous.
+fn unique_binding(found: impl Iterator<Item = (PathBuf, String)>) -> Option<(PathBuf, String)> {
+    let mut distinct: Vec<(PathBuf, String)> = Vec::new();
+    for (path, id) in found {
+        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        if !distinct.iter().any(|(p, _)| p == &canonical) {
+            distinct.push((canonical, id));
+        }
+    }
+    (distinct.len() == 1).then(|| distinct.remove(0))
 }
 
 fn claude_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
@@ -253,10 +271,61 @@ fn redact_url(url: &str) -> String {
     format!("{scheme}{host}{path}")
 }
 
-/// A shell command with likely secrets hidden: values after `Bearer`/`Basic`, auth headers and
-/// credential flags, `NAME=value` pairs whose name says key, token, secret, password or auth,
-/// well-known token prefixes, and URL user info or query strings.
-fn redact_command(command: &str) -> String {
+/// Shell words with quotes and escapes resolved; None when quoting is unbalanced.
+fn shell_words(command: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        q => word.push(q),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => word.push(chars.next()?),
+                        q => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                word.push(chars.next()?);
+            }
+            c if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    Some(words)
+}
+
+/// A shell command with likely secrets hidden, judged per whole shell argument so a quoted
+/// multi-word value is hidden entirely: values after `Bearer`/`Basic` and credential flags,
+/// auth headers, `NAME=value` pairs whose name says key, token, secret, password or auth,
+/// well-known token prefixes, and URL user info or query strings. None when the command
+/// cannot be parsed safely; the banner then names only the tool.
+fn redact_command(command: &str) -> Option<String> {
     const NAMES: [&str; 7] = [
         "token",
         "secret",
@@ -277,6 +346,13 @@ fn redact_command(command: &str) -> String {
         "--apikey",
         "--secret",
     ];
+    const HEADERS: [&str; 5] = [
+        "authorization:",
+        "proxy-authorization:",
+        "cookie:",
+        "x-api-key:",
+        "api-key:",
+    ];
     const PREFIXES: [&str; 12] = [
         "sk-",
         "sk_",
@@ -291,35 +367,41 @@ fn redact_command(command: &str) -> String {
         "AKIA",
         "AIza",
     ];
-    let bare = |t: &str| t.trim_matches(|c| c == '"' || c == '\'').to_owned();
     let mut previous = String::new();
     let mut out = Vec::new();
-    for token in command.split_whitespace() {
-        let value = bare(token);
+    for word in shell_words(command)? {
+        let lower = word.to_lowercase();
         let lower_previous = previous.to_lowercase();
+        let scheme = ["bearer", "basic"].contains(&lower.as_str());
         let after_flag = FLAGS.contains(&lower_previous.as_str())
-            || ["authorization:", "api-key:", "token:", "cookie:"]
-                .iter()
-                .any(|h| lower_previous.ends_with(h));
-        let secret_prefix = PREFIXES.iter().any(|p| value.starts_with(p))
-            || (value.starts_with("eyJ") && value.len() > 20);
-        let scheme = ["bearer", "basic"].contains(&value.to_lowercase().as_str());
-        let redacted = if (after_flag && !scheme) || secret_prefix {
+            || HEADERS.iter().any(|h| lower_previous.ends_with(h));
+        let header = HEADERS
+            .iter()
+            .find(|h| lower.starts_with(*h) && lower.len() > h.len());
+        let secret_prefix = PREFIXES.iter().any(|p| word.starts_with(p))
+            || (word.starts_with("eyJ") && word.len() > 20);
+        let shown = if (after_flag && !scheme) || secret_prefix {
             HIDDEN.to_owned()
-        } else if let Some((name, _)) = value.split_once('=').filter(|(n, v)| {
+        } else if let Some(header) = header {
+            format!("{}: {HIDDEN}", &word[..header.len() - 1])
+        } else if let Some((name, _)) = word.split_once('=').filter(|(n, v)| {
             let n = n.trim_start_matches('-').to_lowercase();
             !v.is_empty() && NAMES.iter().any(|w| n.contains(w))
         }) {
             format!("{name}={HIDDEN}")
-        } else if value.contains("://") {
-            redact_url(&value)
+        } else if word.contains("://") {
+            redact_url(&word)
         } else {
-            token.to_owned()
+            word.clone()
         };
-        previous = value;
-        out.push(redacted);
+        previous = word;
+        out.push(if shown.contains(char::is_whitespace) {
+            format!("\"{shown}\"")
+        } else {
+            shown
+        });
     }
-    out.join(" ")
+    Some(out.join(" "))
 }
 
 /// A Claude tool call as the one line its permission prompt is about: the tool, then the
@@ -334,7 +416,7 @@ fn tool_text(call: &Value) -> Option<String> {
             .map(|n| n.to_string_lossy().into_owned())
     };
     let subject = match name {
-        "Bash" => input["command"].as_str().map(redact_command),
+        "Bash" => input["command"].as_str().and_then(redact_command),
         "Edit" | "MultiEdit" | "Write" | "Read" => file("file_path"),
         "NotebookEdit" => file("notebook_path"),
         "WebFetch" => input["url"].as_str().map(redact_url),
@@ -490,7 +572,11 @@ pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
             pending = call;
         }
     }
-    result.pending_tool = tools.pop().map(|(_, text)| text);
+    if let Some((id, text)) = tools.pop() {
+        result.pending_tool = Some(text);
+        result.pending_tool_id = Some(id);
+    }
+    result.question_id = result.question.as_ref().and(pending);
     result
 }
 
@@ -573,26 +659,53 @@ incomplete json
         let cases = [
             (
                 curl.as_str(),
-                r#"curl -H "Authorization: Bearer ••• https://api.example.test/v1"#,
+                Some(r#"curl -H "Authorization: •••" https://api.example.test/v1"#),
             ),
             (
                 "OPENAI_API_KEY=sk-live123 npm run deploy --token tkn",
-                "OPENAI_API_KEY=••• npm run deploy --token •••",
+                Some("OPENAI_API_KEY=••• npm run deploy --token •••"),
             ),
             (
                 "gh auth login --with-token ghp_abcdef",
-                "gh auth login --with-token •••",
+                Some("gh auth login --with-token •••"),
             ),
-            ("git commit -q -F -", "git commit -q -F -"),
-            ("make check SORT=asc", "make check SORT=asc"),
+            (
+                r#"mysql --password "two words" -e 'select 1'"#,
+                Some(r#"mysql --password ••• -e "select 1""#),
+            ),
+            (r#"export TOKEN="x y z""#, Some("export TOKEN=•••")),
+            (r#"echo "unbalanced"#, None),
+            ("git commit -q -F -", Some("git commit -q -F -")),
+            ("make check SORT=asc", Some("make check SORT=asc")),
         ];
         for (raw, shown) in cases {
-            assert_eq!(redact_command(raw), shown, "{raw}");
+            assert_eq!(redact_command(raw).as_deref(), shown, "{raw}");
         }
         assert_eq!(
             redact_url(&userinfo("https", "example.test/a/b?token=1#x")),
             "https://example.test/a/b"
         );
+    }
+
+    #[test]
+    fn a_transcript_found_through_two_roots_binds_but_two_copies_do_not() {
+        let root = std::env::temp_dir().join(format!("ai-fleet-unique-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        let real = root.join("shared/s.jsonl");
+        std::fs::write(&real, "{}").unwrap();
+        let copy = root.join("copy.jsonl");
+        std::fs::write(&copy, "{}").unwrap();
+        std::os::unix::fs::symlink(root.join("shared"), root.join("linked")).unwrap();
+        let id = || "s".to_owned();
+        let same =
+            unique_binding([(real.clone(), id()), (root.join("linked/s.jsonl"), id())].into_iter());
+        let twice = unique_binding([(real.clone(), id()), (copy, id())].into_iter());
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            same.is_some(),
+            "One transcript reached through a linked projects folder"
+        );
+        assert!(twice.is_none(), "Two copies are ambiguous");
     }
 
     #[test]
@@ -636,8 +749,21 @@ incomplete json
             Some("Bash: git commit -q -F -")
         );
         assert_eq!(
+            data.pending_tool_id.as_deref(),
+            Some("t1"),
+            "The call ID tells this approval from the next one"
+        );
+        assert_eq!(
             data.last_message.as_deref(),
             Some("Both tests pass, committing.")
+        );
+        let unparsable = call("t9", "Bash", r#"{"command":"echo \"open"}"#);
+        assert_eq!(
+            parse(&unparsable, Provider::Claude, "a")
+                .pending_tool
+                .as_deref(),
+            Some("Bash"),
+            "A command that cannot be parsed safely shows only the tool"
         );
         assert!(
             parse(&format!("{bash}\n{}", result("t1")), Provider::Claude, "a")

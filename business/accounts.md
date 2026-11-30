@@ -95,7 +95,8 @@ key. An inherited `KIMI_API_KEY` blocks sign-out until removed and the app
 restarted. Redirected credential paths are rejected. External API keys and
 stores outside these integrations remain outside local sign-out. Supported
 browser-capable CLI login runs directly. Antigravity uses the CLI's ACP browser
-login. Qwen sign-in uses `/auth` inside Qwen Code. GLM uses a connection-specific
+login. Qwen sign-in uses `/auth` inside Qwen Code; Sign in only shows that
+instruction, in Settings and in the menu's ⓘ card. GLM uses a connection-specific
 API key saved to Keychain.
 
 Status checks read only one native default connection per provider, regardless
@@ -183,24 +184,32 @@ session uses that account, so a saved account nobody uses would lose its limits
 a few hours after its last session. When a signed-in Claude account's access
 token has expired, Fleet renews it the way Claude Code does, in the store the
 quota reader used (the profile's Keychain item or its `.credentials.json`):
-- Before spending the refresh token it checks that the result can be saved: the
-  Keychain item exists and will still fit one `security -i` line (the secret goes
-  hex-encoded on stdin, never in argv), or the file is a regular, writable,
-  non-redirected file.
+- The Keychain item is the one Claude Code itself uses: its service and the
+  account `$USER` (or the login name; `claude-code-user` when that has characters
+  Claude Code rejects). The quota reader looks it up the same way.
 - It takes Claude Code's own refresh locks (`<config dir>/.oauth_refresh.lock` and
   the legacy `<config dir>.lock`), refreshes their timestamps every five seconds
-  while it works, never takes over a held lock and removes them only while they
-  are still its own.
-- Under the lock it re-reads the item, sends that refresh token to Claude's token
-  endpoint, and saves only if it still holds the locks and the item still carries
-  the exchanged token. The reply is merged into the latest record, so every other
-  field survives, and an item removed meanwhile is never recreated.
-- The exchange runs detached from the refresh cycle, and account sign-in and
-  sign-out wait for it: once a token is spent its replacement is always saved.
+  while it works, never takes over a live lock, recovers one left without a
+  heartbeat for over 60 seconds (as proper-lockfile does), and removes each only
+  while it is still its own.
+- Under the lock, before spending the refresh token, it proves the save works by
+  writing the item back unchanged: the real destination, its permissions and its
+  size limit (the secret goes hex-encoded on one `security -i` stdin line, never
+  in argv; a redirected credential file is refused).
+- It then sends that refresh token to Claude's token endpoint and saves only if it
+  still holds the locks and the item still carries the exchanged token. The reply
+  is merged into the latest record, so every other field survives. The item is
+  re-read just before the save; a login removed in the moments between that read
+  and the write could be restored, which is the remaining gap.
+- The exchange runs detached from the refresh cycle. Account sign-in and sign-out
+  wait for it, and Quit waits up to 45 seconds for it while no new exchange
+  starts: once a token is spent its replacement is saved.
 - Running sessions re-read the item before renewing, so they pick up the new token.
 - It tries at most once per account every five minutes. A refresh token Claude
-  rejects with `invalid_grant` is remembered by fingerprint, also across restarts,
-  and never sent again; only a new sign-in helps.
+  rejects with `invalid_grant` is remembered by fingerprint (one preference key
+  each), also across restarts, and never sent again. The row then reads
+  `Limits access expired · sign in again`, and Settings offers Sign in again next
+  to Sign out while the native login itself stays signed in.
 
 ## Storage and preservation
 

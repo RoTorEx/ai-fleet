@@ -66,7 +66,9 @@ struct ClaudeQuotaCredential {
         guard profile != nil || directory.standardizedFileURL == defaultDirectory.standardizedFileURL,
               let result = LocalCommandReader.read(
                 executableURL: URL(fileURLWithPath: "/usr/bin/security"),
-                arguments: ["find-generic-password", "-s", profile?.keychainService ?? "Claude Code-credentials", "-w"]),
+                // The account and service together name the item Claude Code itself reads and writes.
+                arguments: ["find-generic-password", "-a", ClaudeTokenRefresh.keychainAccount,
+                            "-s", profile?.keychainService ?? "Claude Code-credentials", "-w"]),
               result.exitCode == 0 else { return failure }
         var resolved = decodeResolution(result.data)
         resolved.source = .keychain

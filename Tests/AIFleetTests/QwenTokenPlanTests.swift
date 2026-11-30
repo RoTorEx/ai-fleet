@@ -52,16 +52,40 @@ final class QwenTokenPlanTests: XCTestCase {
         XCTAssertEqual(environment, ["PATH": "/usr/bin", "HOME": "/h", "NO_UPDATE_NOTIFIER": "1"])
     }
 
-    func testReadingIsScopedToTheBailianConsoleLogin() throws {
+    func testReadingIsScopedToTheEffectiveBailianConfiguration() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let config = root.appendingPathComponent("config.json")
-        try #"{"console_site":"international","workspace_id":"ws-1","access_token":"secret"}"#.write(to: config, atomically: true, encoding: .utf8)
-        let first = QwenTokenPlan.requestKey(config: config)
-        try #"{"console_site":"international","workspace_id":"ws-2","access_token":"secret"}"#.write(to: config, atomically: true, encoding: .utf8)
-        XCTAssertNotEqual(first, QwenTokenPlan.requestKey(config: config))
-        XCTAssertFalse(first.contains("ws-1") || first.contains("secret"))
+        let home = root.appendingPathComponent("home"), custom = root.appendingPathComponent("custom")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".bailian"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
+        let config = home.appendingPathComponent(".bailian/config.json")
+        try #"{"current":"work","profiles":{"work":{"console_site":"international"}}}"#.write(to: config, atomically: true, encoding: .utf8)
+        let first = QwenTokenPlan.requestKey(environment: [:], home: home)
+        try #"{"current":"home","profiles":{"work":{"console_site":"international"}}}"#.write(to: config, atomically: true, encoding: .utf8)
+        XCTAssertNotEqual(first, QwenTokenPlan.requestKey(environment: [:], home: home), "A profile switch is a new scope")
+        XCTAssertNotEqual(QwenTokenPlan.requestKey(environment: [:], home: home),
+                          QwenTokenPlan.requestKey(environment: ["BAILIAN_CONFIG_DIR": custom.path], home: home),
+                          "BAILIAN_CONFIG_DIR selects another configuration")
+        XCTAssertFalse(first.contains("international"))
+    }
+
+    func testBailianRateLimitOnStderrGoesThroughTheCooldown() {
+        let stderr = Data(#"{"error":{"code":1,"http_status":429,"message":"Too many requests"}}"#.utf8)
+        let limited = QwenTokenPlan.fetchResult(stdout: Data(), stderr: stderr, exitCode: 1)
+        XCTAssertTrue(limited.rateLimited)
+        let login = QwenTokenPlan.fetchResult(stdout: Data(), stderr: Data(#"{"error":{"code":3,"message":"No console access token found."}}"#.utf8), exitCode: 3)
+        XCTAssertFalse(login.rateLimited)
+        XCTAssertEqual(login.status.quotaFailure, .credentialsUnavailable)
+        let other = QwenTokenPlan.fetchResult(stdout: Data(), stderr: Data(#"{"error":{"code":5,"http_status":503}}"#.utf8), exitCode: 5)
+        XCTAssertFalse(other.rateLimited)
+        XCTAssertEqual(other.status.quotaFailure, .unavailable)
+    }
+
+    func testOnlyTheBailianCLIIsRunEvenWhenAnotherBlComesFirst() {
+        let unrelated = URL(fileURLWithPath: "/usr/local/bin/bl")
+        let bailian = URL(fileURLWithPath: "/opt/homebrew/lib/node_modules/bailian-cli/dist/bailian.mjs")
+        XCTAssertEqual(QwenTokenPlan.bailianExecutable([unrelated, bailian]), bailian)
+        XCTAssertNil(QwenTokenPlan.bailianExecutable([unrelated]))
     }
 
     func testMissingCLIIsShownAsAnInstallHint() {
@@ -103,9 +127,22 @@ final class QwenTokenPlanTests: XCTestCase {
         }
         XCTAssertFalse(QwenTokenPlan.isTokenPlan(settings: pinned(payg)))
         XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: pinned(plan)))
-        XCTAssertEqual(QwenTokenPlan.planModels(settings: pinned(plan)), [], "A model on both routes is not attributable")
-        XCTAssertEqual(QwenTokenPlan.planModels(settings: settings(type: "openai", model: "qwen4-max",
-                                                                   providers: [("qwen4-max", plan), ("other", payg)])), ["qwen4-max"])
+        XCTAssertEqual(QwenTokenPlan.planModels(settings: pinned(plan))?.models, [], "A model on both routes is not attributable")
+        let selected = QwenTokenPlan.planModels(settings: settings(type: "openai", model: "qwen4-max",
+                                                                   providers: [("qwen4-max", plan), ("other", payg)]))
+        XCTAssertEqual(selected?.models, ["qwen4-max"])
+        XCTAssertEqual(selected?.authType, "openai")
+
+        // Authentication judges the same pinned route: only the plan entry has a key here.
+        let keyed = try! JSONSerialization.data(withJSONObject: [
+            "security": ["auth": ["selectedType": "openai"]],
+            "model": ["name": "qwen4-max", "baseUrl": plan],
+            "env": ["PLAN_KEY": "k"],
+            "modelProviders": ["openai": [["id": "qwen4-max", "baseUrl": payg, "envKey": "PAYG_KEY"],
+                                          ["id": "qwen4-max", "baseUrl": plan, "envKey": "PLAN_KEY"]]]
+        ])
+        XCTAssertEqual(QwenAuthReader.decodeSettings(keyed), .signedIn)
+        XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: keyed))
     }
 
     func testNodeScriptRunsThroughResolvedNodeWithoutChangingPath() throws {
@@ -155,9 +192,11 @@ final class QwenTokenPlanTests: XCTestCase {
         """.write(to: root.appendingPathComponent("token-usage-2026-11.jsonl"), atomically: true, encoding: .utf8)
         try "{}".write(to: root.appendingPathComponent("other.jsonl"), atomically: true, encoding: .utf8)
         let start = ISO8601DateFormatter().date(from: "2026-11-20T00:00:00Z")!
-        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, models: ["qwen4-max"], directory: root), 150)
-        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, models: ["other"], directory: root), 0,
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, authType: "openai", models: ["qwen4-max"], directory: root), 150)
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, authType: "openai", models: ["other"], directory: root), 0,
                        "Traffic to models outside the plan is not plan usage")
+        XCTAssertEqual(QwenTokenPlan.localTokens(since: start, authType: "anthropic", models: ["qwen4-max"], directory: root), 0,
+                       "Another API provider using the same model ID is not plan usage")
     }
 
     func testEstimateTextStaysShortForTheValueColumn() {

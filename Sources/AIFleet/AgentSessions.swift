@@ -27,6 +27,10 @@ struct AgentSession: Decodable, Identifiable, Equatable {
     let reasoning: String?
     let request: String?
     let answer: String?
+    /// The question or tool call the session waits on, without the latest-message fallback,
+    /// and its provider ID: an alert tells a request without text yet, and the next request, by them.
+    var waitingText: String? = nil
+    var waitingID: String? = nil
     let updatedAt: Double?
     let activityObservedAt: Double?
     let dataVersion: Int?
@@ -57,6 +61,7 @@ enum AgentNotificationReason: String {
 
 struct AgentNotificationTracker {
     private var previousStates: [String: String] = [:]
+    private var previousWaiting: [String: String] = [:]
     private var lastSample: Date?
     private let startedAt: Date
 
@@ -68,6 +73,7 @@ struct AgentNotificationTracker {
         let linked = sessions.filter { $0.location != nil }
         let linkedIDs = Set(linked.map(\.id))
         previousStates = previousStates.filter { linkedIDs.contains($0.key) }
+        previousWaiting = previousWaiting.filter { linkedIDs.contains($0.key) }
         guard let seconds = linked.first(where: { $0.activityState != nil })?.activityObservedAt,
               seconds.isFinite else { return [] }
         let sample = Date(timeIntervalSince1970: seconds)
@@ -75,6 +81,7 @@ struct AgentNotificationTracker {
               lastSample.map({ sample > $0 }) ?? true else { return [] }
         if let lastSample, sample.timeIntervalSince(lastSample) > 15 {
             previousStates.removeAll()
+            previousWaiting.removeAll()
         }
         lastSample = sample
         return linked.compactMap { session in
@@ -84,9 +91,18 @@ struct AgentNotificationTracker {
                 if previousStates[session.id] == "Working" { previousStates.removeValue(forKey: session.id) }
                 return nil
             }
-            guard let previous = previousStates.updateValue(state, forKey: session.id),
-                  previous != state, let reason = AgentNotificationReason(rawValue: state),
-                  reason != .replyReady || previous == "Working" || previous == "Approval" else { return nil }
+            // A second approval or question raised between samples keeps the state but changes the
+            // request it waits on; it replaces the first alert. A first ID arriving is not new.
+            let waiting = session.waitingID
+            let earlierWaiting = waiting.flatMap { previousWaiting.updateValue($0, forKey: session.id) }
+            if waiting == nil { previousWaiting.removeValue(forKey: session.id) }
+            let previous = previousStates.updateValue(state, forKey: session.id)
+            guard let reason = AgentNotificationReason(rawValue: state), let previous else { return nil }
+            if previous == state {
+                guard [.approval, .question].contains(reason), let earlierWaiting, earlierWaiting != waiting else { return nil }
+                return (session, reason)
+            }
+            guard reason != .replyReady || previous == "Working" || previous == "Approval" else { return nil }
             return (session, reason)
         }
     }
@@ -133,8 +149,9 @@ struct AgentAlertHold {
 
     mutating func reset() { held.removeAll() }
 
+    /// The request's own text: a previous reply shown as the row's answer does not count.
     private static func hasText(_ session: AgentSession, _ reason: AgentNotificationReason) -> Bool {
-        !AgentAlert(id: "", session: session, reason: reason, date: Date()).lines.isEmpty
+        !(session.waitingText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -426,6 +443,11 @@ final class AgentSessionsService: ObservableObject {
         } catch {
             finishJump(error: error.localizedDescription)
         }
+    }
+
+    /// The engine selected the pane but its window could not be brought forward.
+    func reportRevealFailure() {
+        jumpError = "The session's window could not be brought forward. Open it from iTerm2."
     }
 
     private func finishJump(error: String?, windowID: UInt32? = nil) {

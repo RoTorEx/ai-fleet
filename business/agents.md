@@ -200,17 +200,26 @@ banner shows the request and the first reply line, an open one shows it all.
 Markdown marks are dropped and whitespace collapsed.
 A waiting state is read from the pane but its text from the transcript, which
 Claude Code can write a moment later. An approval or question that has no text
-yet waits up to 9 seconds for it instead of sounding as a blank banner. Only a
+yet waits up to 9 seconds for it instead of sounding as a blank banner. The text
+that counts is the request's own (the pending tool call or question the engine
+reports as `waitingText`), not the previous reply the row may show. Only a
 fresh pane sample decides: the alert fires once the session still shows the
 request with its text, or still shows it at the limit; Unknown samples keep it
 waiting; it is dropped once the session shows it moved on. Done and blockers
-never wait. Approval text hides likely secrets: Bash values after `Bearer` or
+never wait. A second approval or question raised between two samples keeps the
+state but changes the provider ID of what the session waits on (`waitingID`); it
+replaces the first banner, while a first ID arriving is not treated as new.
+Approval text hides likely secrets, judged per whole shell argument so a quoted
+multi-word value is hidden entirely; a command that cannot be parsed shows only
+the tool name. It hides Bash values after `Bearer` or
 `Basic`, auth headers and credential flags, `NAME=value` pairs whose name says
 key, token, secret, password or auth, well-known token prefixes, and URL user
 info and query strings; WebFetch shows the address without its query. Claude sessions started through
 Switch register in their saved account's config directory
 (`ProviderProfiles/claude/<id>/sessions`), so Fleet looks there as well as in
-`~/.claude` (and an inherited `CLAUDE_CONFIG_DIR`) to find their transcript.
+`~/.claude` (and an inherited `CLAUDE_CONFIG_DIR`) to find their transcript. The
+binding needs exactly one distinct transcript across those roots; the same file
+reached through a linked `projects` folder counts once.
 
 The place is the last paragraph, out of the header because a click already
 opens the exact pane: `Personal AI — tab 8`. It names the window only when the
@@ -255,7 +264,8 @@ click the pane counts as selected once it is current in its own window, even
 while another iTerm2 window keeps focus; requiring iTerm2's key window made a
 click from another window fail before the window could be fronted. The window is
 looked up by its exact number, and the pointer moves only after the window came
-forward. A row click in the Agents panel never changes Spaces, so it still
+forward and became key. If the window cannot be brought forward, Fleet opens
+Agents with that error instead of closing silently. A row click in the Agents panel never changes Spaces, so it still
 requires the pane to be in iTerm2's front window.
 If the session has ended or the pane cannot be verified, Fleet opens Agents with
 the reason. A successful click never shows Fleet's own menu. macOS activates the
