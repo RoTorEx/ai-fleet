@@ -335,22 +335,41 @@ pub fn descendant(pid: u32, ancestor: u32, table: &[Process]) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+fn read_info<T>(pid: i32, flavor: i32) -> Option<T> {
+    use std::mem::{size_of, zeroed};
+    // The libproc structures used by the caller are C POD with an exact size.
+    let mut info: T = unsafe { zeroed() };
+    let count = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            flavor,
+            0,
+            (&mut info as *mut T).cast(),
+            size_of::<T>() as i32,
+        )
+    };
+    (count == size_of::<T>() as i32).then_some(info)
+}
+
+#[cfg(target_os = "macos")]
+fn process_start(info: &libc::proc_bsdinfo) -> u64 {
+    info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+}
+
+#[cfg(target_os = "macos")]
+pub fn matches_identity(pid: u32, started: u64) -> bool {
+    read_info::<libc::proc_bsdinfo>(pid as i32, libc::PROC_PIDTBSDINFO)
+        .is_some_and(|info| info.pbi_status != 5 && process_start(&info) == started)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn matches_identity(_: u32, _: u64) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
 pub fn scan() -> Result<Vec<Process>> {
     use std::mem::{size_of, zeroed};
-    fn read_info<T>(pid: i32, flavor: i32) -> Option<T> {
-        // The libproc structures are C POD, zero is valid, and size is exact.
-        let mut info: T = unsafe { zeroed() };
-        let count = unsafe {
-            libc::proc_pidinfo(
-                pid,
-                flavor,
-                0,
-                (&mut info as *mut T).cast(),
-                size_of::<T>() as i32,
-            )
-        };
-        (count == size_of::<T>() as i32).then_some(info)
-    }
     fn c_text(bytes: &[libc::c_char]) -> String {
         let data: Vec<_> = bytes
             .iter()
@@ -453,7 +472,7 @@ pub fn scan() -> Result<Vec<Process>> {
         let mut p = Process {
             pid: pid as u32,
             parent: info.pbi_ppid,
-            started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+            started: process_start(&info),
             tty: info.e_tdev,
             stdin_tty: None,
             cwd: None,

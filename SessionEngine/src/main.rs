@@ -12,7 +12,7 @@ mod session_data;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, Write},
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -26,6 +26,8 @@ struct Request {
     command: String,
     #[serde(default)]
     force: bool,
+    #[serde(default)]
+    progressive: bool,
     session_id: Option<String>,
     /// A notification click fronts the window itself; the pane need not be in the key window.
     #[serde(default)]
@@ -80,8 +82,11 @@ fn apply(
 ) -> HashMap<String, &'static str> {
     // Bound-file evidence can disappear without the process exiting. Do not keep
     // old provider timestamps looking like fresh bindings after that happens.
-    for (id, progress) in states.iter_mut() {
-        if progress.native_metadata && !snapshot.metadata.contains_key(id) {
+    for (id, _) in &snapshot.sessions {
+        if let Some(progress) = states.get_mut(id)
+            && progress.native_metadata
+            && !snapshot.metadata.contains_key(id)
+        {
             progress.native_metadata = false;
             progress.requested_at = None;
             progress.updated_at = None;
@@ -135,98 +140,98 @@ fn observe_activity(
     state
 }
 
-/// Display-only timing from the same panes and PID/start checks as the pinned reader.
+struct ActivityRead {
+    snapshot: activity::Snapshot,
+    working_starts: HashMap<String, SystemTime>,
+    sampled_at: SystemTime,
+    remaining: bool,
+    stalled: bool,
+    missing: bool,
+}
+
 fn read_activity(
     sessions: &[model::Session],
-) -> anyhow::Result<(activity::Snapshot, HashMap<String, SystemTime>)> {
+    last_samples: &HashMap<String, (Instant, SystemTime)>,
+    round_started: Instant,
+) -> anyhow::Result<ActivityRead> {
     let table = process::scan()?;
-    let valid: Vec<_> = sessions
+    let agents = process::agents(&table);
+    let (mut valid, invalid): (Vec<_>, Vec<_>) = sessions
         .iter()
-        .filter(|s| {
-            s.location
-                .as_ref()
-                .is_some_and(|p| model::valid_identity(s, p, &table))
-        })
+        .filter(|session| session.location.is_some())
+        .partition(|s| model::valid_link(s, s.location.as_ref().unwrap(), &agents, &table));
+    // An interrupted pass yields at the deadline. Visit the least recently
+    // sampled panes first next time, including ones that have never been read.
+    valid.sort_by_key(|s| last_samples.get(&s.id).map(|&(instant, _)| instant));
+    let remaining = valid.partition_point(|session| {
+        last_samples
+            .get(&session.id)
+            .is_none_or(|&(instant, _)| instant < round_started)
+    });
+    let panes: Vec<_> = valid[..remaining]
+        .iter()
+        .filter_map(|s| s.location.clone())
         .collect();
-    let panes: Vec<_> = valid.iter().filter_map(|s| s.location.clone()).collect();
     let observed = iterm::observe(&panes)?;
-    let claude: Vec<_> = valid
+    let sampled_at = SystemTime::now();
+    let read = valid
         .iter()
-        .copied()
+        .zip(&observed.texts)
+        .filter(|(_, text)| text.is_some());
+    let sampled: HashSet<_> = read.clone().map(|(s, _)| s.id.as_str()).collect();
+    let claude: Vec<_> = read
+        .clone()
+        .map(|(&s, _)| s)
         .filter(|s| s.provider == process::Provider::Claude)
         .collect();
+    let sampled_sessions: Vec<_> = read.map(|(&s, _)| s).collect();
     let mut metadata = crate::session_data::read(&claude);
-    metadata.extend(codex_metadata::read(&valid, &observed.titles));
-    metadata.extend(antigravity_metadata::read(&valid));
+    metadata.extend(codex_metadata::read(&valid, &observed.titles, &sampled));
+    metadata.extend(antigravity_metadata::read(&sampled_sessions));
     // Reject identity reuse during the file read.
-    let after = process::scan()?;
-    metadata.retain(|id, _| {
-        valid.iter().any(|s| {
-            &s.id == id
-                && after
-                    .iter()
-                    .any(|p| p.pid == s.pid && p.started == s.started)
-        })
-    });
-    let now = SystemTime::now();
-    let working_starts = valid
+    let mut working_starts = HashMap::new();
+    let sessions = valid
         .iter()
+        .zip(&observed.texts)
         .enumerate()
-        .filter_map(|(index, session)| {
-            if !after
-                .iter()
-                .any(|p| p.pid == session.pid && p.started == session.started)
-            {
-                return None;
+        .map(|(index, (session, text))| {
+            let id = session.id.clone();
+            if !process::matches_identity(session.pid, session.started) {
+                metadata.remove(&id);
+                return (id, None);
             }
-            let text = observed.texts.get(index)?.as_deref()?;
-            let title = observed.titles.get(index).and_then(|t| t.as_deref());
-            if activity::Observation::parse(text, session.provider)
-                .with_title(title, session.provider)
-                .state
-                != activity::State::Working
-            {
-                return None;
-            }
-            let elapsed = working_elapsed(text)?;
-            now.checked_sub(elapsed)
-                .map(|start| (session.id.clone(), start))
+            let observation = text.as_deref().map(|text| {
+                let title = observed.titles.get(index).and_then(|t| t.as_deref());
+                let bound = metadata.get(&id);
+                let message = bound.and_then(|m| m.last_message.as_deref());
+                let question = bound.is_some_and(|m| m.question.is_some());
+                let observation = activity::Observation::parse(text, session.provider)
+                    .with_transcript(message, question)
+                    .with_title(title, session.provider);
+                if observation.state == activity::State::Working
+                    && let Some(start) =
+                        working_elapsed(text).and_then(|d| sampled_at.checked_sub(d))
+                {
+                    working_starts.insert(id.clone(), start);
+                }
+                observation
+            });
+            (id, observation)
         })
+        .chain(invalid.into_iter().map(|s| (s.id.clone(), None)))
         .collect();
-    let sessions = sessions
-        .iter()
-        .map(|s| {
-            let live = after
-                .iter()
-                .any(|p| p.pid == s.pid && p.started == s.started);
-            let index = valid.iter().position(|v| v.id == s.id);
-            let text = index
-                .and_then(|i| observed.texts.get(i))
-                .and_then(|s| s.as_deref());
-            let title = index
-                .and_then(|i| observed.titles.get(i))
-                .and_then(|s| s.as_deref());
-            (
-                s.id.clone(),
-                text.filter(|_| live).map(|text| {
-                    let bound = metadata.get(&s.id);
-                    let message = bound.and_then(|m| m.last_message.as_deref());
-                    let question = bound.is_some_and(|m| m.question.is_some());
-                    activity::Observation::parse(text, s.provider)
-                        .with_transcript(message, question)
-                        .with_title(title, s.provider)
-                }),
-            )
-        })
-        .collect();
-    Ok((
-        activity::Snapshot {
+    Ok(ActivityRead {
+        snapshot: activity::Snapshot {
             sessions,
             focused: observed.focused,
             metadata,
         },
         working_starts,
-    ))
+        sampled_at,
+        remaining: observed.texts.len() < remaining,
+        stalled: observed.stalled,
+        missing: observed.missing,
+    })
 }
 
 fn working_elapsed(text: &str) -> Option<Duration> {
@@ -286,6 +291,130 @@ fn work_timing(
     })
 }
 
+#[derive(Default)]
+struct ActivityCache {
+    states: HashMap<String, activity::Progress>,
+    samples: HashMap<String, (Instant, SystemTime)>,
+    working_starts: HashMap<String, SystemTime>,
+    observed_work: HashMap<String, SystemTime>,
+    last_read: Option<Instant>,
+    round_started: Option<Instant>,
+    warning: Option<String>,
+}
+
+impl ActivityCache {
+    fn retain_linked(&mut self, sessions: &[model::Session]) {
+        let linked: HashSet<_> = sessions
+            .iter()
+            .filter(|s| s.location.is_some())
+            .map(|s| s.id.as_str())
+            .collect();
+        self.states.retain(|id, _| linked.contains(id.as_str()));
+        self.samples.retain(|id, _| linked.contains(id.as_str()));
+        self.working_starts
+            .retain(|id, _| linked.contains(id.as_str()));
+        self.observed_work
+            .retain(|id, _| linked.contains(id.as_str()));
+    }
+
+    fn sample(
+        &mut self,
+        sessions: &[model::Session],
+        collector: &mut model::Collector,
+    ) -> HashMap<String, &'static str> {
+        if sessions.iter().all(|session| session.location.is_none()) {
+            self.last_read = Some(Instant::now());
+            self.round_started = None;
+            self.warning = None;
+            return HashMap::new();
+        }
+        let round_started = *self.round_started.get_or_insert_with(Instant::now);
+        let result = read_activity(sessions, &self.samples, round_started);
+        let finished = Instant::now();
+        self.last_read = Some(finished);
+        let batch = match result {
+            Ok(batch) => batch,
+            Err(error) => {
+                self.round_started = None;
+                self.warning = Some(format!("iTerm2 activity unavailable: {error}"));
+                self.working_starts.clear();
+                self.observed_work.clear();
+                return HashMap::new();
+            }
+        };
+        if batch.missing {
+            collector.rediscover();
+        }
+        self.round_started = batch.remaining.then_some(round_started);
+        self.warning = batch
+            .stalled
+            .then(|| "Some iTerm2 activity reads timed out.".into());
+        for (id, _) in &batch.snapshot.sessions {
+            let previous = self
+                .samples
+                .insert(id.clone(), (finished, batch.sampled_at));
+            if previous
+                .is_some_and(|(time, _)| finished.duration_since(time) > Duration::from_secs(15))
+            {
+                self.observed_work.remove(id);
+            }
+            self.working_starts.remove(id);
+        }
+        self.working_starts.extend(batch.working_starts);
+        apply(batch.snapshot, sessions, &mut self.states)
+    }
+
+    fn rows(
+        &mut self,
+        sessions: &[model::Session],
+        fresh: &HashMap<String, &'static str>,
+    ) -> Vec<Value> {
+        let empty = activity::Progress::default();
+        sessions
+            .iter()
+            .map(|s| {
+                let progress = self
+                    .states
+                    .get(&s.id)
+                    .filter(|_| s.location.is_some())
+                    .unwrap_or(&empty);
+                let mut value = row(s, progress);
+                let sampled_at = self
+                    .samples
+                    .get(&s.id)
+                    .filter(|_| s.location.is_some())
+                    .map(|&(_, wall)| wall);
+                value["activityObservedAt"] = json!(timestamp(sampled_at));
+                if let Some(state) = fresh.get(&s.id) {
+                    value["activityState"] = json!(state);
+                }
+                let timing = if fresh.contains_key(&s.id) || self.observed_work.contains_key(&s.id)
+                {
+                    work_timing(
+                        &s.id,
+                        progress,
+                        self.working_starts.get(&s.id).copied(),
+                        &mut self.observed_work,
+                        SystemTime::now(),
+                    )
+                } else {
+                    None
+                };
+                if let Some((start, basis)) = timing {
+                    value["workStartedAt"] = json!(timestamp(Some(start)));
+                    value["workTimeSource"] = json!(basis);
+                }
+                value["workingStartedAt"] = if progress.label() == "Working" {
+                    json!(timestamp(self.working_starts.get(&s.id).copied()))
+                } else {
+                    Value::Null
+                };
+                value
+            })
+            .collect()
+    }
+}
+
 fn main() {
     let output = Arc::new(Mutex::new(std::io::stdout()));
     let sessions = Arc::new(Mutex::new(Vec::<model::Session>::new()));
@@ -296,57 +425,69 @@ fn main() {
         let sessions = sessions.clone();
         thread::spawn(move || {
             let mut collector = model::Collector::new(30);
-            let mut states = HashMap::<String, activity::Progress>::new();
-            let mut working_starts = HashMap::<String, SystemTime>::new();
-            let mut observed_work = HashMap::<String, SystemTime>::new();
-            let mut last_activity: Option<Instant> = None;
-            let mut activity_observed_at = None;
+            let mut activity = ActivityCache::default();
             for request in scan_rx {
                 let result = (|| -> anyhow::Result<Value> {
-                    let found = collector.scan(request.force)?;
-                    let changed = *sessions.lock().unwrap() != found;
-                    *sessions.lock().unwrap() = found.clone();
-                    states.retain(|id, _| found.iter().any(|s| &s.id == id));
-                    observed_work.retain(|id, _| found.iter().any(|s| &s.id == id));
-                    let activity_states = if request.force
+                    let found = collector.scan(request.force, |preview| {
+                        if request.progressive {
+                            emit(
+                                &output,
+                                request.request_id,
+                                json!({
+                                    "kind": "inventory",
+                                    "sessions": activity.rows(&preview, &HashMap::new()),
+                                    "observedAt": timestamp(Some(SystemTime::now())),
+                                    "linking": true,
+                                }),
+                            );
+                        }
+                    })?;
+                    let changed = {
+                        let mut last = sessions.lock().unwrap();
+                        let changed = *last != found;
+                        *last = found.clone();
+                        changed
+                    };
+                    activity.retain_linked(&found);
+                    let should_sample = request.force
                         || changed
-                        || last_activity.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+                        || activity.round_started.is_some()
+                        || activity
+                            .last_read
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+                    if request.progressive
+                        && should_sample
+                        && changed
+                        && found.iter().any(|s| s.location.is_some())
                     {
-                        let (snapshot, starts) = read_activity(&found)?;
-                        working_starts = starts;
-                        let sampled = apply(snapshot, &found, &mut states);
-                        last_activity = Some(Instant::now());
-                        activity_observed_at = Some(SystemTime::now());
-                        sampled
+                        emit(
+                            &output,
+                            request.request_id,
+                            json!({
+                                "kind": "inventory",
+                                "sessions": activity.rows(&found, &HashMap::new()),
+                                "observedAt": timestamp(Some(SystemTime::now())),
+                                "warning": collector.warning(),
+                                "linking": collector.linking(),
+                            }),
+                        );
+                    }
+                    let fresh = if should_sample {
+                        activity.sample(&found, &mut collector)
                     } else {
                         HashMap::new()
                     };
-                    Ok(
-                        json!({"kind": "snapshot", "sessions": found.iter().map(|s| {
-                            let progress = states.entry(s.id.clone()).or_default();
-                            let mut value = row(s, progress);
-                            value["activityObservedAt"] = json!(timestamp(activity_observed_at));
-                            if let Some(state) = activity_states.get(&s.id) {
-                                value["activityState"] = json!(state);
-                            }
-                            if let Some((start, basis)) = work_timing(&s.id, progress, working_starts.get(&s.id).copied(), &mut observed_work, SystemTime::now()) {
-                                value["workStartedAt"] = json!(timestamp(Some(start)));
-                                value["workTimeSource"] = json!(basis);
-                            } else {
-                                value["workStartedAt"] = Value::Null;
-                                value["workTimeSource"] = Value::Null;
-                            }
-                            value["workingStartedAt"] = if progress.label() == "Working" { json!(timestamp(working_starts.get(&s.id).copied())) } else { Value::Null };
-                            value
-                        }).collect::<Vec<_>>(),
-                        "observedAt": timestamp(Some(SystemTime::now()))}),
-                    )
+                    Ok(json!({
+                        "kind": "snapshot",
+                        "sessions": activity.rows(&found, &fresh),
+                        "observedAt": timestamp(Some(SystemTime::now())),
+                        "warning": collector.warning().or(activity.warning.as_deref()),
+                        "linking": collector.linking(),
+                        "continueRefresh": collector.linking() || activity.round_started.is_some(),
+                    }))
                 })();
                 if result.is_err() {
-                    observed_work.clear();
-                    working_starts.clear();
-                    last_activity = None;
-                    activity_observed_at = None;
+                    activity = ActivityCache::default();
                 }
                 emit(
                     &output,
@@ -485,9 +626,10 @@ mod bridge_tests {
         progress.updated_at = Some(UNIX_EPOCH);
         progress.requested_at = Some(UNIX_EPOCH);
         states.insert("pid-start".into(), progress);
+        states.insert("unsampled".into(), states["pid-start"].clone());
         apply(
             activity::Snapshot {
-                sessions: vec![],
+                sessions: vec![("pid-start".into(), None)],
                 focused: None,
                 metadata: HashMap::new(),
             },
@@ -497,6 +639,8 @@ mod bridge_tests {
         let p = &states["pid-start"];
         assert!(!p.native_metadata);
         assert!(p.updated_at.is_none());
+        assert!(states["unsampled"].native_metadata);
+        assert_eq!(states["unsampled"].updated_at, Some(UNIX_EPOCH));
         assert!(p.requested_at.is_none());
     }
 

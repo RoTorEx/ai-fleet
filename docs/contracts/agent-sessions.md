@@ -89,15 +89,18 @@ freshness context through `contracts`, alongside the legacy raw sessions. Stoppi
 observation disables live work timing without deleting the retained snapshot.
 
 An optional `activityState` carries the engine label from a fresh activity
-sample before focus acknowledges a completed response. Cached inventory replies
-omit it. Session alerts consume this field and the activity sample timestamp;
-the displayed row continues using the normal state.
+sample before focus acknowledges a completed response. Inventory replies and
+rows outside the latest activity batch omit it. Session alerts consume this
+field and the timestamp of that pane's sample. A sample from one pane cannot
+advance another pane's alert baseline. The displayed row continues using the
+normal state.
 
 ## Independent clocks
 
 All optional wall-clock fields use Unix epoch seconds, except processStarted.
-`observedAt` is successful snapshot collection time; `activityObservedAt` is the
-last actual activity sample, which can be older during cached inventory polls.
+`observedAt` is successful inventory or snapshot collection time.
+`activityObservedAt` is the row's last activity sample, which can be older
+during cached inventory polls or while other panes are sampled.
 Neither is a message timestamp. Legacy updatedAt remains a change observation.
 
 `lastMessageAt` comes only from bound provider message records (user or assistant).

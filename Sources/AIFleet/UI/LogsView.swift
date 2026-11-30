@@ -84,7 +84,7 @@ struct LogsView: View {
             let label = entry.account.badge.isEmpty ? entry.status.name : "\(entry.status.name) (\(entry.account.badge))"
             notes.append(.init(label: label, text: MenuConnectionState(status: entry.status).detail, severity: .error))
         }
-        for error in [agents.error, agents.jumpError].compactMap({ $0 }) {
+        for error in [agents.error, agents.jumpError, agents.warning].compactMap({ $0 }) {
             notes.append(.init(label: "Agents", text: error, severity: .error))
         }
         if case .failed(let message) = updater.state {

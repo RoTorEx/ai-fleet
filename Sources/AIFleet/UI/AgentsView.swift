@@ -8,8 +8,9 @@ struct MenuAgentsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let error = service.error ?? service.jumpError {
+        let now = Date()
+        LazyVStack(alignment: .leading, spacing: 4) {
+            if let error = service.error ?? service.jumpError ?? service.warning {
                 Text(error).font(.system(size: 10.5)).foregroundStyle(FleetPalette.warning)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
@@ -29,7 +30,8 @@ struct MenuAgentsSection: View {
                             AgentSessionRow(session: session,
                                 selected: service.selectedID == session.id,
                                 jumping: service.jumpingID == session.id,
-                                stale: service.isStale,
+                                stale: service.isStale || session.activityIsStale(at: now),
+                                linking: service.isLinking,
                                 observedAt: service.observedAt,
                                 canJump: service.jumpingID == nil) {
                                 service.jump(to: session)
@@ -91,6 +93,7 @@ private struct AgentSessionRow: View {
     let selected: Bool
     let jumping: Bool
     let stale: Bool
+    let linking: Bool
     let observedAt: Date?
     let canJump: Bool
     let jump: () -> Void
@@ -119,10 +122,10 @@ private struct AgentSessionRow: View {
         }
     }
 
-    init(session: AgentSession, selected: Bool, jumping: Bool, stale: Bool, observedAt: Date?, canJump: Bool,
+    init(session: AgentSession, selected: Bool, jumping: Bool, stale: Bool, linking: Bool, observedAt: Date?, canJump: Bool,
          jump: @escaping () -> Void) {
         self.session = session; self.selected = selected; self.jumping = jumping; self.stale = stale
-        self.observedAt = observedAt; self.canJump = canJump; self.jump = jump
+        self.linking = linking; self.observedAt = observedAt; self.canJump = canJump; self.jump = jump
     }
 
     var body: some View {
@@ -170,8 +173,9 @@ private struct AgentSessionRow: View {
                     Text(session.provider.capitalized).foregroundStyle(tint)
                     if let model = session.model { Text("· \(model)").lineLimit(1) }
                     Spacer(minLength: 4)
-                    Text(session.location == nil ? "Unlinked" : (stale ? "Stale" : session.state))
+                    Text(session.location == nil ? (linking ? "Linking…" : "Unlinked") : (stale ? "Stale" : session.state))
                         .foregroundStyle(statusColor).lineLimit(1)
+                        .help(session.linkReason ?? "")
                 }.font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }

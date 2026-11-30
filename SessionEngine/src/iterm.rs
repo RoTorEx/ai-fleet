@@ -25,6 +25,24 @@ pub struct Observed {
     #[serde(default)]
     pub titles: Vec<Option<String>>,
     pub focused: Option<String>,
+    #[serde(default)]
+    pub stalled: bool,
+    #[serde(default)]
+    pub missing: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub struct PaneCursor {
+    window: usize,
+    tab: usize,
+    pane: usize,
+}
+
+#[derive(Deserialize)]
+pub struct PanePage {
+    pub panes: Vec<Pane>,
+    pub next: Option<PaneCursor>,
+    pub incomplete: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -65,8 +83,14 @@ fn call<T: DeserializeOwned>(_: &CStr, _: &impl Serialize) -> Result<T> {
     bail!("iTerm2 discovery requires macOS");
 }
 
-pub fn panes(devices: &[u32]) -> Result<Vec<Pane>> {
-    call(c"list", &devices)
+pub fn panes(devices: &[u32], cursor: Option<PaneCursor>) -> Result<PanePage> {
+    #[derive(Serialize)]
+    struct Input<'a> {
+        devices: &'a [u32],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cursor: Option<PaneCursor>,
+    }
+    call(c"list", &Input { devices, cursor })
 }
 
 pub fn observe(panes: &[Pane]) -> Result<Observed> {
@@ -75,6 +99,8 @@ pub fn observe(panes: &[Pane]) -> Result<Observed> {
             texts: vec![],
             titles: vec![],
             focused: None,
+            stalled: false,
+            missing: false,
         });
     }
     call(c"observe", &panes)

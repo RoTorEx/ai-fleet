@@ -46,6 +46,11 @@ struct AgentSession: Decodable, Identifiable, Equatable {
 
     var needsYou: Bool { ["Approval", "Question", "Blocked"].contains(state) }
     var isWorking: Bool { state == "Working" }
+    func activityIsStale(at now: Date) -> Bool {
+        guard location != nil, let activityObservedAt, activityObservedAt.isFinite else { return false }
+        return now.timeIntervalSince1970 - activityObservedAt > 15
+    }
+
     var locationLabel: String {
         guard let pane = location else { return linkReason ?? "Unlinked" }
         return "\(pane.window) · tab \(pane.tab_index + 1) · pane \(pane.pane_index + 1)"
@@ -62,7 +67,7 @@ enum AgentNotificationReason: String {
 struct AgentNotificationTracker {
     private var previousStates: [String: String] = [:]
     private var previousWaiting: [String: String] = [:]
-    private var lastSample: Date?
+    private var lastSamples: [String: Date] = [:]
     private let startedAt: Date
 
     init(startedAt: Date) {
@@ -74,18 +79,19 @@ struct AgentNotificationTracker {
         let linkedIDs = Set(linked.map(\.id))
         previousStates = previousStates.filter { linkedIDs.contains($0.key) }
         previousWaiting = previousWaiting.filter { linkedIDs.contains($0.key) }
-        guard let seconds = linked.first(where: { $0.activityState != nil })?.activityObservedAt,
-              seconds.isFinite else { return [] }
-        let sample = Date(timeIntervalSince1970: seconds)
-        guard sample >= startedAt, sample <= now, now.timeIntervalSince(sample) <= 15,
-              lastSample.map({ sample > $0 }) ?? true else { return [] }
-        if let lastSample, sample.timeIntervalSince(lastSample) > 15 {
-            previousStates.removeAll()
-            previousWaiting.removeAll()
-        }
-        lastSample = sample
+        lastSamples = lastSamples.filter { linkedIDs.contains($0.key) }
         return linked.compactMap { session in
-            guard let state = session.activityState else { return nil }
+            guard let state = session.activityState, let seconds = session.activityObservedAt,
+                  seconds.isFinite else { return nil }
+            let sample = Date(timeIntervalSince1970: seconds)
+            let last = lastSamples[session.id]
+            guard sample >= startedAt, sample <= now, now.timeIntervalSince(sample) <= 15,
+                  last.map({ sample > $0 }) ?? true else { return nil }
+            if let last, sample.timeIntervalSince(last) > 15 {
+                previousStates.removeValue(forKey: session.id)
+                previousWaiting.removeValue(forKey: session.id)
+            }
+            lastSamples[session.id] = sample
             if state == "Unknown" {
                 // Keep a known waiting state across unreadable samples, but break work continuity.
                 if previousStates[session.id] == "Working" { previousStates.removeValue(forKey: session.id) }
@@ -195,6 +201,9 @@ struct AgentReply: Decodable {
     let observedAt: Double?
     let sessionID: String?
     let error: String?
+    var warning: String? = nil
+    var linking: Bool? = nil
+    var continueRefresh: Bool? = nil
     /// The jumped-to iTerm2 window number (its CGWindowID), sent with a successful jump.
     var windowID: UInt32? = nil
 }
@@ -254,9 +263,11 @@ final class AgentTransport {
 final class AgentSessionsService: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
     @Published private(set) var error: String?
+    @Published private(set) var warning: String?
     @Published private(set) var jumpError: String?
     @Published private(set) var observedAt: Date?
     @Published private(set) var isLoading = false
+    @Published private(set) var isLinking = false
     @Published private(set) var jumpingID: String?
     @Published private(set) var selectedID: String?
     /// Lives here rather than in the view: menu content is rebuilt on every open.
@@ -269,6 +280,7 @@ final class AgentSessionsService: ObservableObject {
     var onAlertsRetired: (([String]) -> Void)?
     private var transport: AgentTransport?
     private var timer: Timer?
+    private var continuation: Task<Void, Never>?
     private var pollingInterval: TimeInterval = 2
     private var generation = UUID()
     private var nextID = 0
@@ -289,7 +301,10 @@ final class AgentSessionsService: ObservableObject {
     }
 
     var contracts: [AgentSessionContract] {
-        sessions.map { AgentSessionContract(session: $0, observedAt: observedAt, stale: isStale || !isObserving) }
+        let now = Date()
+        return sessions.map {
+            AgentSessionContract(session: $0, observedAt: observedAt, stale: isStale || !isObserving || $0.activityIsStale(at: now))
+        }
     }
 
     var groups: [AgentGroup] { AgentGroup.make(sessions) }
@@ -317,8 +332,12 @@ final class AgentSessionsService: ObservableObject {
     }
 
     private func startObservation() {
+        if timer != nil {
+            if notificationJump != nil { refresh(force: true) }
+            return
+        }
         refresh(force: true)
-        guard isObserving, timer == nil else { return }
+        guard isObserving else { return }
         schedulePolls()
     }
 
@@ -347,12 +366,15 @@ final class AgentSessionsService: ObservableObject {
     private func stopObservation() {
         timer?.invalidate()
         timer = nil
+        continuation?.cancel()
+        continuation = nil
         generation = UUID()
         transport?.stop()
         transport = nil
         pendingRefresh = nil
         pendingJump = nil
         isLoading = false
+        isLinking = false
         jumpingID = nil
     }
 
@@ -374,6 +396,7 @@ final class AgentSessionsService: ObservableObject {
                 self.transport = nil
                 self.pendingRefresh = nil
                 self.isLoading = false
+                self.isLinking = false
                 self.error = "Session engine stopped. Refresh to reconnect."
                 self.resetNotificationTracking()
                 if self.pendingJump != nil || self.notificationJump != nil {
@@ -396,18 +419,21 @@ final class AgentSessionsService: ObservableObject {
             }
             return
         }
+        continuation?.cancel()
+        continuation = nil
         do {
             try connect()
             nextID += 1
             pendingRefresh = nextID
             refreshStarted = Date()
             isLoading = sessions.isEmpty
-            try transport?.send(["requestId": nextID, "command": "refresh", "force": force])
+            try transport?.send(["requestId": nextID, "command": "refresh", "force": force, "progressive": true])
         } catch {
             self.error = error.localizedDescription
             resetNotificationTracking()
             pendingRefresh = nil
             isLoading = false
+            isLinking = false
             if notificationJump != nil, pendingJump == nil { finishJump(error: self.error) }
         }
     }
@@ -466,7 +492,14 @@ final class AgentSessionsService: ObservableObject {
             resetNotificationTracking()
             pendingRefresh = nil
             isLoading = false
+            isLinking = false
             if notificationJump != nil { finishJump(error: error) }
+            return
+        }
+        if reply.kind == "inventory", reply.requestID == pendingRefresh, let sessions = reply.sessions {
+            isLoading = false
+            refreshStarted = Date()
+            updateInventory(sessions, from: reply)
             return
         }
         if reply.kind == "snapshot", reply.requestID == pendingRefresh {
@@ -476,8 +509,7 @@ final class AgentSessionsService: ObservableObject {
             if late { resetNotificationTracking() }
             error = reply.error
             if let sessions = reply.sessions, reply.error == nil {
-                if self.sessions != sessions { self.sessions = sessions }
-                observedAt = reply.observedAt.map(Date.init(timeIntervalSince1970:))
+                updateInventory(sessions, from: reply)
                 let observed = late ? [] : notificationTracker?.observe(sessions, now: Date()) ?? []
                 let fired = alertHold.release(observed, in: sessions, now: Date())
                 // Alerts fired by this snapshot are judged from the next one, so a reply that lands in
@@ -496,6 +528,7 @@ final class AgentSessionsService: ObservableObject {
                     notificationHandler?(alert)
                 }
             } else {
+                isLinking = false
                 resetNotificationTracking()
             }
             if let target = notificationJump?.sessionID, pendingJump == nil {
@@ -503,12 +536,28 @@ final class AgentSessionsService: ObservableObject {
                     finishJump(error: reply.error ?? "Session scan took too long. Try opening the notification again.")
                 } else if reply.sessions?.contains(where: { $0.id == target && $0.location != nil }) == true {
                     sendJump(to: target, background: true)
-                } else {
+                } else if reply.linking != true || reply.sessions?.contains(where: { $0.id == target }) != true {
                     finishJump(error: "This session has ended or its iTerm2 pane could not be found.")
+                }
+            }
+            if isObserving, reply.continueRefresh == true {
+                continuation = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    self?.refresh()
                 }
             }
         } else if reply.kind == "jump", reply.requestID == pendingJump {
             finishJump(error: reply.error, windowID: reply.windowID)
+        }
+    }
+
+    private func updateInventory(_ sessions: [AgentSession], from reply: AgentReply) {
+        if self.sessions != sessions { self.sessions = sessions }
+        let time = reply.observedAt.map(Date.init(timeIntervalSince1970:))
+        if observedAt != time { observedAt = time }
+        if isLinking != (reply.linking == true) { isLinking = reply.linking == true }
+        if (reply.kind == "snapshot" || reply.warning != nil), warning != reply.warning {
+            warning = reply.warning
         }
     }
 }
