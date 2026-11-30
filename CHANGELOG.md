@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show live processes in Agents before iTerm2 finishes linking and reading activity. Resume large scans across polls, keep confirmed pane links through partial failures, and track alert freshness per session.
+
 ## [1.7.17] - 2026-11-30
 
 - Second review: Claude renewal proves the save with an unchanged trial write before spending a token, uses Claude Code's exact Keychain item, recovers abandoned locks, survives Quit, and offers Sign in again after a rejected token.

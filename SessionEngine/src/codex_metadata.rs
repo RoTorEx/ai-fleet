@@ -6,7 +6,7 @@
 use crate::{command, model::Session, process::Provider, session_data};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -19,13 +19,14 @@ const BOUND: u64 = 1_048_576;
 pub fn read(
     sessions: &[&Session],
     titles: &[Option<String>],
+    sampled: &HashSet<&str>,
 ) -> HashMap<String, session_data::Metadata> {
     let targets: Vec<_> = sessions
         .iter()
         .enumerate()
         .filter(|(_, s)| s.provider == Provider::Codex)
         .collect();
-    if targets.is_empty() {
+    if !targets.iter().any(|(_, s)| sampled.contains(s.id.as_str())) {
         return HashMap::new();
     }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
@@ -109,6 +110,7 @@ pub fn read(
     }
     bound
         .into_iter()
+        .filter(|(session, _)| sampled.contains(session.as_str()))
         .filter_map(|(session, (path, id))| {
             let mut file = File::open(path).ok()?;
             let start = file.metadata().ok()?.len().saturating_sub(BOUND);

@@ -57,15 +57,29 @@ static void checkDeadline(NSTimeInterval deadline) {
     }
 }
 
+static BOOL timedOut(NSException *exception) {
+    return [exception.userInfo[@"code"] integerValue] == -1712;
+}
+
 static BOOL missingObject(NSException *exception) {
     NSInteger code = [exception.userInfo[@"code"] integerValue];
     return code == -1728 || code == -1719 || [exception.name isEqualToString:NSRangeException];
 }
 
+static NSString *textValue(id value) {
+    return [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+static uint32_t rootPID(id<FleetITermSession> session) {
+    id value = [session variableNamed:@"pid"];
+    long long pid = [value respondsToSelector:@selector(longLongValue)] ? [value longLongValue] : 0;
+    return pid > 0 && pid <= UINT32_MAX ? (uint32_t)pid : 0;
+}
+
 static BOOL stillLinked(id<FleetITermSession> session, NSDictionary *pane) {
-    return [[session id] isEqualToString:pane[@"id"]]
-        && [[session tty] isEqualToString:pane[@"tty"]]
-        && [session variableNamed:@"pid"].longLongValue == [pane[@"root_pid"] longLongValue];
+    return [textValue([session id]) isEqualToString:pane[@"id"]]
+        && [textValue([session tty]) isEqualToString:pane[@"tty"]]
+        && rootPID(session) == [pane[@"root_pid"] unsignedIntValue];
 }
 
 static NSDictionary *targetInWindow(id<FleetITermWindow> window, NSUInteger index, NSDictionary *pane) {
@@ -109,8 +123,8 @@ static BOOL trackedDevice(id value, NSSet *devices) {
 static BOOL windowIsNamed(id<FleetITermWindow> window, NSString *name) {
     if (name.length == 0) return NO;
     @try {
-        NSString *activeTab = [[window currentTab] title];
-        NSString *activeSession = [[window currentSession] name];
+        NSString *activeTab = textValue([[window currentTab] title]);
+        NSString *activeSession = textValue([[window currentSession] name]);
         return activeTab && activeSession && ![activeTab hasPrefix:name] && ![activeSession hasPrefix:name];
     } @catch (NSException *exception) {
         // A window can report no current tab even though its tab list is readable.
@@ -119,51 +133,85 @@ static BOOL windowIsNamed(id<FleetITermWindow> window, NSString *name) {
     }
 }
 
-static NSArray *listPanes(id<FleetITermApplication> app, NSArray *devices, NSTimeInterval deadline) {
-    NSSet *tracked = [NSSet setWithArray:devices];
+static NSDictionary *listPanes(id<FleetITermApplication> app, NSDictionary *input, NSTimeInterval deadline) {
+    NSSet *tracked = [NSSet setWithArray:input[@"devices"]];
+    NSUInteger firstWindow = [input[@"cursor"][@"window"] unsignedIntegerValue];
+    NSUInteger firstTab = [input[@"cursor"][@"tab"] unsignedIntegerValue];
+    NSUInteger firstPane = [input[@"cursor"][@"pane"] unsignedIntegerValue];
     NSMutableArray *rows = [NSMutableArray array];
-    for (id<FleetITermWindow> window in [[app windows] get]) {
-        checkDeadline(deadline);
-        NSInteger windowID = [window id];
-        NSString *windowName = [window name] ?: @"";
-        BOOL named = windowIsNamed(window, windowName);
-        NSUInteger tabIndex = 0;
-        for (id<FleetITermTab> tab in [[window tabs] get]) {
-            checkDeadline(deadline);
-            SBElementArray *sessions = [tab sessions];
-            NSArray *ttys = [sessions arrayByApplyingSelector:@selector(tty)];
-            NSIndexSet *matches = [ttys indexesOfObjectsPassingTest:^BOOL(id tty, NSUInteger index, BOOL *stop) {
-                (void)index;
-                (void)stop;
-                return trackedDevice(tty, tracked);
-            }];
-            if (matches.count > 0) {
-                NSString *tabTitle = [tab title] ?: @"";
+    BOOL incomplete = NO;
+    NSArray *windows = [[app windows] get];
+    for (NSUInteger wi = firstWindow; wi < windows.count; wi++) {
+        if (now() >= deadline) {
+            return @{@"panes": rows, @"next": @{@"window": @(wi), @"tab": @0, @"pane": @0}, @"incomplete": @(incomplete)};
+        }
+        id<FleetITermWindow> window = windows[wi];
+        NSArray *tabs;
+        @try {
+            tabs = [[window tabs] get];
+        } @catch (NSException *exception) {
+            if (!missingObject(exception) && !timedOut(exception)) @throw;
+            incomplete = YES;
+            continue;
+        }
+        NSNumber *windowID = nil;
+        NSString *windowName = nil;
+        BOOL named = NO;
+        for (NSUInteger ti = wi == firstWindow ? firstTab : 0; ti < tabs.count; ti++) {
+            if (now() >= deadline) {
+                return @{@"panes": rows, @"next": @{@"window": @(wi), @"tab": @(ti), @"pane": @0}, @"incomplete": @(incomplete)};
+            }
+            @try {
+                id<FleetITermTab> tab = tabs[ti];
+                SBElementArray *sessions = [tab sessions];
+                NSArray *ttys = [sessions arrayByApplyingSelector:@selector(tty)];
+                NSIndexSet *matches = [ttys indexesOfObjectsPassingTest:^BOOL(id tty, NSUInteger index, BOOL *stop) {
+                    (void)index;
+                    (void)stop;
+                    return trackedDevice(tty, tracked);
+                }];
+                if (matches.count == 0) continue;
+
+                if (!windowID) {
+                    windowName = textValue([window name]) ?: @"";
+                    named = windowIsNamed(window, windowName);
+                    windowID = @([window id]);
+                }
+                NSString *tabTitle = textValue([tab title]) ?: @"";
                 NSArray *ids = [sessions arrayByApplyingSelector:@selector(id)];
                 NSArray *names = [sessions arrayByApplyingSelector:@selector(name)];
-                for (NSUInteger index = matches.firstIndex; index != NSNotFound && index < ids.count;
+                NSUInteger offset = wi == firstWindow && ti == firstTab ? firstPane : 0;
+                for (NSUInteger index = [matches indexGreaterThanOrEqualToIndex:offset]; index != NSNotFound && index < ids.count;
                      index = [matches indexGreaterThanIndex:index]) {
-                    checkDeadline(deadline);
-                    NSString *sessionID = ids[index];
-                    if (![sessionID isKindOfClass:NSString.class]) continue;
+                    // Finish at least the pane we resumed on. Some window and
+                    // tab lookups are repeated to reconstruct its specifier.
+                    if (now() >= deadline && (wi != firstWindow || ti != firstTab || index != firstPane)) {
+                        return @{@"panes": rows, @"next": @{@"window": @(wi), @"tab": @(ti), @"pane": @(index)}, @"incomplete": @(incomplete)};
+                    }
+                    NSString *sessionID = textValue(ids[index]);
+                    if (sessionID.length == 0) continue;
                     id<FleetITermSession> session = [sessions objectWithID:sessionID];
-                    NSNumber *pid;
+                    uint32_t pid;
                     @try {
-                        pid = @([session variableNamed:@"pid"].intValue);
+                        pid = rootPID(session);
                     } @catch (NSException *exception) {
-                        if (!missingObject(exception)) @throw;
+                        if (!missingObject(exception) && !timedOut(exception)) @throw;
+                        incomplete = YES;
                         continue;
                     }
-                    NSString *name = index < names.count && [names[index] isKindOfClass:NSString.class] ? names[index] : @"";
-                    [rows addObject:@{@"id": sessionID, @"tty": ttys[index], @"root_pid": pid,
-                        @"window_id": @(windowID), @"window": windowName, @"window_named": @(named),
-                        @"tab": tabTitle, @"tab_index": @(tabIndex), @"pane_index": @(index), @"name": name}];
+                    if (pid == 0) continue;
+                    NSString *name = index < names.count ? (textValue(names[index]) ?: @"") : @"";
+                    [rows addObject:@{@"id": sessionID, @"tty": ttys[index], @"root_pid": @(pid),
+                        @"window_id": windowID, @"window": windowName, @"window_named": @(named),
+                        @"tab": tabTitle, @"tab_index": @(ti), @"pane_index": @(index), @"name": name}];
                 }
+            } @catch (NSException *exception) {
+                if (!missingObject(exception) && !timedOut(exception)) @throw;
+                incomplete = YES;
             }
-            tabIndex++;
         }
     }
-    return rows;
+    return @{@"panes": rows, @"incomplete": @(incomplete)};
 }
 
 static NSString *screenTail(NSString *text) {
@@ -184,29 +232,39 @@ static NSString *screenTail(NSString *text) {
 static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTimeInterval deadline) {
     NSMutableArray *titles = [NSMutableArray arrayWithCapacity:panes.count];
     NSMutableArray *texts = [NSMutableArray arrayWithCapacity:panes.count];
+    BOOL stalled = NO;
+    BOOL missing = NO;
     for (NSDictionary *pane in panes) {
-        checkDeadline(deadline);
+        if (now() >= deadline) break;
         id title = NSNull.null;
         id text = NSNull.null;
         @try {
-            id<FleetITermSession> session = resolve(app, pane, deadline)[@"session"];
+            // Discovery refreshes positions periodically. Skip moved panes in this
+            // sample instead of searching every window for each one that moved.
+            id<FleetITermWindow> window = [[app windows] objectWithID:pane[@"window_id"]];
+            id<FleetITermSession> session = targetInWindow(window, [pane[@"tab_index"] unsignedIntegerValue], pane)[@"session"];
             if (session) {
-                title = [session name] ?: NSNull.null;
-                text = screenTail([session contents]) ?: NSNull.null;
+                title = textValue([session name]) ?: NSNull.null;
+                text = screenTail(textValue([session contents])) ?: NSNull.null;
+            } else {
+                missing = YES;
             }
         } @catch (NSException *exception) {
-            if (!missingObject(exception)) @throw;
+            if (!missingObject(exception) && !timedOut(exception)) @throw;
+            missing |= missingObject(exception);
+            stalled |= timedOut(exception);
         }
         [titles addObject:title];
         [texts addObject:text];
     }
     NSString *focused = nil;
     @try {
-        if ([app frontmost]) focused = [[[app currentWindow] currentSession] id];
+        if (now() < deadline && [app frontmost]) focused = textValue([[[app currentWindow] currentSession] id]);
     } @catch (NSException *exception) {
-        if (!missingObject(exception)) @throw;
+        if (!missingObject(exception) && !timedOut(exception)) @throw;
     }
-    return @{@"texts": texts, @"titles": titles, @"focused": focused ?: NSNull.null};
+    return @{@"texts": texts, @"titles": titles, @"focused": focused ?: NSNull.null,
+        @"stalled": @(stalled), @"missing": @(missing)};
 }
 
 // Returns the selected window's number (its CGWindowID), or 0 when the pane was not confirmed.

@@ -73,6 +73,27 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertEqual(try sample("New reply", at: 186, id: "7-11"), [.replyReady])
     }
 
+    func testStaggeredPaneReadsKeepIndependentAlertBaselines() throws {
+        var tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 100))
+        func row(_ id: String, _ state: String?, _ time: Double) throws -> AgentSession {
+            var fields: [String: Any] = [
+                "id": id, "provider": "codex", "project": "/work/project", "title": "Codex",
+                "state": state ?? "Working", "explanation": "", "activityObservedAt": time,
+                "location": ["id": id, "window": "Work", "tab_index": 0, "pane_index": 0]
+            ]
+            fields["activityState"] = state
+            return try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        func sample(_ time: Double, first: AgentSession, second: AgentSession) -> [String] {
+            tracker.observe([first, second], now: Date(timeIntervalSince1970: time)).map { $0.0.id }
+        }
+
+        XCTAssertEqual(try sample(102, first: row("first", "Working", 101), second: row("second", nil, 101)), [])
+        XCTAssertEqual(try sample(111, first: row("first", nil, 101), second: row("second", "Working", 110)), [])
+        XCTAssertEqual(try sample(120, first: row("first", "New reply", 118), second: row("second", "New reply", 119)), ["second"])
+        XCTAssertEqual(try sample(121, first: row("first", "New reply", 118), second: row("second", "New reply", 119)), [])
+    }
+
     private func alert(_ reason: AgentNotificationReason, title: String = "⠂ Fix sign-in (codex)", tab: String? = "Authentication",
                        pane: Int = 0, text: String = "", namedWindow: Bool = false,
                        project: String = "/work/Thira", provider: String = "codex") throws -> AgentAlert {
@@ -297,6 +318,7 @@ final class AgentSessionsTests: XCTestCase {
         var alerts: [AgentNotificationReason] = []
         var retired: [String] = []
         service.onAlertsRetired = { retired += $0 }
+        service.setPollingInterval(1)
         service.setNotificationsEnabled(true) { alerts.append($0.reason) }
         defer { service.setNotificationsEnabled(false); service.stop() }
         for _ in 0..<100 where service.sessions.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -304,7 +326,8 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertTrue(alerts.isEmpty)
         service.start()
         service.stop()
-        for _ in 0..<100 where alerts.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        for _ in 0..<300 where alerts.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        service.setPollingInterval(10)
         XCTAssertFalse(service.isVisible)
         XCTAssertEqual(alerts, [.replyReady])
         service.refresh(force: true)
@@ -363,6 +386,48 @@ final class AgentSessionsTests: XCTestCase {
         for _ in 0..<100 where error == nil { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(error, "This session has ended or its iTerm2 pane could not be found.")
         XCTAssertNil(expired.selectedID)
+    }
+
+    @MainActor
+    func testProcessInventoryArrivesWhileActivityIsPending() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("engine")
+        let rows = try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: Data(Self.rows.utf8)))
+        let rowJSON = String(decoding: rows, as: UTF8.self)
+        let script = """
+        #!/bin/sh
+        IFS= read -r refresh || exit 0
+        printf '%s\\n' '{"protocol":1,"requestID":1,"kind":"inventory","observedAt":1800000000,"linking":true,"sessions":\(rowJSON)}'
+        IFS= read -r jump || exit 0
+        printf '%s\\n' '{"protocol":1,"requestID":2,"kind":"jump","windowID":4}'
+        printf '%s\\n' '{"protocol":1,"requestID":1,"kind":"snapshot","observedAt":1800000001,"warning":"Some panes timed out.","continueRefresh":true,"sessions":\(rowJSON)}'
+        IFS= read -r rest || exit 0
+        printf '%s\\n' '{"protocol":1,"requestID":3,"kind":"snapshot","observedAt":1800000002,"sessions":\(rowJSON)}'
+        while IFS= read -r rest; do :; done
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let service = AgentSessionsService(executableURL: executable)
+        defer { service.stop() }
+        service.setPollingInterval(10)
+        service.start()
+        for _ in 0..<100 where !service.isLinking { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(service.isLinking)
+        XCTAssertFalse(service.isLoading)
+        XCTAssertEqual(service.sessions.count, 2)
+        service.jump(to: try XCTUnwrap(service.sessions.first))
+        for _ in 0..<100 where service.warning == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNil(service.jumpError)
+        XCTAssertFalse(service.isLinking)
+        XCTAssertEqual(service.warning, "Some panes timed out.")
+        XCTAssertEqual(service.sessions.count, 2)
+        let completed = Date(timeIntervalSince1970: 1800000002)
+        for _ in 0..<300 where service.observedAt != completed { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(service.observedAt, completed, "Finish the current pass without waiting for the next regular poll")
+        XCTAssertNil(service.warning)
     }
 
     @MainActor

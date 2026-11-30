@@ -95,23 +95,37 @@ General → Monitoring sets the inventory interval from 1 to 10 seconds in
 whole-second steps. The 2-second default keeps discovery responsive. Inventory
 runs while the menu is open or agent session alerts are enabled. A slower
 interval reduces background scans and may delay alerts. Changing the interval
-reschedules active observation without restarting the engine. Window/Git mapping is
-cached for 30 seconds, refreshed on new identities or manual refresh. All-session
-activity is sampled at most every 5 seconds, immediately on entry/manual refresh
-or inventory change. These split intervals bound reads while keeping the visible
-monitor current; short between-poll events may be missed. The engine reads iTerm2
-through native Apple Events using its existing Automation access. An optional
-window title lookup can fail when its active tab disappears. Fleet still reads
-the available tabs and panes. An individual pane that disappears during an
-activity read is unknown for that sample. Inventory narrows pane discovery to
-TTYs of observed agents. Jump keeps an independent worker and
-revalidates the exact pane before selecting it.
+reschedules active observation without restarting the engine. Opening the menu
+reuses observation when alerts are already running. Fleet shows the process
+inventory before reading pane locations, and shows confirmed links before
+reading activity. While discovery is in progress, unmatched rows say
+`Linking…`. An unlinked row exposes its reason on hover, and iTerm2 errors
+appear above the list and in Logs.
+
+Window and Git mapping is cached for 30 seconds and refreshed on new identities
+or manual refresh. Discovery and activity each have a 5-second budget for
+starting further pane reads. Discovery resumes at the next unread location.
+A vanished tab or a timed-out pane preserves
+other successful locations and any prior links still supported by process
+evidence. A complete discovery replaces that cache. Activity is sampled at
+most every 5 seconds, immediately on new observation, manual refresh or
+inventory change. When a pass runs out of time, activity continues with the
+least recently sampled panes first and visits each pane once per pass.
+Unfinished passes continue after 1 second so a long regular polling interval
+doesn't delay the remaining panels. This yields time between batches while
+keeping work within a pass sequential. Short events
+between reads may be missed. One pane's unavailable activity stays Unknown for
+that sample. Fleet reads local iTerm2 panes through native Apple Events using
+its existing Automation access and narrows discovery to TTYs of observed
+agents, including those started interactively through tools such as Lens when
+they inherit that TTY. Jump keeps an independent worker and revalidates the
+exact pane before selecting it.
 
 Visible Agents keeps updating after loss of keyboard focus; the standalone TUI's
 60-second user-idle sleep does not apply here. Closing the menu with alerts off,
 turning alerts off with the menu closed, or quitting sends EOF. Workers finish
 bounded in-flight work. Scans never overlap in Swift. A
-pending scan after 15 seconds is marked stale; an unconfirmed Jump after 8 seconds
+pending scan or pane activity older than 15 seconds is marked stale. An unconfirmed Jump after 8 seconds
 becomes retryable. Those deadlines bound UI uncertainty rather than establish
 process death. Replies must match request ID and connection generation. Failed
 scans retain and mark the last snapshot stale; activity animations stop.
@@ -120,7 +134,8 @@ scans retain and mark the last snapshot stale; activity animations stop.
 With macOS notification permission, Fleet alerts on a newly observed completed
 reply after work, or when a session newly requests approval, asks a question,
 or reports a blocker. Each session starts from a silent baseline, including
-after enabling alerts, app restart or a scan interruption. Cached samples and
+after enabling alerts, app restart or a gap of over 15 seconds in that pane's
+samples. Cached samples and
 repeated waiting states stay quiet. CLI exit and long-running work generate no
 alert. Codex and Claude use the existing heuristic activity reader. Kimi
 notifies for recognized approvals, for a finished turn and for a turn that
