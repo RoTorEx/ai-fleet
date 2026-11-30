@@ -119,8 +119,24 @@ enum LocalCommandReader {
     static func read(executableURL: URL, arguments: [String], timeout: TimeInterval = 10,
                      environment: [String: String]? = nil, cancellation: LocalCommandCancellation? = nil)
         -> (data: Data, exitCode: Int32)? {
+        run(executableURL: executableURL, arguments: arguments, timeout: timeout, environment: environment,
+            cancellation: cancellation, captureError: false).map { ($0.data, $0.exitCode) }
+    }
+
+    /// Like `read`, also returning up to 64 KB of standard error for commands that report
+    /// structured errors there.
+    static func readWithError(executableURL: URL, arguments: [String], timeout: TimeInterval = 10,
+                              environment: [String: String]? = nil) -> (data: Data, error: Data, exitCode: Int32)? {
+        run(executableURL: executableURL, arguments: arguments, timeout: timeout, environment: environment,
+            cancellation: nil, captureError: true)
+    }
+
+    private static func run(executableURL: URL, arguments: [String], timeout: TimeInterval,
+                            environment: [String: String]?, cancellation: LocalCommandCancellation?,
+                            captureError: Bool) -> (data: Data, error: Data, exitCode: Int32)? {
         let process = Process()
         let output = Pipe()
+        let errorOutput = captureError ? Pipe() : nil
         let wake = DispatchSemaphore(value: 0)
         let exited = DispatchSemaphore(value: 0)
         process.executableURL = executableURL
@@ -129,7 +145,7 @@ enum LocalCommandReader {
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errorOutput ?? FileHandle.nullDevice
         process.terminationHandler = { _ in
             exited.signal()
             wake.signal()
@@ -151,6 +167,16 @@ enum LocalCommandReader {
             drain.data = output.fileHandleForReading.readDataToEndOfFile()
             drained.signal()
         }
+        let errorDrain = CommandOutputDrain()
+        let errorDrained = DispatchSemaphore(value: 0)
+        if let errorOutput {
+            DispatchQueue.global(qos: .utility).async {
+                errorDrain.data = errorOutput.fileHandleForReading.readDataToEndOfFile().prefix(65_536)
+                errorDrained.signal()
+            }
+        } else {
+            errorDrained.signal()
+        }
         let completed = wake.wait(timeout: .now() + timeout) == .success
         let cancelled = cancellation?.isCancelled == true
         guard completed, !cancelled else {
@@ -161,8 +187,9 @@ enum LocalCommandReader {
             process.waitUntilExit()
             return nil
         }
-        guard drained.wait(timeout: .now() + 1) == .success, cancellation?.isCancelled != true else { return nil }
-        return (drain.data, process.terminationStatus)
+        guard drained.wait(timeout: .now() + 1) == .success, errorDrained.wait(timeout: .now() + 1) == .success,
+              cancellation?.isCancelled != true else { return nil }
+        return (drain.data, errorDrain.data, process.terminationStatus)
     }
 }
 
@@ -222,6 +249,27 @@ enum QwenAuthReader {
         return decodeSettings(settings) != nil
     }
 
+    /// The API-key provider entry Qwen Code uses: the one whose id is `model.name` and, when
+    /// settings pin one, whose base URL is `model.baseUrl` (Qwen's picker tells same-named models
+    /// on different endpoints apart that way); the only entry when no model is named.
+    /// Authentication and Token Plan detection share it so they never judge different routes.
+    static func selectedRoute(root: [String: Any]) -> [String: Any]? {
+        let auth = (root["security"] as? [String: Any])?["auth"] as? [String: Any]
+        guard let type = auth?["selectedType"] as? String, !type.isEmpty, type != "qwen-oauth" else { return nil }
+        let entries = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
+        let model = root["model"] as? [String: Any]
+        guard let name = model?["name"] as? String, !name.isEmpty else { return entries.count == 1 ? entries.first : nil }
+        func normalized(_ url: String) -> String {
+            var text = url.trimmingCharacters(in: .whitespaces).lowercased()
+            while text.hasSuffix("/") { text.removeLast() }
+            return text
+        }
+        let pinned = (model?["baseUrl"] as? String).map(normalized)
+        return entries.first { entry in
+            entry["id"] as? String == name && (pinned == nil || (entry["baseUrl"] as? String).map(normalized) == pinned)
+        }
+    }
+
     /// nil when settings select qwen.ai OAuth (or nothing), leaving the decision to the token files.
     static func decodeSettings(_ data: Data, dotenv: String = "") -> LocalProviderAuth? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -231,9 +279,7 @@ enum QwenAuthReader {
             !((value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         }
         if nonempty(auth?["apiKey"]) { return .signedIn }
-        let model = (root["model"] as? [String: Any])?["name"] as? String
-        let providers = (root["modelProviders"] as? [String: Any])?[type] as? [[String: Any]] ?? []
-        let entry = providers.first { $0["id"] as? String == model } ?? (providers.count == 1 ? providers.first : nil)
+        let entry = selectedRoute(root: root)
         guard let envKey = entry?["envKey"] as? String, !envKey.isEmpty else { return .unknown }
         if nonempty((root["env"] as? [String: Any])?[envKey]) { return .signedIn }
         for line in dotenv.split(whereSeparator: \.isNewline) {

@@ -14,9 +14,10 @@ func fleetStatusNotes(connections: [MenuAccountConnection], accounts: AccountSto
             let alert = entry.isSelected && !entry.status.isBrieflyRateLimited
             notes.append(.init(label: label(entry), text: notice, severity: alert ? .warning : .info))
         }
-        if providerLaunch.messageIsError, let message = providerLaunch.message,
+        if let message = providerLaunch.message,
            providerLaunch.messageAccountID == entry.account.id, providerLaunch.messageProviderID == entry.status.providerID {
-            notes.append(.init(label: label(entry), text: message, severity: .error))
+            // Instructions (such as Qwen's /auth) show too, so a menu action never looks inert.
+            notes.append(.init(label: label(entry), text: message, severity: providerLaunch.messageIsError ? .error : .info))
         }
         if entry.usesAccountLogin, let error = codexProfiles.error,
            codexProfiles.profiles.first(where: { $0.id == codexProfiles.errorProfileID })?.accountID == entry.account.id {

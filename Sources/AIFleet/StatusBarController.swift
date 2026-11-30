@@ -412,9 +412,14 @@ final class StatusBarController: NSObject {
         agents.jumpFromNotification(sessionID) { [weak self] error, windowID in
             guard let self else { return }
             if error == nil {
+                // Close first: the panel hands focus back as it closes, which must not undo the reveal.
                 self.closePopoverIfNeeded()
                 // Only a notification click may change Spaces; a row click in the panel never does.
-                if let windowID { WindowReveal.reveal(windowID: windowID) }
+                if let windowID, !WindowReveal.reveal(windowID: windowID) {
+                    self.agents.reportRevealFailure()
+                    self.screen.tab = .agents
+                    self.showPopoverIfNeeded()
+                }
             } else {
                 self.screen.tab = .agents
                 self.showPopoverIfNeeded()

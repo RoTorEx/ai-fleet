@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Second review: Claude renewal proves the save with an unchanged trial write before spending a token, uses Claude Code's exact Keychain item, recovers abandoned locks, survives Quit, and offers Sign in again after a rejected token.
+- Approval banners hide whole quoted secrets, wait for the request's own text, and a second approval between samples replaces the first; transcript binding requires one distinct transcript; a failed window reveal is reported.
+- Qwen: login and quota use the same route; quota reads run only the real Bailian CLI, honor its 429 on stderr and its profiles; the estimate also matches the auth type; Sign in shows its /auth instruction in the menu.
+
 - Claude token renewal checks that the result can be saved before spending a refresh token, keeps Claude Code's locks fresh and only removes its own, merges into the latest record, finishes even when a refresh is cancelled, and remembers rejected tokens across restarts.
 - Approval text hides likely secrets in commands and addresses; empty approvals wait only for a fresh sample and survive unreadable ones.
 - Agents panel clicks again require the session's window to be in front; only notification clicks front a background window. Notification reveal looks the window up by its exact number.

@@ -65,6 +65,8 @@ fn row(session: &model::Session, progress: &activity::Progress) -> Value {
         "reasoning": progress.reasoning,
         "request": progress.request,
         "answer": progress.text(),
+        "waitingText": progress.waiting().0,
+        "waitingID": progress.waiting().1,
         "updatedAt": timestamp(progress.updated_at),
         "requestedAt": if progress.native_metadata { timestamp(progress.requested_at) } else { None },
         "lastMessageAt": if progress.native_metadata { timestamp(progress.updated_at) } else { None },
@@ -85,6 +87,8 @@ fn apply(
             progress.updated_at = None;
             progress.question = None;
             progress.pending_tool = None;
+            progress.pending_tool_id = None;
+            progress.question_id = None;
         }
     }
     let mut activity_states = HashMap::new();
@@ -111,6 +115,8 @@ fn apply(
             p.last_message = metadata.last_message;
             p.question = metadata.question;
             p.pending_tool = metadata.pending_tool;
+            p.pending_tool_id = metadata.pending_tool_id;
+            p.question_id = metadata.question_id;
         }
     }
     activity_states

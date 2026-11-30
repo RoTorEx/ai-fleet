@@ -158,6 +158,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// A Claude token exchange already sent must be saved before the app exits, or the account
+    /// would need a new sign-in. Waits briefly for it; nothing new starts meanwhile.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await ClaudeTokenRefresh.closeAndWait() }
+                group.addTask { try? await Task.sleep(nanoseconds: 45_000_000_000) }
+                await group.next()
+                group.cancelAll()
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.stopAgentMonitoring()
         AccountStore.shared.cancelCodexSignIn()

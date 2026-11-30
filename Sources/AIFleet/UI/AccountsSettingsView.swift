@@ -311,6 +311,11 @@ private struct ConnectionRow: View {
                         Button("Sign in with Google") { providerLaunch.signIn(account, providerID: connection.providerID) }
                     }
                 } else if signedIn {
+                    // Expired limits access that renewal could not restore needs a new sign-in,
+                    // although the native login itself still exists.
+                    if status?.quotaFailure == .credentialsExpired {
+                        Button("Sign in again") { providerLaunch.signIn(account, providerID: connection.providerID) }
+                    }
                     Button("Sign out") { providerLaunch.signOut(account, providerID: connection.providerID) }
                 } else {
                     Button("Sign in") { providerLaunch.signIn(account, providerID: connection.providerID) }

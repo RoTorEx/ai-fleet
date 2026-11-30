@@ -60,7 +60,20 @@ call; while the session is `approval`, `answer` carries it as one line (`Bash:
 <command>`, `Edit: <file name>`, `WebFetch: <url>`, or the tool name) instead of
 the latest agent message. A new request clears it. A Claude `user` record is a
 request only without `toolUseResult`, `isMeta` or `isCompactSummary`, and with no
-`origin.kind` or `origin.kind` `human`.
+`origin.kind` or `origin.kind` `human`. A Bash command is shown with likely
+secrets replaced by `•••`, judged per shell argument; an unparsable command shows
+only `Bash`. A WebFetch address drops user info, query and fragment.
+
+Each row also carries `waitingText` and `waitingID`: the pending question (while
+`question`) or tool call (while `approval`) without the latest-message fallback,
+and its provider call ID. Both are null in other states or when the transcript
+has not recorded the request yet. Alerts use them to wait for a request's text
+and to tell one request from the next.
+
+A `jump` request may set `"background": true` (notification clicks). The pane then
+counts as selected once it is current in its own window, and the app fronts that
+window itself. Without it (panel clicks) the pane must also be in iTerm2's current
+window.
 
 ## States
 

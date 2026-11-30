@@ -136,19 +136,25 @@ enum ProviderCatalog {
 
 enum ProviderInstallDetector {
     static func executableURL(named executableNames: [String]) -> URL? {
+        executableURLs(named: executableNames).first
+    }
+
+    /// Every matching executable in search order, for callers that must skip a same-named tool.
+    static func executableURLs(named executableNames: [String]) -> [URL] {
         let fileManager = FileManager.default
+        var found: [URL] = []
 
         for directory in executableSearchDirectories() {
             for executableName in executableNames {
                 let url = directory.appendingPathComponent(executableName)
                 if fileManager.isExecutableFile(atPath: url.path) &&
                     !(executableName == "codex" && CodexTerminalLaunch.isShim(url)) && !ProviderTerminalLaunch.isShim(url) {
-                    return url
+                    found.append(url)
                 }
             }
         }
 
-        return nil
+        return found
     }
 
     private static func executableSearchDirectories() -> [URL] {
