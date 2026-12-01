@@ -8,7 +8,7 @@ Codex, Kimi, Qwen, Gemini, Antigravity, GLM and Grok. Labels are app metadata.
 
 A Greek badge identifies one real account, independent of provider or credential
 storage. Provider rows use only `Provider (badge)` in the compact menu, Settings
-and account statistics. One account may connect several different providers but
+and Settings. One account may connect several different providers but
 may contain at most one connection for each provider. The Providers tab lists working
 connections first and unavailable ones after them. Internal fallback metadata
 is not a visible account and consumes no Greek badge. Letters express the
@@ -250,7 +250,7 @@ quota reader used (the profile's Keychain item or its `.credentials.json`):
   Failed refreshes preserve the saved credentials. Qwen
   reads the native subscription and legacy OAuth token records. Qwen quota is
   available only for an Alibaba Model Studio Token Plan key, through the Bailian
-  CLI (see Provider statistics); other Qwen logins remain unsupported.
+  CLI (see [Provider quota](provider-quota.md)); other Qwen logins remain unsupported.
 - `codex.activeAccountID` tracks the saved checkpoint of the standard credentials.
   It follows the identity in the standard home and never decides on its own which
   copy refreshes.
@@ -279,7 +279,7 @@ association removal, no quota leakage, native login commands, and preservation
 of legacy credential files. Scoped reader/command compatibility tests remain.
 CodexAuthenticationTests protects process detection, fail-closed preflight,
 non-launch/non-mutation on refusal, native command/environment selection,
-statistics/auth exclusion, preserved status after refusal, pending/cancel,
+login-renewal/auth exclusion, preserved status after refusal, pending/cancel,
 failure/timeout/retry and saved history. Real corporate browser/SSO login requires the user’s authentication and is not
 established by fixtures; development checks do not change live provider login.
 

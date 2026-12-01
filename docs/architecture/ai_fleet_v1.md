@@ -25,7 +25,6 @@ AI Fleet is a tiny native macOS menu-bar application built with SwiftUI. It show
 │        /balance                         │
 │  Codex: chatgpt.com/backend-api/wham/   │
 │         /usage                          │
-│  Codex stats: ~/.codex/sessions JSONL   │
 │  Claude: api.anthropic.com/api/oauth/   │
 │          usage                          │
 │  Qwen: local install + auth detection   │
@@ -44,39 +43,17 @@ AI Fleet is a tiny native macOS menu-bar application built with SwiftUI. It show
 4. `GlobalHotKey` registers `⌘⇧I` to toggle the same menu panel as clicking the menu-bar icon.
 5. Each provider returns a `ProviderStatus` with `ok`, `limited`, `offline`, `noKey`, or `notInstalled` state.
 6. `AIFleetMenuView` observes `StatusService` and re-renders on every change.
-7. `UsageAnalyticsService` asks `codex app-server` for account-wide lifetime and
-   daily usage, retaining only the lifetime total for the all-time headline.
-   Date-based views use local JSONL event timestamps grouped at computer-local
-   midnight. Local Codex JSONL metadata also provides input/output/cache,
-   model, reasoning, event, file, and API-equivalent rate details. Account cost
-   estimates extrapolate that blended local rate across account tokens. Opening
-   Statistics may perform the lightweight account request but does not scan
-   session logs. Manual or scheduled refreshes reuse unchanged files from a
-   per-file aggregate cache and parse changed files at background priority.
-   Cache records carry their aggregation time-zone identifier; a missing or
-   different identifier forces reparsing on refresh, preserving local-day
-   boundaries after a time-zone change.
-   `ClaudeUsageLogReader` adds local Claude Code project/subagent transcripts to
-   the same metadata-driven scan and protected aggregate cache. It deduplicates
-   content-block records by request/message ID within a file, normalizes cache
-   reads/writes into total input, and calculates standard API equivalents.
-   `CodexUsageAnalytics` and its aggregation/period-selection helpers also carry
-   Claude local analytics, with no account usage attached. The optional `claude`
-   snapshot field preserves decoding of older caches; cost-coverage metadata
-   suppresses incomplete estimates for unknown models without hiding tokens.
-   Kimi statistics use quota windows from `StatusService`.
-8. `UpdateService` resolves the latest GitHub Release for the current CPU,
+7. `UpdateService` resolves the latest GitHub Release for the current CPU,
    verifies the published checksum and application bundle, atomically replaces
    the installed app, and relaunches it.
 
 ## Models
 
 - `CodexMonitoringStore` — persistent UUID/label metadata, independent protected
-  CODEX_HOME directories, browser login/logout/cancel, and in-memory quota/account
-  token measurements. A 60-second timer checks a 300-second refresh interval.
+  CODEX_HOME directories, browser login/logout/cancel, and in-memory quota
+  measurements. A 60-second timer checks a 300-second refresh interval.
   Credential consumer locks are keyed by home; browser login additionally shares
-  one callback lock. `CodexProfilesView` serves Settings management and the
-  Statistics Accounts view; `accountProviderRows` builds the same account/badge identity for compact quotas.
+  one callback lock. `accountProviderRows` builds the same account/badge identity for compact quotas.
   The standard CLI home is an internal read-only source for its matching account, not an extra row. [Profile contract](../../business/codex-profiles.md).
 
 - `ProviderStatus` — subscription row ID, provider ID, display name, state,
@@ -100,8 +77,6 @@ AI Fleet is a tiny native macOS menu-bar application built with SwiftUI. It show
 - `CodexUsageResponse` — ChatGPT WHAM usage payload.
 - `CodexAuth` — minimal `~/.codex/auth.json` shape.
 - `ProviderCatalog` — supported provider list, executable names, and local credential paths used for install/login detection.
-- `UsageAnalyticsSnapshot` — cached Codex account usage, local Codex/Claude token analytics,
-  Kimi quota analytics, refresh times, and local scan duration.
 
 `ProviderStatus` carries independent authentication and quota states alongside
 its existing transport/threshold state. Native login confirmation survives usage
@@ -144,39 +119,14 @@ receive no current row; the provider summary retains the actual native status.
   General has no provider/account controls. There is no
   account-management window. Settings has a bounded 500 × 640 point layout with
   scrolling so SwiftUI fitting-size changes cannot collapse it to a narrow strip.
-- `StatisticsView` — centered, resizable provider analytics window with
-  date-range filtering, account/local source labels, vertically scrolling
-  fixed-column tables, an aligned three-column summary grid, and a final
-  horizontally scrolling GitHub-style daily heatmap grouped into spaced month
-  grids with centered labels and explicit hover popovers. Zero-activity dates
-  are omitted from the day table. Only
-  accounting-specific terms carry hover explanations; token volume cycles
-  through 15 approximate real-book comparisons after explaining the Input,
-  Output, cache, returned-content, and reasoning boundaries. Total, Input, and
-  Output calculate their comparisons independently and place them in a separate
-  paragraph. Estimate sits above Sources in the first summary column while Total
-  spans the two columns above Input and Output. Explicit three-column geometry
-  keeps both rows equal in height; period controls live beneath refresh status.
-  Each open
-  resets the window to its compact size before centering
-  it on the visible screen.
 
 ## Configuration
 
 - Kimi Code credentials: the slot and region named in `~/.kimi-code/config.toml`, else `~/.kimi-code/credentials/kimi-code.json`.
 - Kimi API key fallback: `~/Library/Application Support/AI Fleet/config.json` (`kimiApiKey`) or `KIMI_API_KEY` environment variable.
 - Codex token: read automatically from `~/.codex/auth.json`.
-- Codex local usage analytics: numeric token-usage metadata from active
-  `~/.codex/sessions/**/*.jsonl` and `~/.codex/archived_sessions/*.jsonl` files.
-- Codex account usage: lifetime and daily token activity from the official
-  `account/usage/read` Codex app-server method for the signed-in ChatGPT account.
-- Claude local usage analytics: numeric token-usage metadata from
-  `~/.claude/projects/**/*.jsonl`, including nested subagent transcripts.
-- Statistics cache: `~/Library/Application Support/AI Fleet/usage-analytics-cache.json`.
-- Incremental per-file statistics cache:
-  `~/Library/Application Support/AI Fleet/usage-analytics-files-cache.json`.
-- Statistics refresh: optional once-daily local schedule, enabled by default at
-  12:00; manual refresh is always available.
+- Statistics: none since 2.0. `StatisticsRemoval` deletes the caches and
+  preferences earlier versions kept for them on launch.
 - Claude login detection: `claude auth status` JSON plus its exit code, executed
   off the UI thread with a 10-second timeout. The CLI resolves the active auth
   source (including macOS Keychain); `.claude.json` is not login evidence.

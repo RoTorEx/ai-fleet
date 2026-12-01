@@ -386,3 +386,12 @@ extension KeyedDecodingContainer {
         return nil
     }
 }
+
+extension ProviderLimitWindow {
+    var isWeeklyQuota: Bool {
+        durationSeconds == QuotaPace.weekSeconds || weeklyModel != nil
+    }
+
+    /// A weekly or monthly allowance, as opposed to a short rolling window.
+    var isQuotaCycle: Bool { id == "monthly" || isWeeklyQuota }
+}

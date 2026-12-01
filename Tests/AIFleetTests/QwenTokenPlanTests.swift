@@ -7,7 +7,7 @@ final class QwenTokenPlanTests: XCTestCase {
         let status = QwenTokenPlan.decode(data, exitCode: 0)
         XCTAssertEqual(status.remainingPercent, 75)
         XCTAssertEqual(status.limitWindows.map(\.id), ["monthly"])
-        XCTAssertEqual(status.limitWindows.first?.historyPeriod, .monthly)
+        XCTAssertEqual(status.limitWindows.first?.isQuotaCycle, true)
         XCTAssertEqual(status.resetAt, Date(timeIntervalSince1970: 1_798_646_400))
         XCTAssertEqual(status.quotaState, .available)
         XCTAssertEqual(status.authentication, .signedIn)

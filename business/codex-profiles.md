@@ -47,25 +47,23 @@ started through the shell hook register no marker. Login/logout refuses while
 that account has registered live sessions; selecting another account remains
 allowed. Stale markers are removed on later launches. Provider quota
 selection does not migrate running requests or establish cross-account resumability;
-that full live transition remains a separate user check. Account-wide tokens never
-borrow the shared local history's model/cost accounting.
+that full live transition remains a separate user check.
 
 Each saved login has an accountID linking it to the existing FleetAccount and
 its Greek badge. The label is internal legacy metadata, not another account.
 In Settings → Accounts, Sign In on an account's Codex row starts the browser
 flow. Connect Provider never adds a duplicate provider association. The same `Codex (badge)` appears in the
-menu, Settings and Statistics → Provider reports. Internal auth homes and the
+menu and Settings. Internal auth homes and the
 standard CLI login are never presented as additional user accounts.
 
 A uniquely matching standard CLI login can provide read-only quota when no
-independent login is attached. Its old numeric usage cache has no account identity
-and is never assigned to a badge; account token totals require the saved login. Credentials are copied only by explicit save, guarded internal replacement and active-account checkpointing. Shared fallback rows disclose their dependence on the terminal login and offer
+independent login is attached. Credentials are copied only by explicit save, guarded internal replacement and active-account checkpointing. Shared fallback rows disclose their dependence on the terminal login and offer
 Connect separate login. Confirmed shared numeric measurements may be retained
 as explicitly stale history after the shared login changes; they never count as
 fresh quota or preserve the expired login. After an independent login is
 attached, that saved login owns the account's status.
-Authenticated email must match the account's expected email before quota or
-tokens are shown. A wrong browser account shows a mismatch, without its quota.
+Authenticated email must match the account's expected email before quota is
+shown. A wrong browser account shows a mismatch, without its quota.
 
 Existing unbound 1.3.2 login metadata is adopted by unique account name/email;
 unmatched saved logins receive a real account record. UUID credential paths and
@@ -135,14 +133,6 @@ The quota reader uses that home's credentials and fetches main 5h/7d quota
 windows. On a 401 with a known local identity, Fleet requests a native
 account/read refresh for that home once and retries quota after checking its
 identity. Missing or still-rejected credentials require sign-in.
-
-The native account/usage/read request supplies all-time tokens and
-provider-reported daily buckets when Statistics requests the account report.
-The report is reusable for five minutes and the report's Refresh button can
-request fresh totals. Ordinary quota refreshes retain the report and its
-timestamp for an unchanged profile identity. Token and quota availability are independent. Identity
-is checked before and after measurement; changing or unavailable identity
-suppresses the token result rather than attaching another account's total.
 Transport errors leave quota unavailable.
 The standard-login monitor and the profile monitor join in-flight quota
 requests for the same bearer credential and workspace. They reuse a result for
@@ -153,12 +143,7 @@ for at least five minutes, doubles retries up to one hour, and honors a later
 Retry-After. The last successful quota stays visible as stale with its original
 timestamp. The request schedule survives restart and is independent for each credential.
 
-All-time tokens use the account lifetime value. Period totals sum only the
-provider-reported dates in the selected range and explicitly identify that source;
-their day boundaries are not claimed to match locally timestamped sessions.
-Missing daily coverage yields an unavailable period total, not a false zero.
-No local model/input/output mix, shared historical sessions, or dollar estimate
-is assigned to monitoring profiles. Profiles signed into the same actual account
+Profiles signed into the same actual account
 share that account's quota; separate logins do not create extra allowance.
 Account measurements participate in menu Lowest using the account badge.
 Threshold alerts retain the existing standard-login scope.
@@ -169,8 +154,8 @@ The native CODEX_HOME and file credential-store contracts are documented in
 [OpenAI authentication](https://learn.chatgpt.com/docs/auth) and
 [environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables).
 CodexMonitoringTests exercises two independent homes through native-process
-fixtures, scoped account-usage requests, native-home preservation, profile logout,
+fixtures, scoped login-renewal requests, native-home preservation, profile logout,
 metadata restart, missing credentials, credential/directory redirection,
-cancellation, accounting boundaries and Settings/Statistics light/dark layout.
+and cancellation.
 CodexAuthenticationTests continues protecting global-login process refusal.
 Real browser/SSO completion requires the user and is not established by fixtures.

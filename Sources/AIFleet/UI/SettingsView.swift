@@ -128,14 +128,6 @@ struct SettingsView: View {
             } header: { Text("Notifications") } footer: {
                 Text("Sound choices apply to every provider. Fleet detects session alerts in Codex, Claude, Kimi and Antigravity in iTerm2. Session sounds are unavailable for Qwen, Gemini, Grok and GLM. Quota warnings use reported account limits.")
             }
-
-            Section {
-                Toggle("Refresh daily", isOn: $settings.analyticsAutoRefreshEnabled)
-                DatePicker("At", selection: analyticsRefreshTimeBinding, displayedComponents: .hourAndMinute)
-                    .disabled(!settings.analyticsAutoRefreshEnabled)
-            } header: { Text("Statistics") } footer: {
-                Text("Runs quietly in the background and rereads only changed session files.")
-            }
         }
         .formStyle(.grouped)
     }
@@ -213,13 +205,6 @@ struct SettingsView: View {
             .background(Color.primary.opacity(0.08), in: Capsule())
             .fixedSize()
         }
-    }
-
-    private var analyticsRefreshTimeBinding: Binding<Date> {
-        Binding(
-            get: { settings.analyticsRefreshTime() },
-            set: { settings.setAnalyticsRefreshTime($0) }
-        )
     }
 
     private func openNotificationSettings() {

@@ -49,7 +49,6 @@ struct AIFleetApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsWindowController: SettingsWindowController?
-    private var statisticsWindowController: StatisticsWindowController?
     private var logsWindowController: LogsWindowController?
     private let agents = AgentSessionsService()
     private var toggleHotKey: GlobalHotKey?
@@ -66,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
         ProviderLaunchStore.shared.installShellIntegration()
-        UsageAnalyticsService.shared.startDailyRefreshSchedule()
+        StatisticsRemoval.purge()
         CodexMonitoringStore.shared.synchronizeAccounts(AccountStore.shared)
         CodexMonitoringStore.shared.start(pollEvery: quotaInterval)
 
@@ -76,9 +75,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings: { [weak self] anchorFrame in
                 self?.openSettings(anchorFrame: anchorFrame)
             },
-            openStatistics: { [weak self] anchorFrame in
-                self?.openStatistics(anchorFrame: anchorFrame)
-            },
             openLogs: { [weak self] anchorFrame in
                 self?.openLogs(anchorFrame: anchorFrame)
             }
@@ -87,7 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StatusService.shared.onNotificationAction = { [weak statusBarController] action in
             statusBarController?.handleNotification(action)
         }
-        observeQuotaHistory()
         StatusService.shared.start(pollEvery: quotaInterval)
         settings.$quotaPollMinutes
             .dropFirst()
@@ -117,35 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             .store(in: &cancellables)
-        Publishers.CombineLatest(
-            AppSettings.shared.$analyticsAutoRefreshEnabled,
-            AppSettings.shared.$analyticsRefreshMinutes
-        )
-        .dropFirst()
-        .sink { _ in
-            UsageAnalyticsService.shared.rescheduleDailyRefresh()
-        }
-        .store(in: &cancellables)
         registerToggleHotKey()
-    }
-
-    private func observeQuotaHistory() {
-        let status = StatusService.shared
-        let codex = CodexMonitoringStore.shared
-        let accounts = AccountStore.shared
-        let changes = [
-            status.$subscriptions.map { _ in () }.eraseToAnyPublisher(),
-            status.$codex.map { _ in () }.eraseToAnyPublisher(),
-            codex.$results.map { _ in () }.eraseToAnyPublisher()
-        ]
-        Publishers.MergeMany(changes)
-            .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
-            .sink {
-                let rows = menuProviderRows(accounts: accounts.accounts, enabled: AppSettings.shared.isEnabled,
-                    global: status.status(for:), statusForConnection: status.status(for:), codex: codex)
-                QuotaHistoryStore.shared.observe(rows.compactMap { $0.statisticsReport(codex: codex) })
-            }
-            .store(in: &cancellables)
     }
 
     /// Launching the running app again (Finder, Spotlight, `open`) shows the menu.
@@ -193,17 +160,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindowController?.showSettings(relativeTo: anchorFrame)
     }
 
-    func openStatistics(anchorFrame: NSRect? = nil) {
-        statusBarController?.closePopoverIfNeeded()
-        NSApplication.shared.activate(ignoringOtherApps: true)
-
-        if statisticsWindowController == nil {
-            statisticsWindowController = StatisticsWindowController()
-        }
-
-        statisticsWindowController?.showStatistics(relativeTo: anchorFrame)
-    }
-
     func openLogs(anchorFrame: NSRect?) {
         statusBarController?.closePopoverIfNeeded()
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -226,67 +182,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.statusBarController?.togglePopover()
             }
         }
-    }
-}
-
-@MainActor
-private final class StatisticsWindowController: NSWindowController {
-    private let defaultWindowSize = NSSize(width: 900, height: 650)
-
-    init() {
-        let hostingController = NSHostingController(rootView: StatisticsView())
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "AI Fleet Statistics"
-        window.identifier = NSUserInterfaceItemIdentifier("ai-fleet-statistics")
-        window.contentViewController = hostingController
-        window.minSize = NSSize(width: 820, height: 600)
-        window.isRestorable = false
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    func showStatistics(relativeTo anchorFrame: NSRect?) {
-        guard let window else { return }
-
-        placeWindow(window, onScreenContaining: anchorFrame)
-
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-    }
-
-    private func sizeWindowToContent(_ window: NSWindow) {
-        guard let contentView = window.contentView else { return }
-        contentView.layoutSubtreeIfNeeded()
-        let fittingSize = contentView.fittingSize
-        if fittingSize.width > 0, fittingSize.height > 0 {
-            window.setContentSize(fittingSize)
-        }
-    }
-
-    private func placeWindow(_ window: NSWindow, onScreenContaining anchorFrame: NSRect?) {
-        let visibleFrame = anchorFrame.flatMap { anchor in
-            NSScreen.screens.first(where: { $0.frame.intersects(anchor) })?.visibleFrame
-        }
-            ?? window.screen?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-
-        var frame = window.frame
-        frame.size = defaultWindowSize
-        if let visibleFrame {
-            frame = centeredWindowFrame(windowFrame: frame, visibleFrame: visibleFrame)
-        }
-
-        window.setFrame(frame, display: true)
     }
 }
 

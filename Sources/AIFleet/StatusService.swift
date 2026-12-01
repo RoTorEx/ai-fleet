@@ -949,7 +949,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
             let measuredAt = Date()
             let windows = candidates.map(\.providerWindow)
-            let identity = windows.contains { $0.historyPeriod != nil }
+            let identity = windows.contains { $0.isQuotaCycle }
                 ? await kimiIdentity(accessToken: token, usagesURL: url, connectionID: connection.id) : nil
             return .init(status: ProviderStatus(
                 id: "kimi",

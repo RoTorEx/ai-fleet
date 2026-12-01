@@ -2,76 +2,31 @@ import SwiftUI
 
 struct LogsView: View {
     @ObservedObject var agents: AgentSessionsService
-    @ObservedObject private var analytics = UsageAnalyticsService.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
     @ObservedObject private var updater = UpdateService.shared
-    @ObservedObject private var quotaHistory = QuotaHistoryStore.shared
-    @State private var sourceIssues: [StatisticsSourceIssue] = []
 
     var body: some View {
         let appIssues = appIssues
-        let groupedSources = Dictionary(grouping: Set(sourceIssues), by: \.provider)
         VStack(alignment: .leading, spacing: 0) {
-            scanStatus
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            Divider()
-            if appIssues.isEmpty && sourceIssues.isEmpty {
+            if appIssues.isEmpty {
                 Text("No issues to show.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    if !appIssues.isEmpty {
-                        Section("App issues") {
-                            ForEach(appIssues, id: \.self) { issue in
-                                issueRow(title: issue.label, message: issue.text, isError: issue.severity == .error)
-                            }
-                        }
-                    }
-                    ForEach([nil] + StatisticsProvider.allCases.map(Optional.some), id: \.self) { provider in
-                        if let issues = groupedSources[provider] {
-                            Section(provider.map { "\($0.title) statistics" } ?? "Statistics") {
-                                ForEach(issues.sorted { $0.message < $1.message }, id: \.self) { issue in
-                                    issueRow(message: issue.message)
-                                }
-                            }
+                    Section("App issues") {
+                        ForEach(appIssues, id: \.self) { issue in
+                            issueRow(title: issue.label, message: issue.text, isError: issue.severity == .error)
                         }
                     }
                 }
                 .listStyle(.inset)
             }
         }
-        .onReceive(analytics.$snapshot) { snapshot in
-            sourceIssues = LocalStatistics(snapshot: snapshot).sourceIssues
-        }
-    }
-
-    private var scanStatus: some View {
-        HStack(spacing: 8) {
-            if analytics.isRefreshing {
-                ProgressView().controlSize(.small)
-                Text("Scanning statistics…")
-            } else if let date = analytics.snapshot.refreshedAt {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Last statistics scan · \(date.formatted(date: .abbreviated, time: .shortened))")
-                    if let scan = analytics.snapshot.lastScan {
-                        let mode = scan.mode == .rebuild ? "Rebuild" : "Incremental"
-                        Text("\(mode) · \(scan.reused) cached · \(scan.resumed) resumed · \(scan.replayed) read from start")
-                            .font(.caption)
-                    }
-                }
-                .monospacedDigit()
-            } else {
-                Text("Statistics scan pending")
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
     }
 
     private var appIssues: [MenuStatusNote] {
@@ -89,9 +44,6 @@ struct LogsView: View {
         }
         if case .failed(let message) = updater.state {
             notes.append(.init(label: "Update", text: message, severity: .error))
-        }
-        if let issue = quotaHistory.issue {
-            notes.append(.init(label: "Quota history", text: issue, severity: .error))
         }
         return Set(notes.filter { $0.severity != .info }).sorted {
             if $0.severity != $1.severity { return $0.severity == .error }

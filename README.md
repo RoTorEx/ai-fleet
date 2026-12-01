@@ -184,13 +184,11 @@ The header shows whether AI Fleet monitoring is Active or Paused, with Refresh
 (⌘R) and Options (⋯) on the right. Click the
 Providers, Agents and Processes tabs or use ← / → to switch. Providers displays a
 `measured/saved` count such as `1/6`.
-Options contains Integrations, Statistics, Logs, Settings (⌘,) and Quit (⌘Q).
+Options contains Integrations, Logs, Settings (⌘,) and Quit (⌘Q).
 The footer shows the
 last refresh and the version. Hover ⓘ next to the status for the legend, which groups
 Monitoring, Quota (normal/low/critical), Access (ready/sign in/unavailable),
-Marks and Keys. **Statistics → Provider reports** compares Codex tokens and
-quotas under the same account letters for the chosen period. These account totals come from provider-reported dates;
-shared local model history and cost estimates are not split between accounts.
+Marks and Keys.
 A wrong browser email is reported instead of showing another account's quota.
 
 Claude, Kimi, Qwen and Gemini use the same **Switch** behavior: the next ordinary
@@ -199,7 +197,7 @@ stop policy. Sign in is separate. New profiles need their own native login. Gemi
 complete that login on the first CLI launch. Explicit directory/API-key/remote
 invocations keep their native scope. See [Provider switching](business/provider-switching.md)
 for adapter boundaries and verification coverage. Provider visibility
-hides rows and statistics tabs without deleting logins or metadata. Hover an
+hides rows without deleting logins or metadata. Hover an
 account badge to see its email and plan. Removing an account preserves credential
 files and history; sign out first when credentials should also be cleared.
 See [Accounts](business/accounts.md) and [Codex authorization](business/codex-profiles.md).
@@ -241,7 +239,6 @@ quiet. The picker includes local agent sounds and macOS sounds.
 The menu shows the remaining quota and reset time for each limit window.
 For Codex it intentionally shows only the main account limits; separate
 model-specific limits such as Spark are omitted.
-Detailed usage data remains available in **Statistics**.
 
 ## Menu View
 
@@ -256,86 +253,10 @@ Click a connected provider's row and choose **Launch in Terminal** to start its
 CLI under that account. The action uses the same terminal setting and keeps the
 default account for future commands.
 
-**Options → Statistics** has Token Spend and Quota & Usage tabs below the shared
-provider filters and `7d`, `30d`, `90d`, and all-time ranges. Option-click a chip
-to see one provider. Token Spend includes summary cards, By provider with each
-provider's share of selected tokens, Models, Days and Activity. Kimi reads `wire.jsonl`
-under `~/.kimi-code/sessions` and legacy `~/.kimi/sessions`; Qwen reads JSONL
-chat records under `~/.qwen/projects/*/chats`. Refresh scans retained logs;
-opening Statistics or changing chips uses the cache. **Options → Logs** contains
-scan diagnostics and current app issues. API prices are not
-configured for Kimi and Qwen, so a total that includes them shows its priced part
-as `≥ $…`. Kimi's quota windows appear under **Provider reports**. Local token statistics do not provide Qwen subscription quotas.
-See [provider statistics](business/provider-statistics.md) for format support.
-
-Click the chart icon on a supported Providers row to open **Quota history**.
-Click it again to close the popover. The **Quota & Usage** tab in Statistics
-starts with the same compact stack of quota overview, hourly quota and local
-hourly tokens. The arrows next to the account name switch accounts. The
-popover arrow follows the selected account's chart button. Use **Open in
-separate window** from either view to keep the charts in a movable, resizable
-window with its own account selection.
-
-Claude, Codex and Kimi list their current limits together and
-plot the primary account quota. A reported five-hour account limit appears on
-the right of the summary row, with its reset time on hover. A current reading
-appears when the primary window has no hourly history. **Weekly Quota / Account** and
-Kimi's **Monthly Quota** follow the verified account and its reported cycle.
-**Quota Usage** and **Token Spend** share a 3-, 5- or 7-day range and use the device's
-time zone. Token Spend shows input, cache and output from the selected
-provider's logs on this Mac. Account ownership is unknown for those records.
-The account quota plot uses saved provider readings. The local token plot uses
-the last scan's saved totals. A hatched bar represents a partial hour. Hover
-brightens the selected hour on both hourly plots. The normal Refresh action
-updates the local cache incrementally. Control-click Refresh in Statistics and
-choose **Rebuild Local Token History** to read all retained local journals again.
-Hover over a plot to open a card with measurements beside the cursor, or select a token
-category to fit that plot's scale to the chosen series. The quota overview shows
-the daily budget, observations and the projection based on average pace since
-the cycle began.
-The 24-hour projection and quota bars appear as measurements accumulate.
-
-Choose **Claude** for local Claude Code tokens, input/cache/output breakdowns,
-standard API-equivalent estimates, models, daily totals, and Activity. This reads
-`~/.claude/projects` including subagent transcripts, with repeated content-block
-usage counted once per API message in each file. It covers history retained on
-this Mac, independently of your current login. Unknown model prices show no
-estimate; estimates exclude tool charges and pricing premiums and are not
-subscription bills. Click refresh to scan your history for the first time.
-
-On the **Codex** tab:
-The all-time Total comes from the signed-in ChatGPT account, with its Estimate
-extrapolated using the blended API-equivalent cost per token in local logs.
-Days, Activity, and the `7d`, `30d`, and `90d` totals and estimates use active and
-archived local sessions. Each event belongs to the day from midnight to midnight
-in the computer's current time zone, including daylight-saving changes. This
-shows today's recorded activity even when account daily reports are delayed.
-Daily history covers logs retained on this Mac. Input, Output, cache, reasoning,
-Models, Events, and Files also use local logs. `Account` and `Local` badges
-identify the source. Click refresh to include new activity or rebuild daily
-aggregates after changing the computer's time zone.
-
-The dashboard scrolls vertically to the final Activity block. The heatmap uses
-separate month grids with centered abbreviated labels and spacing, an exact
-date/token hover popover, and horizontal scrolling for long histories. The two tables scroll their rows only
-vertically without horizontal scrolling. Days omits dates with no activity. On
-each hover, the total-token help
-cycles through 15 approximate comparisons with well-known English fantasy and
-science-fiction books or complete series. The same help explains that Total is
-all model-read Input plus generated Output, including repeated cache context and
-reported internal reasoning—not only text typed by the user. Total, Input, and
-Output each show their own comparison in a separate paragraph. The window
-resets to its compact size and opens centered on the visible screen.
-The summary uses one three-column grid: Estimate sits above Sources in the first
-column, while Total spans the two columns above Input and Output. Both rows use
-equal card heights. The period selector sits under the refresh information at
-the upper right.
-
-Opening Statistics performs only a lightweight account-usage sync and never
-starts a session-log scan. Manual refresh remains
-available, and Settings can enable a low-priority daily refresh at a chosen
-local time (12:00 by default). Unchanged Codex and Claude session files are reused from an
-incremental local cache.
+AI Fleet keeps no usage statistics: no token history, quota history, cost
+estimates or statistics window. Version 2.0 deletes what earlier versions stored
+for them on its first launch. **Options → Logs** lists current app issues. See
+[Provider quota](business/provider-quota.md).
 
 ## Quit
 

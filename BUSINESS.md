@@ -1,9 +1,11 @@
 # AI Fleet Product Rules
 
-AI Fleet is a native macOS menu-bar companion for monitoring remaining AI coding
-provider quotas and reviewing Codex, Claude Code, Kimi and Qwen usage. It is informational: it does
-not proxy prompts, bill users, or claim that API-equivalent estimates are actual
-subscription charges.
+AI Fleet is a native macOS menu-bar session manager for AI coding agents on
+this Mac: it shows each provider account's current quota, switches accounts for
+new provider commands, and lists and jumps to live agent sessions. It keeps no
+usage statistics (no token history, quota history or cost estimates; see
+[Provider quota](business/provider-quota.md)). It does not proxy prompts or
+bill users.
 
 ## Actors and flows
 
@@ -13,30 +15,23 @@ subscription charges.
 
 - A local developer reads quota state from the menu and receives threshold
   notifications for individual provider windows such as `5h` and `7d`.
-- The developer opens Statistics to explore cached Codex, Claude Code, Kimi and Qwen usage by period without
-  triggering expensive work.
-- The developer may update the saved local token totals manually or let the app
-  perform one low-priority incremental scan per day at a configured local time.
-  Statistics also offers an explicit rebuild from retained journals.
 
 ## Invariants
 
 - Enabled-provider visibility, saved-connection measurement counts, typed quota
   failures and reset states follow the [menu monitoring contract](docs/contracts/menu-monitoring.md).
-  The first ten stable account badges are α β γ δ ε ζ η θ ι κ; local token
-  history is never split by those badges.
+  The first ten stable account badges are α β γ δ ε ζ η θ ι κ.
 
 - Greek letters identify real accounts. One account can own several providers,
-  with at most one connection per provider. Provider rows and account statistics
+  with at most one connection per provider. Provider rows and Settings
   use the same `Provider (badge)` identity. Internal credential homes and the
   standard CLI login are not separate visible accounts. Connect provider chooses
   an existing or new account before login; hidden providers retain stored data.
-- Each Codex account can keep an independent saved browser login. Its quota and
-  tokens remain available when another account signs in, without changing the
+- Each Codex account can keep an independent saved browser login. Its quota
+  remains available when another account signs in, without changing the
   authorization of running terminals. Expected email must match before quota is
   attributed. A matching standard CLI login may supply read-only data until an
-  independent login is attached. No shared local history or model cost is assigned
-  across accounts. [Saved Codex login](business/codex-profiles.md) owns storage.
+  independent login is attached. [Saved Codex login](business/codex-profiles.md) owns storage.
 - Provider installation, login, and quota support are separate states. Claude
   login comes from the CLI's structured `auth status` result, never from
   `.claude.json` settings. Qwen follows `security.auth.selectedType` in its
@@ -50,7 +45,7 @@ subscription charges.
   `bl usage token-plan` under its own console login; Fleet stores no Bailian
   token. Without the CLI or its login the row names the missing step. Other
   Qwen logins read `Signed in · quota unsupported`. See
-  [Provider statistics](business/provider-statistics.md#qwen-token-plan-quota). Claude subscription quotas reuse that CLI profile's OAuth token
+  [Provider quota](business/provider-quota.md#qwen-token-plan-quota). Claude subscription quotas reuse that CLI profile's OAuth token
   from its credentials file or its profile-specific Claude Code Keychain item.
   Tokens stay in memory and are never logged; credentials are removed only by an explicit local Sign out action.
   Requests go to Anthropic's usage endpoint and, to renew an expired access token of an idle account, to Claude's
@@ -131,122 +126,6 @@ subscription charges.
   are intentionally ignored; they must never stand in for a missing main 5h
   window. If Codex returns the main 5h window again, the existing primary/secondary
   parsing displays it automatically.
-- Statistics date-range changes operate on cached daily/model aggregates and do
-  not reread session logs.
-- Statistics uses provider chips (All, Codex, Claude, Kimi, Qwen) above the
-  Token Spend and Quota & Usage tabs. Option-click a chip to select one provider.
-  Token Spend places By provider, Models and Days on one row above Activity.
-  Each provider's share uses the total recorded tokens in the selected providers
-  and period. Provider selection persists independently of menu visibility.
-  Kimi and Qwen contribute local token/cache accounting.
-  Kimi's account quota windows appear under Provider reports.
-  Qwen quota comes only from a Token Plan; no provider API prices are implied. Missing prices
-  show no cost estimate, and empty history is explicitly labelled.
-  [Provider statistics](business/provider-statistics.md) owns formats, accounting
-  boundaries, and verification.
-- Claude statistics use the same periods, token/cache cards, model/day rows and
-  Activity as the other providers. All Claude metrics are local
-  to `~/.claude/projects/**/*.jsonl`, including nested subagent transcripts;
-  they are not subscription-wide history and are independent of current login.
-  Input includes uncached input, cache reads and cache creation; Output includes
-  reported thinking as a subset, never an extra charge. Unreported thinking is
-  not inferred. Repeated content-block records with the same request/message ID
-  count once per file, keeping the most complete usage sample. Missing/malformed
-  records and synthetic messages are skipped. Refresh scans all four providers at
-  background priority, reuses unchanged per-file aggregates, and preserves old
-  Codex-only snapshots. Opening Statistics or changing chips never scans logs.
-- Claude API-equivalent estimates use standard USD-per-million-token rates from
-  [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing),
-  encoded in `ClaudeAPIRates`. Supported families match exact model names or
-  dated variants; future unknown versions never inherit older prices. Cache
-  reads have their own rate; writes cost 1.25 × input for 5m and 2 × input for
-  1h, defaulting to 5m when duration metadata is absent. These are standard-rate
-  comparisons, not bills: tool charges, fast-mode, long-context and platform
-  premiums are excluded. An unknown price suppresses the affected model/day
-  estimate and the selected total estimate while retaining token counts.
-  `ClaudeUsageAnalyticsTests` protects cache accounting, repeated records,
-  unknown prices, nested discovery, period selection, and snapshot compatibility.
-- Statistics opens on the all-time range. The all-time Codex Total and
-  its API-equivalent Estimate use local retained usage. Identity-bound account
-  reports remain separate and never enter local accounting.
-  Days, Activity, and date-filtered totals/estimates use local session event
-  timestamps grouped from local midnight to the next local midnight in the
-  computer's current time zone, including daylight-saving transitions. Provider
-  day buckets have no event timestamps and cannot establish that boundary;
-  delayed or missing account days must never hide recorded local activity.
-  These date-based views cover only history retained on this Mac. Input, Output,
-  cache, reasoning, Models, Events, and Files also remain local. `Account` and
-  `Local` labels identify the actual source. Refresh rereads changed files;
-  per-file aggregates from another or unknown time zone are rebuilt from logs.
-- The screen scrolls as a whole and uses the menu's block style. Top row:
-  provider chips on the left, 7d/30d/90d/All chips, last scan time and Refresh on
-  the right. Then four summary blocks (Total tokens with events and active days;
-  Input with uncached/cached/cache writes; Output with reasoning; API estimate
-  with price coverage), By provider bars, Models and Days side by side (each
-  scrolls itself), Activity, and Provider reports. A partially priced total or
-  day shows its known part as `≥ $…`. The day table omits zero-activity dates.
-  Activity's day squares may scroll horizontally for long histories and expose
-  exact date, tokens, and the known daily estimate. Each month is a distinct
-  mini-grid with its label centered over its cells. Before the first anniversary,
-  the grid extends with empty future days through the end of the first year
-  measured from the first recorded vibecoding day; after it, through the end of
-  the current month, opening with that month at the right.
-  Quota & Usage opens with the quota overview, hourly quota and local hourly
-  tokens in one compact group above Provider reports. The right-edge chart
-  button on supported provider rows opens and closes the same group.
-  Claude, Codex and Kimi share the same quota readouts and plot layout. The
-  overview header shows the plotted window's used percentage. A reported
-  five-hour account limit appears as an aligned `5h` percentage at the right
-  end of the same summary row.
-  Weekly or monthly quota and hourly quota use the verified account. Kimi's
-  monthly chart follows its reported subscription reset.
-  A current reading is shown when history is unavailable. The local chart
-  shows the selected provider's recorded tokens on this Mac across accounts.
-  Its info legend explains that scope. Cursor readings appear in a bordered
-  card beside the selected time or hour, leaving the header and axes in place.
-  Provider reports (Codex accounts and Kimi quota windows) remain
-  identity-bound. [Provider statistics](business/provider-statistics.md) owns
-  history, forecasts and the two chart sources.
-  Activity panel uses only its content height instead of filling empty space.
-- Token help cycles on each hover through `15` explicitly approximate
-  English-word-count comparisons: The Little Prince, The Hobbit, the complete
-  The Lord of the Rings and Harry Potter cycles, plus ten well-known fantasy or
-  science-fiction novels: Dune, 1984, Brave New World, A Game of Thrones, The
-  Name of the Wind, American Gods, The Hitchhiker's Guide to the Galaxy,
-  Ender's Game, Neuromancer, The Martian, and Fahrenheit 451. The comparison
-  internally uses `0.75 English words per token`, but the user-facing copy starts
-  directly with the natural book equivalence instead of defining a token as a
-  fraction of a word. It states each title's rounded word-count basis and warns
-  that cached context repeats make this processed volume rather than unique
-  reading. Total, Input, and Output each receive their own rotating comparison,
-  calculated from that metric's value and separated from its definition by a
-  paragraph break. Book-copy counts are rounded to whole copies; values below
-  half a copy read as `less than one copy` instead of showing a decimal.
-- Statistics number formatting is locale-stable across tokens, estimates,
-  source counts, progress, heatmap details, and book comparisons: spaces group
-  thousands and a dot separates the integer part from fractional digits. The
-  Token values use K with one decimal place or M/B with two decimal
-  places, promoting the unit after rounding. Exact detail values retain
-  integer precision.
-- Statistics resets to its compact `900 × 650 pt` size, centers, and fully
-  constrains itself to the visible screen on every open instead of retaining an
-  oversized off-center frame. Opening Statistics also closes the menu popover
-  so it cannot cover the analytics window.
-- API-equivalent estimates use one verified standard-rate catalog over local
-  recorded tokens. Unknown prices suppress the full estimate; the known amount
-  and recorded-token price coverage remain separate. Remote tokens are never
-  extrapolated with local rates. The [statistics contract](docs/contracts/local-statistics.md)
-  owns source, migration, completeness and formatting rules.
-- Local Total tokens means `Input + Output`, not merely user-typed text. The
-  account-wide Total follows the aggregate activity definition reported by
-  Codex and is not presented as the sum of the narrower local cards. Input covers
-  everything the model reads, including user messages, instructions, prior
-  conversation, files, tool results, and cached context. Output covers returned
-  replies/actions plus reported internal reasoning; reasoning is a subset of
-  Output and may not be visible to the user. Each metric's help states its own
-  boundary in a short first paragraph before a separate book-scale paragraph.
-- Cached input, cache writes, output, and reasoning remain separate accounting
-  concepts. Reasoning is a subset reported with output usage.
 - All windows follow the current macOS light or dark appearance.
 - The menu header starts with Active/Paused and ⓘ, followed by Refresh (⌘R) and
   Options, whose icons use the same muted color. The Providers tab below carries
@@ -262,10 +141,9 @@ subscription charges.
   System Default and iTerm2. System Default follows the handler for shell
   command files. Grist starts on demand at its local port if
   needed. Each integration stays disabled when its executable is unavailable.
-  The native Options menu contains the Integrations submenu, Statistics, Logs,
+  The native Options menu contains the Integrations submenu, Logs,
   Settings… and Quit in that order. Only Settings and Quit display keyboard shortcuts in
-  this menu. Logs owns statistics source diagnostics and current app issues.
-  Statistics displays usage and quota data.
+  this menu. Logs shows current app issues.
   The menu grows to 80% of the screen's visible
   height, after which only the active tab scrolls (header, tabs and footer never scroll). The menu has no Update command. The footer shows
   `Last refresh` on the left and the version on the right. The legend is not
@@ -325,13 +203,6 @@ subscription charges.
   server rejection, expiry, a changed credential or manual Refresh require native
   verification. One shared slot bounds the native Claude and Codex quota workers
   while HTTP polls retain independent account concurrency.
-- Automatic Codex, Claude, Kimi and Qwen analytics refresh is enabled by default once per local day at
-  `12:00`. The user can disable it or choose any minute of the day in Settings.
-  A daily cadence limits disk and CPU use while keeping historical reporting
-  useful; manual refresh covers urgent cases.
-- Background analytics parses only changed JSONL files and runs at background
-  task priority. The first scan may still read all files; later scans reuse the
-  protected per-file cache.
 
 ## Code map
 
@@ -347,9 +218,7 @@ subscription charges.
 - Claude configuration/Keychain selectors: `Sources/AIFleet/ClaudeProfiles.swift`
 - Account management inside Settings: `Sources/AIFleet/UI/AccountsSettingsView.swift`
 - Refresh preferences: `Sources/AIFleet/AppSettings.swift`
-- Claude local accounting and API rates: `Sources/AIFleet/ClaudeUsageAnalytics.swift`
-- Kimi and Qwen local accounting: `Sources/AIFleet/ProviderUsageAnalytics.swift`
-- Analytics and caches: `Sources/AIFleet/UsageAnalytics.swift`
+- Removal of storage left by earlier statistics: `Sources/AIFleet/StatisticsRemoval.swift`
 - User interfaces: `Sources/AIFleet/UI/*`
 
 Warnings and errors replace the menu header's ⓘ with an amber or vermilion
