@@ -118,7 +118,7 @@ extension ConnectionIdentityTests {
         let account = accounts.add(email: "expected@example.test")
         accounts.attachGlobal("codex", to: account.id)
         let store = CodexMonitoringStore(defaults: defaults, root: root, loginAccounts: accounts,
-            measure: { _, _ in CodexMonitoringResult(status: self.status("expected@example.test"), usage: nil, usageError: nil) },
+            measure: { _ in CodexMonitoringResult(status: self.status("expected@example.test")) },
             authenticate: { _, _, directory in
                 // Successful native process, but a different browser account.
                 let payload = try JSONSerialization.data(withJSONObject: ["email": "wrong@example.test"])

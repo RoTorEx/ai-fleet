@@ -33,7 +33,7 @@ final class QuotaRecoveryRegressionTests: XCTestCase {
         try "#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n".write(to: command, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
         let start = Date()
-        XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: command, timeout: 0.2).read()) {
+        XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: command, timeout: 0.2).refreshAuthentication()) {
             XCTAssertEqual($0 as? CodexAccountUsageReaderError, .timedOut)
         }
         XCTAssertLessThan(Date().timeIntervalSince(start), 4)

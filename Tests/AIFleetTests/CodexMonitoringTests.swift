@@ -5,42 +5,6 @@ import XCTest
 
 final class CodexMonitoringTests: XCTestCase {
     @MainActor
-    func testAccountReportsWaitForTheirOwnRequestAndSurviveAnOrdinaryQuotaRefresh() async throws {
-        let directory = try root()
-        let suite = TestDefaults.suite("codex-report-cadence")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        var requests: [Bool] = []
-        let email = "fixture@example.test"
-        let owner = CodexCredentialSwitch.Identity(email: email, accountID: "fixture-workspace")
-        let expected = usage(110)
-        let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date())
-        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { _, includeReports in
-            requests.append(includeReports)
-            return CodexMonitoringResult(status: status, usage: includeReports ? expected : nil, usageError: nil,
-                usageIdentity: includeReports ? owner : nil)
-        })
-        let profile = store.add(label: "Fixture")
-        let home = try store.directory(for: profile)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let claims = try JSONSerialization.data(withJSONObject: ["email": email]).base64EncodedString()
-        let auth = try JSONSerialization.data(withJSONObject: ["tokens": ["access_token": "fixture",
-            "id_token": "x.\(claims).y", "account_id": owner.accountID]])
-        try auth.write(to: home.appendingPathComponent("auth.json"))
-
-        store.refresh(force: true)
-        store.refreshReports()
-        for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(requests, [false, true])
-        XCTAssertEqual(store.results[profile.id]?.usage, expected)
-
-        store.refresh(force: true)
-        for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(requests, [false, true, false])
-        XCTAssertEqual(store.results[profile.id]?.usage, expected)
-    }
-
-    @MainActor
     func testStandardHomeHoldingTheAccountOwnsRefreshAndAnUnreadableOneDefersMeasurement() async throws {
         let directory = try root()
         let home = directory.appendingPathComponent("home")
@@ -54,9 +18,9 @@ final class CodexMonitoringTests: XCTestCase {
         var measured: [URL] = []
         let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date())
         let store = CodexMonitoringStore(defaults: defaults, root: directory.appendingPathComponent("profiles"), home: home,
-            measure: { directory, _ in
+            measure: { directory in
                 measured.append(directory)
-                return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+                return CodexMonitoringResult(status: status)
             })
         let claims = try JSONSerialization.data(withJSONObject: ["email": "main@example.test"]).base64EncodedString()
         func auth(_ token: String) throws -> Data {
@@ -106,7 +70,7 @@ final class CodexMonitoringTests: XCTestCase {
         var started: [String] = []
         var running = 0
         var peak = 0
-        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { folder, _ in
+        let store = CodexMonitoringStore(defaults: defaults, root: directory, measure: { folder in
             let home = folder.lastPathComponent
             started.append(home)
             running += 1
@@ -114,7 +78,7 @@ final class CodexMonitoringTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 30_000_000)
             running -= 1
             let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture", lastUpdated: Date(), remainingPercent: 50)
-            return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+            return CodexMonitoringResult(status: status)
         })
         store.refresh(force: true)
         for _ in 0..<100 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -224,11 +188,6 @@ final class CodexMonitoringTests: XCTestCase {
         return path
     }
 
-    private func usage(_ tokens: Int) -> CodexAccountUsage {
-        CodexAccountUsage(lifetimeTokens: tokens, peakDailyTokens: nil, longestRunningTurnSeconds: nil,
-                          currentStreakDays: nil, longestStreakDays: nil, daily: [], fetchedAt: Date())
-    }
-
     func testNativeProfileLoginAndLogoutPreserveOtherProfilesAndGlobalAuth() throws {
         let root = try root()
         let native = root.appendingPathComponent("native")
@@ -263,7 +222,7 @@ final class CodexMonitoringTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: first.appendingPathComponent("history.jsonl")), "saved history")
     }
 
-    func testAccountUsageReaderUsesRequestedHomeAndOnlyBlocksTheSameProfile() throws {
+    func testAuthenticationRenewalUsesRequestedHomeAndOnlyBlocksTheSameProfile() throws {
         let root = try root()
         let first = root.appendingPathComponent("first")
         let second = root.appendingPathComponent("second")
@@ -275,36 +234,35 @@ final class CodexMonitoringTests: XCTestCase {
         IFS= read -r initialized
         IFS= read -r request
         case "$CODEX_HOME" in
-          */first) tokens=111 ;;
-          */second) tokens=222 ;;
+          */first|*/second) ;;
           *) exit 14 ;;
         esac
-        printf '{"id":1,"result":{"summary":{"lifetimeTokens":%s},"dailyUsageBuckets":[]}}\\n' "$tokens"
+        case "$request" in *'"refreshToken":true'*) ;; *) exit 15 ;; esac
+        printf '{"id":1,"result":{"account":null}}\\n'
         while IFS= read -r rest; do :; done
         """)
         try CodexCredentialAccess.perform(scope: first.path) {
-            XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: first).read())
-            let read = try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: second).read()
-            XCTAssertEqual(read.lifetimeTokens, 222)
+            XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: first).refreshAuthentication())
+            XCTAssertNoThrow(try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: second).refreshAuthentication())
         }
-        XCTAssertEqual(try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: first).read().lifetimeTokens, 111)
+        XCTAssertNoThrow(try CodexAccountUsageReader(executableURL: cli, timeout: 2, profileDirectory: first).refreshAuthentication())
     }
 
     @MainActor
-    func testProfilesPersistIndependentlyAndRefreshKeepsQuotaAndTokensScoped() async throws {
+    func testProfilesPersistIndependentlyAndRefreshKeepsQuotaScoped() async throws {
         let root = try root()
         let suite = TestDefaults.suite("monitoring")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { TestDefaults.remove(suite, from: defaults) }
         var measured: [String] = []
-        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { directory, _ in
+        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { directory in
             measured.append(directory.lastPathComponent)
             let marker = try! String(contentsOf: directory.appendingPathComponent("auth.json"))
             let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Measured", lastUpdated: Date(),
                 remainingPercent: marker == "first" ? 80 : 20,
                 account: ProviderAccountIdentity(email: marker + "@example.test", organizationID: marker,
                                                   organizationName: nil, subscriptionType: "pro"))
-            return CodexMonitoringResult(status: status, usage: self.usage(marker == "first" ? 111 : 222), usageError: nil)
+            return CodexMonitoringResult(status: status)
         }, authenticate: { _, action, directory in
             if action == .logout { try FileManager.default.removeItem(at: directory.appendingPathComponent("auth.json")) }
         })
@@ -320,9 +278,7 @@ final class CodexMonitoringTests: XCTestCase {
         for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(Set(measured), Set([first.id, second.id]))
         XCTAssertEqual(store.results[first.id]?.status.remainingPercent, 80)
-        XCTAssertEqual(store.results[first.id]?.usage?.lifetimeTokens, 111)
         XCTAssertEqual(store.results[second.id]?.status.account?.email, "second@example.test")
-        XCTAssertEqual(store.results[second.id]?.usage?.lifetimeTokens, 222)
         XCTAssertEqual(store.results[empty.id]?.status.authentication, .signInRequired)
         XCTAssertFalse(FileManager.default.fileExists(atPath: try store.directory(for: empty).path))
         let restarted = CodexMonitoringStore(defaults: defaults, root: root)
@@ -331,8 +287,6 @@ final class CodexMonitoringTests: XCTestCase {
         store.signOut(first)
         for _ in 0..<200 where store.authenticatingID != nil || store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(store.results[first.id]?.status.authentication, .signInRequired)
-        XCTAssertNil(store.results[first.id]?.usage)
-        XCTAssertEqual(store.results[second.id]?.usage?.lifetimeTokens, 222)
         store.signIn(first)
         for _ in 0..<200 where store.authenticatingID != nil || store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(store.error?.contains("did not save") == true)
@@ -356,7 +310,7 @@ final class CodexMonitoringTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { TestDefaults.remove(suite, from: defaults) }
         let store = CodexMonitoringStore(defaults: defaults, root: root,
-            measure: { _, _ in XCTFail("Must not read redirected credentials"); fatalError() },
+            measure: { _ in XCTFail("Must not read redirected credentials"); fatalError() },
             authenticate: { _, _, _ in XCTFail("Must not launch native auth") })
         let profile = store.add(label: "Redirected")
         let directory = try store.directory(for: profile)
@@ -367,18 +321,6 @@ final class CodexMonitoringTests: XCTestCase {
         store.refresh(force: true)
         for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertNil(store.results[profile.id])
-    }
-
-    func testProviderDateTotalsNeverUseLocalOrOtherAccountHistory() throws {
-        let first = Date(timeIntervalSince1970: 1000)
-        let second = first.addingTimeInterval(86400)
-        let usage = CodexAccountUsage(lifetimeTokens: 9000, peakDailyTokens: nil, longestRunningTurnSeconds: nil,
-            currentStreakDays: nil, longestStreakDays: nil,
-            daily: [CodexAccountDailyUsage(day: first, tokens: 100), CodexAccountDailyUsage(day: second, tokens: 200)], fetchedAt: second)
-        XCTAssertEqual(codexMonitoringTokens(usage, start: nil, end: nil), 9000)
-        XCTAssertEqual(codexMonitoringTokens(usage, start: second, end: second), 200)
-        XCTAssertNil(codexMonitoringTokens(nil, start: nil, end: nil))
-        XCTAssertNil(codexMonitoringTokens(self.usage(500), start: first, end: second))
     }
 
     @MainActor
@@ -411,57 +353,4 @@ final class CodexMonitoringTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: auth), "untouched native credential fixture")
     }
 
-    @MainActor
-    func testAccountsPanelFitsSettingsAndStatisticsInBothAppearances() async throws {
-        let root = try root()
-        let suite = TestDefaults.suite("monitor-ui")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let store = CodexMonitoringStore(defaults: defaults, root: root, measure: { _, _ in
-            CodexMonitoringResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
-                detail: "Measured", lastUpdated: Date(), remainingPercent: 25,
-                limitWindows: [ProviderLimitWindow(id: "primary", label: "5h", remainingPercent: 90, resetAt: Date()),
-                               ProviderLimitWindow(id: "secondary", label: "7d", remainingPercent: 25, resetAt: Date())],
-                account: ProviderAccountIdentity(email: "developer@example.test", organizationID: "fixture",
-                    organizationName: nil, subscriptionType: "pro")), usage: self.usage(11_803_044_372), usageError: nil)
-        })
-        for name in ["Personal", "Work", "Secondary"] {
-            let profile = store.add(label: name)
-            if name != "Secondary" {
-                let directory = try store.directory(for: profile)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try Data("fixture".utf8).write(to: directory.appendingPathComponent("auth.json"))
-            }
-        }
-        store.refresh(force: true)
-        for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            for width: CGFloat in [460, 860] {
-                let host = NSHostingController(rootView: ScrollView {
-                    CodexProfilesView(store: store, managesProfiles: true,
-                                      accounts: AccountStore(defaults: defaults, homeDirectory: root))
-                }.frame(width: width, height: 550)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light))
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 550),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: appearance)
-                window.contentViewController = host
-                window.orderFrontRegardless()
-                host.view.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
-                try await Task.sleep(nanoseconds: 100_000_000)
-                XCTAssertEqual(host.view.fittingSize.width, width, accuracy: 1)
-                XCTAssertEqual(host.view.fittingSize.height, 550, accuracy: 1)
-                if let capture = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"],
-                   let bitmap = host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds) {
-                    host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
-                    try bitmap.representation(using: .png, properties: [:])?.write(to:
-                        URL(fileURLWithPath: capture).appendingPathComponent("profiles-\(Int(width))-\(appearance.rawValue).png"))
-                }
-                window.orderOut(nil)
-                window.contentViewController = nil
-            }
-        }
-    }
 }

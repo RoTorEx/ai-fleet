@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AIFleetMenuView: View {
     let openSettings: () -> Void
-    let openStatistics: () -> Void
     let openLogs: () -> Void
     @ObservedObject var screen: FleetMenuScreen
     @ObservedObject var agents: AgentSessionsService
@@ -16,7 +15,6 @@ struct AIFleetMenuView: View {
     @State private var optionsFrame: CGRect = .zero
     // Owned here so the Processes tab shows its count; scans only while the menu is open.
     @StateObject private var processes = CodexProcessesService()
-    @StateObject private var quotaPopover = MenuQuotaHistory()
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
@@ -69,8 +67,7 @@ struct AIFleetMenuView: View {
         .padding(.bottom, 10)
         .frame(width: FleetMenuLayout.width)
         .onAppear { processes.start() }
-        .onDisappear { processes.stopMonitoring(); quotaPopover.dismiss() }
-        .onChange(of: screen.tab) { _ in quotaPopover.dismiss() }
+        .onDisappear { processes.stopMonitoring() }
         .overlay(alignment: .topLeading) {
             if isLegendShown {
                 VStack(alignment: .leading, spacing: 9) {
@@ -104,7 +101,6 @@ struct AIFleetMenuView: View {
     private var providerRows: some View {
         let connections = self.connections
         let rows = menuRowsAvailableFirst(connections, hideSignedOut: settings.hideSignedOutAccounts)
-        let targets = rows.compactMap { QuotaHistoryTarget(row: $0, codex: codexProfiles) }
         return VStack(alignment: .leading, spacing: 10) {
             if rows.isEmpty && !connections.isEmpty {
                 Text("Signed-out accounts are hidden.")
@@ -114,14 +110,9 @@ struct AIFleetMenuView: View {
                     .padding(8)
             }
             ForEach(rows) { entry in
-                let history = targets.first(where: { $0.id == entry.id }).map {
-                    MenuQuotaHistoryButton(target: $0, presentation: quotaPopover, openStatistics: openStatistics)
-                }
-                ProviderLimitRow(entry: entry, mark: mark(for: entry), openSettings: openSettings, historyButton: history)
+                ProviderLimitRow(entry: entry, mark: mark(for: entry), openSettings: openSettings)
             }
         }
-        .onAppear { quotaPopover.updateTargets(targets) }
-        .onChange(of: targets) { quotaPopover.updateTargets($0) }
     }
 
     /// Both arrows identify a signed-in account selected for the next provider command.
@@ -216,7 +207,6 @@ struct AIFleetMenuView: View {
         }
         return ActionMenu(items: [
             .init(title: "Integrations", enabled: !openingIntegration, children: integrations) {},
-            .init(title: "Statistics", action: openStatistics),
             .init(title: "Logs", action: openLogs),
             .init(title: "Settings…", shortcut: ",", action: openSettings),
             .init(title: "Quit", shortcut: "q") { NSApplication.shared.terminate(nil) }
@@ -618,7 +608,6 @@ struct ProviderLimitRow: View {
     let entry: MenuAccountConnection
     let mark: String
     let openSettings: () -> Void
-    var historyButton: MenuQuotaHistoryButton? = nil
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
@@ -673,7 +662,6 @@ struct ProviderLimitRow: View {
                 .accessibilityLabel("\(status.name) (\(entry.accountScope)) actions")
                 .accessibilityHint(Text(subscription))
                 Spacer(minLength: 8)
-                historyButton
             }
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
@@ -1133,7 +1121,7 @@ struct LegendSection: View {
             GridRow {
                 title("Keys")
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 9) { legendKey("⌘R", "refresh"); legendKey("⌘S", "statistics"); legendKey("⌘,", "settings") }
+                    HStack(spacing: 9) { legendKey("⌘R", "refresh"); legendKey("⌘,", "settings") }
                     HStack(spacing: 9) { legendKey("← →", "tabs"); legendKey("Click", "jump to agent"); legendKey("Esc", "close") }
                 }
             }

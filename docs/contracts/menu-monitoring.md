@@ -12,8 +12,7 @@ shows its account scope in parentheses. Rows with no labelled account show
 MonitoringSummary counts saved, labelled connections of enabled providers.
 Setup and internal fallback rows are excluded. A current zero quota counts as
 measured; stale/unavailable measurements do not. Last checked is the newest
-saved-connection observation. This count is unrelated to token statistics:
-local tokens remain combined across accounts with optional provider selection.
+saved-connection observation.
 
 ProviderStatus carries an optional typed quotaFailure with conservative typed
 fallbacks from authentication/quota state. Display text never determines the
