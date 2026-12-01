@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [1.7.18] - 2026-12-01
+
 - Codex: Fleet no longer signs the main terminal login out. Quota reads, account launches and new terminals use `~/.codex` whenever it holds that account, instead of a saved copy whose refresh token Codex has already replaced; while Codex rewrites its login, Fleet waits instead of falling back to the copy.
 
 ## [1.7.17] - 2026-11-30
