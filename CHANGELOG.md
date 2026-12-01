@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
 - Breaking: Fleet is now a session manager for this Mac and keeps no usage statistics. The Statistics window, the chart button beside each provider, quota history, token and cost reports, the daily statistics refresh setting and the Codex account token reports are gone; the menu keeps each account's current quota.
 - On first launch Fleet deletes what earlier versions stored for statistics (`usage-analytics-cache.json`, `usage-analytics-files-cache.json`, `weekly-quota-history.json` and the statistics preferences). Accounts, logins and quota polling are unchanged.
 
