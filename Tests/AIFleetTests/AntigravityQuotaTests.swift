@@ -51,11 +51,11 @@ final class AntigravityQuotaTests: XCTestCase {
     }
 
     func testExpiredSignInSaysHowToRenewAndCannotCountAsSignedIn() async {
-        let expired = await AntigravityQuota.check { AntigravityLoginSnapshot(auth: .unknown, email: "person@example.test", expired: true) }
+        let expired = await AntigravityQuota.check(read: { AntigravityLoginSnapshot(auth: .unknown, email: "person@example.test", expired: true) })
         XCTAssertEqual(expired.detail, "Open agy to renew sign-in")
         XCTAssertEqual(expired.authentication, .unknown)
         XCTAssertFalse(expired.hasCurrentQuota)
-        let signedOut = await AntigravityQuota.check { AntigravityLoginSnapshot(auth: .signedOut) }
+        let signedOut = await AntigravityQuota.check(read: { AntigravityLoginSnapshot(auth: .signedOut) })
         XCTAssertEqual(signedOut.detail, "Sign in required")
         XCTAssertEqual(signedOut.authentication, .signInRequired)
     }
@@ -149,6 +149,111 @@ final class AntigravityQuotaTests: XCTestCase {
         let command = AccountLaunch.command(connection: profile, executable: URL(fileURLWithPath: "/tool/agy"),
                                             directory: URL(fileURLWithPath: "/home"), login: true)
         XCTAssertFalse(command.contains("/accounts/p"), "There is no home selector to pass a directory through")
+    }
+
+    private let nativeUsage = #"""
+    {"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+      {"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)","buckets":[
+        {"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-09T09:00:00Z"},
+        {"id":"gemini-5h","window":"5h","remaining_fraction":0.84},
+        {"id":"invalid","window":"5h","remaining_fraction":1.2},
+        {"id":"unknown","window":"weekly"},
+        {"disabled":true},{"id":"hidden","window":"5h","remaining_fraction":0,"disabled":true}]},
+      {"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5","buckets":[
+        {"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+        {"id":"3p-5h","window":"5h","remaining_fraction":0.62}]}]}}}
+    """#
+
+    func testNativeQuotaThroughCheckShowsProviderReportedGroupsWhenPlanEndpointDeniesAccess() async throws {
+        let report = Data(nativeUsage.utf8)
+        let login = AntigravityLoginSnapshot(auth: .signedIn, accessToken: "fixture", email: "person@example.test", credentialKey: "test-key")
+        AntigravityProtocol.handler = { request in
+            switch request.url!.path {
+            case "/oauth2/v2/userinfo": return (200, #"{"email":"person@example.test"}"#)
+            case "/v1internal:loadCodeAssist": return (403, "{}")
+            default: XCTFail("The grouped report supplies quota without another endpoint"); return (500, "{}")
+            }
+        }
+        defer { AntigravityProtocol.handler = nil }
+        let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.antigravity)
+        let status = await AntigravityQuota.check(poller: poller, session: mockSession(), usage: { .report(report) }, read: { login })
+        XCTAssertTrue(status.hasCurrentQuota)
+        XCTAssertEqual(status.remainingPercent, 0)
+        let windows = status.limitWindows
+        guard windows.count == 4 else { return XCTFail("Expected both windows for both groups") }
+        XCTAssertEqual(windows.map(\.label), ["5h (Gemini, Orchestrator)", "7d (Gemini, Orchestrator)", "5h (Opus, Sonnet)", "7d (Opus, Sonnet)"])
+        XCTAssertEqual(windows.map(\.remainingPercent), [84, 0, 62, 100])
+        XCTAssertEqual(windows[1].resetAt, AntigravityLoginSnapshot.date("2026-12-09T09:00:00Z"))
+        XCTAssertNil(windows[3].resetAt, "The CLI uses the Unix epoch for an unreported reset")
+        XCTAssertEqual(status.blockingWindow(for: windows[0])?.id, "gemini-weekly")
+        XCTAssertNil(status.blockingWindow(for: windows[2]), "A spent Gemini week must not hide another group's quota")
+    }
+
+    func testModelAccessFollowsMembershipAndOnlyBuiltInUsageReportsAreAccepted() throws {
+        let withGPT = nativeUsage.replacingOccurrences(of: "Claude Sonnet 5.5", with: "Claude Sonnet 5.5, GPT-5, Claude Opus 5.6")
+        XCTAssertEqual(try AntigravityUsage.windows(from: Data(withGPT.utf8)).last?.label, "7d (Opus, Sonnet, GPT)")
+        for invalid in [nativeUsage.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#),
+                        nativeUsage.replacingOccurrences(of: #""name":"usage""#, with: #""name":"model""#),
+                        #"{"status":"SUCCESS","response":"100%"}"#] {
+            XCTAssertThrowsError(try AntigravityUsage.windows(from: Data(invalid.utf8)))
+        }
+    }
+
+    func testNativeUsageRequiresConfirmedAccountAndKeepsRateLimitCooldown() async {
+        AntigravityProtocol.handler = { _ in (200, #"{"email":"actual@example.test"}"#) }
+        defer { AntigravityProtocol.handler = nil }
+        let session = mockSession()
+        let mismatch = await AntigravityQuota.fetch(token: "fixture", cachedEmail: "other@example.test", session: session,
+                                                    usage: .report(Data(nativeUsage.utf8)))
+        XCTAssertEqual(mismatch.status.quotaFailure, .identityUnverified)
+        XCTAssertFalse(mismatch.status.hasCurrentQuota)
+        let limited = await AntigravityQuota.fetch(token: "fixture", session: session, usage: .failed(.rateLimited))
+        XCTAssertTrue(limited.rateLimited)
+        XCTAssertEqual(limited.status.authentication, .signedIn)
+        XCTAssertNil(limited.status.remainingPercent)
+    }
+
+    func testNativeCommandErrorsDoNotTreatDigitsInARequestIDAsSignOut() {
+        let cases: [(String, String, Int32, ProviderStatus.QuotaFailure)] = [
+            (#"{"status":"ERROR","error":{"code":429}}"#, "", 0, .rateLimited),
+            ("", "HTTP 403 Forbidden", 1, .accessDenied),
+            (#"{"status":"ERROR","conversation_id":"trace-401","error":"network unavailable"}"#, "", 1, .unavailable)
+        ]
+        for (out, err, exit, expected) in cases {
+            let result = AntigravityUsage.reading(stdout: Data(out.utf8), stderr: Data(err.utf8), exitCode: exit)
+            guard case .failed(let reason) = result else { return XCTFail("Expected a CLI failure") }
+            XCTAssertEqual(reason, expected)
+        }
+    }
+
+    func testNativeRenewalMayRotateTokensButMayNotSwitchAccountsDuringTheRead() async {
+        final class Login: @unchecked Sendable {
+            private let lock = NSLock()
+            private var current = AntigravityLoginSnapshot(auth: .unknown, email: "one@example.test", expired: true, credentialKey: "old")
+            func read() -> AntigravityLoginSnapshot { lock.withLock { current } }
+            func renew(as email: String) {
+                lock.withLock { current = .init(auth: .signedIn, accessToken: "fixture", email: email, credentialKey: "new") }
+            }
+        }
+        AntigravityProtocol.handler = { request in
+            request.url!.path == "/oauth2/v2/userinfo" ? (200, #"{"email":"one@example.test"}"#) : (403, "{}")
+        }
+        defer { AntigravityProtocol.handler = nil }
+        let report = Data(nativeUsage.utf8)
+        for email in ["one@example.test", "two@example.test"] {
+            let login = Login()
+            let status = await AntigravityQuota.check(poller: .init(defaults: nil, provider: ProviderCatalog.antigravity),
+                session: mockSession(), usage: {
+                    login.renew(as: email)
+                    return .report(report)
+                }, read: { login.read() })
+            if email == "one@example.test" {
+                XCTAssertTrue(status.hasCurrentQuota)
+            } else {
+                XCTAssertEqual(status.quotaFailure, .identityUnverified)
+                XCTAssertTrue(status.limitWindows.isEmpty)
+            }
+        }
     }
 
     private func mockSession() -> URLSession {

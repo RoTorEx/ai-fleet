@@ -9,6 +9,8 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     let limitCount: Int?
     let unit: String?
     let weeklyModel: String?
+    /// Independent model groups have their own short and weekly windows.
+    let quotaGroup: String?
     /// An estimate of the plan's tokens left, shown on hover; nil when no estimate is possible.
     var estimatedTokensLeft: Int? = nil
 
@@ -20,7 +22,8 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
         usedCount: Int? = nil,
         limitCount: Int? = nil,
         unit: String? = nil,
-        weeklyModel: String? = nil
+        weeklyModel: String? = nil,
+        quotaGroup: String? = nil
     ) {
         self.id = id
         self.label = label
@@ -30,6 +33,7 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
         self.limitCount = limitCount
         self.unit = unit
         self.weeklyModel = weeklyModel
+        self.quotaGroup = quotaGroup
     }
 }
 
@@ -161,6 +165,14 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         state != .notInstalled
     }
 
+    func blockingWindow(for window: ProviderLimitWindow) -> ProviderLimitWindow? {
+        guard let duration = window.durationSeconds else { return nil }
+        return limitWindows.filter { candidate in
+            candidate.id != window.id && candidate.quotaGroup == window.quotaGroup && candidate.remainingPercent <= 0 &&
+                (candidate.durationSeconds ?? 0) > duration
+        }.min { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
+    }
+
     func withAccount(_ identity: ProviderAccountIdentity?) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
@@ -189,7 +201,9 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
 extension ProviderLimitWindow {
     /// The monthly window is labeled "1m", which on its own would read as one minute.
     var durationSeconds: Double? {
-        id == "monthly" ? 30 * 24 * 60 * 60 : AIFleet.durationSeconds(for: label)
+        if id == "monthly" { return 30 * 24 * 60 * 60 }
+        let period = quotaGroup == nil ? label : String(label.prefix(while: { $0 != " " }))
+        return AIFleet.durationSeconds(for: period)
     }
 }
 

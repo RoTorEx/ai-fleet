@@ -12,7 +12,7 @@ It sits in the menu bar as a ship icon and shows a simple dropdown:
 - **Codex** — remaining usage percent from the ChatGPT backend.
 - **Claude** — remaining 5h/7d subscription quota and native sign-in.
 - **Gemini** — native Google login, email/plan, and model quota with reset times.
-- **Antigravity** — the CLI that replaced Gemini CLI: email/plan and quota per model with reset times.
+- **Antigravity** — Google login, plan when available, and remaining quota by model group and period.
 - **GLM** — remaining Z.ai Coding Plan quota and reset times for a connected API key.
 - **Accounts** — shared α/β/γ badges across providers; email and plan on hover.
 
@@ -99,13 +99,14 @@ to renew access; AI Fleet does not rewrite Google tokens. See [Gemini integratio
 
 Install the CLI with `brew install --cask antigravity-cli`, then choose
 **Antigravity → Sign in with Google** and complete Google's browser flow. AI
-Fleet reads that sign-in from the login Keychain, checks the actual email, and
-shows the plan and model quotas. Quota updates are spaced five minutes apart.
+Fleet verifies the Google email and reads the native `agy -p /usage --output-format json`
+report with CLI 1.5.20 or newer. The Providers tab shows each group's five-hour
+and weekly percentages and reset times. For example, `5h (Opus, Sonnet)` means
+those models share the displayed limit. Inside `agy`, open `/usage` to see the
+same groups. Automatic reads are spaced at least five minutes apart.
 
-The CLI renews its access token hourly and only while it runs. With `agy`
-closed for longer, the row turns gray and reads **Open agy to renew sign-in**;
-start `agy` and refresh. AI Fleet does not rewrite Google tokens, and sign-out
-stays in the CLI. See [Antigravity integration](business/antigravity.md).
+The CLI owns token renewal and sign-out. If Fleet shows **Open agy to renew sign-in**,
+open `agy` and refresh. See [Antigravity integration](business/antigravity.md).
 
 ### Qwen
 

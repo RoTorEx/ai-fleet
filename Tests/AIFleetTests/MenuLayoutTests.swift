@@ -4,6 +4,41 @@ import XCTest
 @testable import AIFleet
 
 final class MenuLayoutTests: XCTestCase {
+    @MainActor
+    func testAntigravityModelQualifiersCanWrapInsideTheProvidersMenu() throws {
+        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini", 88.0),
+                       ("g7", "7d (Gemini, Orchestrator)", "Gemini", 97.0),
+                       ("c5", "5h (Opus, Sonnet)", "Claude", 62.0),
+                       ("c7", "7d (Opus, Sonnet)", "Claude", 81.0)].map { id, label, group, percent in
+            ProviderLimitWindow(id: id, label: label, remainingPercent: percent,
+                                resetAt: Date(timeIntervalSinceNow: 3600), quotaGroup: group)
+        }
+        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "", lastUpdated: Date(),
+                                    remainingPercent: 62, limitWindows: windows)
+        func lineHeight(_ window: ProviderLimitWindow) throws -> CGFloat {
+            let line = LimitWindowLine(window: window, status: status).frame(width: 300)
+            return try XCTUnwrap(ImageRenderer(content: line).nsImage).size.height
+        }
+        let long = ProviderLimitWindow(id: "extra", label: "5h (Opus, Sonnet, GPT, additional family)",
+                                       remainingPercent: 62, resetAt: nil, quotaGroup: "Shared")
+        XCTAssertGreaterThan(try lineHeight(long), try lineHeight(windows[2]))
+
+        let connection = ProviderConnection.global("antigravity")
+        let account = FleetAccount(id: "sample", badgeIndex: 0, name: "Sample", email: "", connections: [connection])
+        let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+        let row = ProviderLimitRow(entry: entry, mark: "→", openSettings: {})
+            .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width, alignment: .leading)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let renderer = ImageRenderer(content: row)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, Int(FleetMenuLayout.width * renderer.scale))
+        if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: directory).appendingPathComponent("antigravity-quotas.png"))
+        }
+    }
+
     func testMenuPanelHangsBelowStatusItemAndStaysOnScreen() {
         let screen = NSRect(x: 0, y: 0, width: 1512, height: 944)
         let item = NSRect(x: 1200, y: 945, width: 18, height: 24)

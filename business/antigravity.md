@@ -18,12 +18,11 @@ module owns sign-in state and quota.
   `token.expiry` and `id_token_email`. Fleet reads it through
   `/usr/bin/security`, the way it reads Claude's Keychain login. The item was
   written through that tool, so reading it raises no Keychain prompt.
-- The access token lives for one hour and only the CLI renews it. Fleet never
-  refreshes Google tokens and never writes the Keychain item. An expired token
-  with a refresh token is **unknown**: the row is gray, reads `Open agy to
-  renew sign-in`, and does not count as available. Starting `agy` renews the
-  token, and the next refresh shows quota again. This is the main limit of the
-  integration: with `agy` closed for over an hour, quota is not shown.
+- The access token lives for one hour. The native CLI can renew it when reading
+  usage. Fleet reads the login again after this command and verifies the account
+  with Google before publishing the result. A changed account discards the
+  observation. If renewal leaves an expired login, the row reads
+  `Open agy to renew sign-in`. Fleet never writes the Keychain item.
 - No item (exit code 44) is signed out. Malformed data is unknown.
 - `id_token_email` is a local display hint. Google OAuth userinfo verifies the
   actual email before quota is attributed, as for Gemini.
@@ -40,6 +39,30 @@ module owns sign-in state and quota.
   private profiles and no Switch.
 
 ## Quota contract
+
+Fleet reads `agy -p /usage --output-format json` using the detected native
+executable. Version 1.5.20 is the first version verified here to return a
+structured built-in report with zero model turns. Fleet enables slash commands
+for this invocation so a user's print-mode preference cannot turn the command
+into a model prompt. Older versions keep the HTTP reader described below.
+
+The source is `command.data.groups[].buckets[]` in a successful `usage` report
+with zero turns. Each group has separate five-hour and weekly windows. Each
+valid remaining fraction in [0, 1] becomes a percentage. A missing fraction
+is unmeasured, an explicit zero is exhausted, and the Unix epoch is an
+unspecified reset. Disabled buckets are omitted. Groups keep their reported
+order, with the short window first. An exhausted week blocks only that group's
+short window.
+
+The period and its model families share one menu line in the same style as
+`7d (Fable)`. Families come from the group's membership description. For example,
+the group headed `Claude and GPT models` may list only Claude Opus and Sonnet.
+In that case both periods say `(Opus, Sonnet)`. GPT appears when the provider
+lists a GPT model. If the CLI supplies no membership list, the group name
+identifies the quota pool. A failed optional plan lookup leaves valid native
+quota visible. [Google's usage panel](https://antigravity.google/docs/cli/commands/usage)
+
+### Older CLI versions
 
 Antigravity CLI 1.5.15 calls `https://daily-cloudcode-pa.googleapis.com` and
 Fleet uses the same host. These are the CLI's internal endpoints, not a stable
@@ -84,7 +107,9 @@ produces measurements.
 
 ## Checks
 
-AntigravityQuotaTests covers the ACP sign-in exchange and the Keychain record (live, expired, empty,
+AntigravityQuotaTests covers native groups, membership, zero and missing
+measurements, reset sentinels, account verification, cooldown and an optional
+plan lookup failing with HTTP 403. It also covers the ACP sign-in exchange and the Keychain record (live, expired, empty,
 malformed, plain JSON), the renew hint, model decoding (joined thinking levels,
 zero by omitted fraction, skipped models), the request flow with and without a
 plan, a rejected token, and the provider's place in the catalog, the Processes
