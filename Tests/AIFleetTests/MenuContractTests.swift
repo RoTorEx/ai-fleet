@@ -278,6 +278,7 @@ final class MenuContractTests: XCTestCase {
         XCTAssertEqual(text.count, "4")
         XCTAssertTrue(text.detail.contains("Reset 1 · "))
         XCTAssertTrue(text.detail.contains("3 expiries unknown"))
+        XCTAssertEqual(text.hint.components(separatedBy: "\n").last, "3 expiries unknown")
         XCTAssertTrue(text.urgent)
         XCTAssertEqual(CodexResetCreditText(partial, now: first).count, "—")
         XCTAssertFalse(CodexResetCreditText(partial, now: first).urgent)
@@ -288,6 +289,7 @@ final class MenuContractTests: XCTestCase {
         XCTAssertTrue(countOnly.detail.contains("1 expiry unknown"))
         XCTAssertFalse(countOnly.urgent)
         XCTAssertEqual(CodexResetCreditText(nil, now: now).count, "—")
+        XCTAssertEqual(CodexResetCreditText(nil, now: now).hint, "Balance unknown")
         XCTAssertNil(try balance(#"{"available_count":-1}"#))
         let oldPayload = #"{"rate_limit":{"primary_window":{"used_percent":55}},"rate_limit_reset_credits":"invalid"}"#
         let usage = try decoder.decode(CodexUsageResponse.self, from: Data(oldPayload.utf8))
@@ -295,7 +297,7 @@ final class MenuContractTests: XCTestCase {
         XCTAssertEqual(usage.rateLimit?.primaryWindow?.usedPercent, 55)
     }
 
-    func testResetTooltipOrdersEveryExpiryAndWarnsStrictlyInsideFiveDays() {
+    func testResetTooltipOrdersEveryExpiryAndWarnsStrictlyInsideFiveDays() throws {
         let now = Date(timeIntervalSince1970: 0)
         let first = now.addingTimeInterval(5 * 24 * 3600)
         let later = first.addingTimeInterval(3600)
@@ -312,6 +314,15 @@ final class MenuContractTests: XCTestCase {
             "Reset 2 · \(later.formatted(format))", "Reset 3 · \(later.formatted(format))"
         ])
         XCTAssertFalse(text.urgent)
+        XCTAssertEqual(text.hint.components(separatedBy: "\n"), [first, later, later].enumerated().map {
+            "#\($0.offset + 1)  \(formatResetTime($0.element, now: now, calendar: calendar, includeDate: true))"
+        })
+        let nextYear = try XCTUnwrap(calendar.date(byAdding: .year, value: 1, to: later))
+        let nextYearText = CodexResetCreditText(.init(availableCount: 1, expirations: [nextYear]), now: now, calendar: calendar)
+        var year = Date.FormatStyle.dateTime.year()
+        year.calendar = calendar
+        year.timeZone = calendar.timeZone
+        XCTAssertTrue(nextYearText.hint.contains(nextYear.formatted(year)))
         XCTAssertTrue(CodexResetCreditText(balance, now: now.addingTimeInterval(1)).urgent)
         let afterFirst = CodexResetCreditText(balance, now: first, calendar: calendar)
         XCTAssertTrue(afterFirst.urgent)

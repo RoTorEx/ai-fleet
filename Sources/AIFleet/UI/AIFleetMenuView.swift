@@ -79,8 +79,7 @@ struct AIFleetMenuView: View {
                 }
                     .frame(maxWidth: 330, alignment: .leading)
                     .padding(12)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(FleetPalette.border))
+                    .fleetHelpCard(cornerRadius: 10)
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                     .padding(.horizontal, 10)
                     .padding(.top, 38)
@@ -395,6 +394,11 @@ private struct HoverPopover<Popover: View>: ViewModifier {
 }
 
 extension View {
+    func fleetHelpCard(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return background(.regularMaterial, in: shape).overlay(shape.strokeBorder(FleetPalette.border))
+    }
+
     func fleetCard(hovering: Bool, accent: Color? = nil) -> some View {
         modifier(FleetCard(hovering: hovering, accent: accent))
     }
@@ -1245,14 +1249,16 @@ private func rowColor(for status: ProviderStatus) -> Color {
     return FleetPalette.value
 }
 
-/// Today's resets show only the time; other days add the date: `10:58`, `9 Nov 10:58`.
-func formatResetTime(_ date: Date, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> String {
+/// Quota rows omit today's date. Credit expiries always include the day and disambiguate later years.
+func formatResetTime(_ date: Date, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent,
+                     includeDate: Bool = false) -> String {
     var clock = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
     clock.calendar = calendar
     clock.timeZone = calendar.timeZone
     let time = date.formatted(clock)
-    if calendar.isDate(date, inSameDayAs: now) { return time }
+    if !includeDate, calendar.isDate(date, inSameDayAs: now) { return time }
     var day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+    if includeDate, !calendar.isDate(date, equalTo: now, toGranularity: .year) { day = day.year() }
     day.calendar = calendar
     day.timeZone = calendar.timeZone
     return date.formatted(day) + " " + time

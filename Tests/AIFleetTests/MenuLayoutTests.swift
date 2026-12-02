@@ -16,16 +16,18 @@ final class MenuLayoutTests: XCTestCase {
             let account = FleetAccount(id: "test-\(id)", badgeIndex: 0, name: name,
                                        email: "\(id)@example.test", connections: [connection])
             let status = ProviderStatus(id: id, name: name, state: .ok, detail: "", lastUpdated: .now,
-                remainingPercent: 42, limitWindows: [.init(id: "7d", label: "7d", remainingPercent: 42, resetAt: .now)],
+                remainingPercent: 42, limitWindows: [.init(id: "7d", label: "7d", remainingPercent: 42,
+                                                          resetAt: Date(timeIntervalSinceNow: 3600))],
                 codexResetCredits: id == "codex" ? credits : nil, authentication: .signedIn)
             let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
             return ProviderLimitRow(entry: entry, mark: "→", openSettings: {})
                 .frame(height: 50, alignment: .topLeading)
         }
-        let host = NSHostingController(rootView: VStack(spacing: 0) {
+        let rows = VStack(spacing: 0) {
             row("Codex")
             row("Claude")
-        })
+        }
+        let host = NSHostingController(rootView: rows.environment(\.colorScheme, .light))
         let panel = FleetMenuPanel(content: host.view)
         panel.layout(contentSize: NSSize(width: 318, height: 100),
                      below: NSRect(x: screen.minX + 180, y: screen.midY, width: 18, height: 20), in: screen)
@@ -62,27 +64,47 @@ final class MenuLayoutTests: XCTestCase {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
                 eventNumber: 1, trackingNumber: 0, userData: nil))
         }
-        func visibleDetail() -> NSTextField? {
-            for window in NSApp.windows where window.isVisible {
-                if let view = window.contentView,
-                   let label = descendant(of: view, matching: NSTextField.self, { $0.accessibilityIdentifier() == "codex-reset-expiries" }) {
-                    return label
-                }
-            }
-            return nil
+        func visibleDetail() -> NSHostingView<CodexResetExpiryCard>? {
+            guard panel.isVisible, let surface = panel.contentView else { return nil }
+            return descendant(of: surface, matching: NSHostingView<CodexResetExpiryCard>.self) { _ in true }
         }
         owner.mouseExited(with: try event(.mouseExited))
         XCTAssertNil(visibleDetail())
         owner.mouseEntered(with: try event(.mouseEntered))
-        let label = try XCTUnwrap(visibleDetail(), "The card must already be visible when mouseEntered returns")
-        XCTAssertEqual(label.stringValue, CodexResetCreditText(credits, now: .now).detail)
-        let textWidth = min(300, try XCTUnwrap(label.cell).cellSize.width)
-        XCTAssertGreaterThanOrEqual(label.visibleRect.width, floor(textWidth), "The reported dates must be readable")
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(label.window).contentLayoutRect.width, textWidth)
-        XCTAssertTrue(try XCTUnwrap(label.window).ignoresMouseEvents)
-        XCTAssertGreaterThan(label.visibleRect.height, try XCTUnwrap(label.font).pointSize * 2)
-        target.update("No Codex resets available.")
-        XCTAssertEqual(visibleDetail()?.stringValue, "No Codex resets available.")
+        let card = try XCTUnwrap(visibleDetail(), "The card must already be visible when mouseEntered returns")
+        XCTAssertEqual(card.rootView.text, CodexResetCreditText(credits, now: .now).hint)
+        XCTAssertIdentical(card.window, panel)
+        let viewport = try XCTUnwrap(card.enclosingScrollView)
+        XCTAssertNil(viewport.hitTest(NSPoint(x: viewport.bounds.midX, y: viewport.bounds.midY)))
+        XCTAssertGreaterThanOrEqual(card.visibleRect.width, card.fittingSize.width)
+        XCTAssertLessThan(card.frame.width, 160, "Two deadlines should fit inside the quota time column")
+        XCTAssertGreaterThan(card.bounds.height, 22)
+        XCTAssertLessThan(card.bounds.height, 44)
+        XCTAssertFalse(card.convert(card.bounds, to: host.view).intersects(rect))
+        if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
+            let surface = try XCTUnwrap(panel.contentView)
+            for name in [NSAppearance.Name.aqua, .darkAqua] {
+                panel.appearance = NSAppearance(named: name)
+                host.rootView = rows.environment(\.colorScheme, name == .darkAqua ? .dark : .light)
+                try await Task.sleep(nanoseconds: 50_000_000)
+                surface.layoutSubtreeIfNeeded()
+                panel.display()
+                // Capture this fixture window with its composited menu material and vibrancy.
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-o", "-l", String(panel.windowNumber),
+                    URL(fileURLWithPath: directory).appendingPathComponent("expiry-\(name.rawValue).png").path]
+                try capture.run()
+                capture.waitUntilExit()
+                XCTAssertEqual(capture.terminationStatus, 0)
+            }
+        }
+        target.update((1...18).map { "#\($0)  12 Dec 20:05" }.joined(separator: "\n"))
+        let surface = try XCTUnwrap(panel.contentView)
+        let pointer = target.convert(NSPoint(x: 4, y: 4), to: surface.superview)
+        XCTAssertIdentical(surface.hitTest(pointer), target, "A long list can receive the wheel over the hosted count")
+        target.update("No resets available")
+        XCTAssertEqual(visibleDetail()?.rootView.text, "No resets available")
         owner.mouseExited(with: try event(.mouseExited))
         XCTAssertNil(visibleDetail())
         for (provider, y) in [("codex", namePoint.y), ("claude", namePoint.y + down * 50)] {
@@ -94,6 +116,48 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertNotNil(visibleDetail())
         host.view.removeFromSuperview()
         XCTAssertNil(visibleDetail(), "Closing the menu while hovered must dismiss the card")
+    }
+
+    @MainActor
+    func testResetExpiryListFitsAtPanelEdgesAndCanScrollFromTheCount() async throws {
+        let host = NSView()
+        let panel = FleetMenuPanel(content: host)
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        panel.layout(contentSize: NSSize(width: 290, height: 145),
+                     below: NSRect(x: screen.minX + 160, y: screen.midY, width: 18, height: 20), in: screen)
+        panel.orderFront(nil)
+        defer { panel.orderOut(nil) }
+        let surface = try XCTUnwrap(panel.contentView)
+        let count = CodexResetHoverView(frame: NSRect(x: 255, y: 9, width: 20, height: 13))
+        host.addSubview(count)
+        let lines = (1...18).map { "#\($0)  12 Dec 20:05" }.joined(separator: "\n")
+        count.update(lines)
+        let enter = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil))
+        for y in [CGFloat(9), host.bounds.maxY - 22] {
+            count.setFrameOrigin(NSPoint(x: 255, y: y))
+            count.mouseEntered(with: enter)
+            let scroll = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSScrollView }.last)
+            let rows = try XCTUnwrap(scroll.documentView as? NSHostingView<CodexResetExpiryCard>)
+            let counter = count.convert(count.bounds, to: surface)
+            XCTAssertTrue(surface.bounds.insetBy(dx: 5, dy: 5).contains(scroll.frame))
+            XCTAssertFalse(scroll.frame.intersects(counter))
+            XCTAssertEqual(rows.rootView.text, lines)
+            XCTAssertGreaterThan(rows.bounds.height, scroll.bounds.height)
+            let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                              wheel1: -60, wheel2: 0, wheel3: 0))
+            let point = count.convert(NSPoint(x: 5, y: 5), to: surface.superview)
+            let receiver = try XCTUnwrap(surface.hitTest(point))
+            XCTAssertIdentical(receiver, count)
+            let before = scroll.documentVisibleRect
+            receiver.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
+            try await Task.sleep(nanoseconds: 150_000_000)
+            scroll.layoutSubtreeIfNeeded()
+            XCTAssertNotEqual(scroll.documentVisibleRect.origin, before.origin,
+                              "Wheel over the count should scroll \(rows.frame) within \(scroll.contentView.bounds)")
+            count.mouseExited(with: enter)
+            XCTAssertNil(scroll.superview)
+        }
     }
 
     @MainActor

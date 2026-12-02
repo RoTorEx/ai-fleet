@@ -47,6 +47,19 @@ the number of unreported expiries. The account header turns yellow when any know
 expiry is less than five days away. Quota percentages, Lowest and threshold
 notifications use the main quota windows.
 
+The card sits inside the menu and uses the same material as the status legend.
+It shows one compact local timestamp per numbered reset, soonest first. It
+opens above the count when space below is limited. Long lists scroll with
+the pointer on the count. VoiceOver reads the full dates.
+
+Codex is the only integration that reads one-use reset credits. Each fresh
+quota response supplies the balance. Fleet requests the expiry details when
+that balance is positive or missing. Hovering reads the cached result. The
+standard login follows General → Monitoring → Quota checks (1–10 minutes).
+Saved logins use the longer of that interval or five minutes after the last
+sweep completes. Manual Refresh can check both immediately, subject to server
+cooldowns. [Saved login polling](codex-profiles.md#measurement-and-accounting)
+
 ## Qwen Token Plan quota
 
 Qwen Code's API key does not expose its plan quota, and qwen.ai subscriptions
