@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AIFleetMenuView: View {
     let openSettings: () -> Void
-    let openStatistics: () -> Void
     let openLogs: () -> Void
     @ObservedObject var screen: FleetMenuScreen
     @ObservedObject var agents: AgentSessionsService
@@ -16,7 +15,6 @@ struct AIFleetMenuView: View {
     @State private var optionsFrame: CGRect = .zero
     // Owned here so the Processes tab shows its count; scans only while the menu is open.
     @StateObject private var processes = CodexProcessesService()
-    @StateObject private var quotaPopover = MenuQuotaHistory()
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
@@ -69,8 +67,7 @@ struct AIFleetMenuView: View {
         .padding(.bottom, 10)
         .frame(width: FleetMenuLayout.width)
         .onAppear { processes.start() }
-        .onDisappear { processes.stopMonitoring(); quotaPopover.dismiss() }
-        .onChange(of: screen.tab) { _ in quotaPopover.dismiss() }
+        .onDisappear { processes.stopMonitoring() }
         .overlay(alignment: .topLeading) {
             if isLegendShown {
                 VStack(alignment: .leading, spacing: 9) {
@@ -104,7 +101,6 @@ struct AIFleetMenuView: View {
     private var providerRows: some View {
         let connections = self.connections
         let rows = menuRowsAvailableFirst(connections, hideSignedOut: settings.hideSignedOutAccounts)
-        let targets = rows.compactMap { QuotaHistoryTarget(row: $0, codex: codexProfiles) }
         return VStack(alignment: .leading, spacing: 10) {
             if rows.isEmpty && !connections.isEmpty {
                 Text("Signed-out accounts are hidden.")
@@ -114,14 +110,9 @@ struct AIFleetMenuView: View {
                     .padding(8)
             }
             ForEach(rows) { entry in
-                let history = targets.first(where: { $0.id == entry.id }).map {
-                    MenuQuotaHistoryButton(target: $0, presentation: quotaPopover, openStatistics: openStatistics)
-                }
-                ProviderLimitRow(entry: entry, mark: mark(for: entry), openSettings: openSettings, historyButton: history)
+                ProviderLimitRow(entry: entry, mark: mark(for: entry), openSettings: openSettings)
             }
         }
-        .onAppear { quotaPopover.updateTargets(targets) }
-        .onChange(of: targets) { quotaPopover.updateTargets($0) }
     }
 
     /// Both arrows identify a signed-in account selected for the next provider command.
@@ -216,7 +207,6 @@ struct AIFleetMenuView: View {
         }
         return ActionMenu(items: [
             .init(title: "Integrations", enabled: !openingIntegration, children: integrations) {},
-            .init(title: "Statistics", action: openStatistics),
             .init(title: "Logs", action: openLogs),
             .init(title: "Settings…", shortcut: ",", action: openSettings),
             .init(title: "Quit", shortcut: "q") { NSApplication.shared.terminate(nil) }
@@ -531,6 +521,9 @@ enum FleetRowMetrics {
     static let nameFontSize: CGFloat = 12
     static let markWidth: CGFloat = 14
     static let markSpacing: CGFloat = 5
+    static let quotaFont = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let quotaLabelWidth: CGFloat = 80
+    static let quotaValueWidth: CGFloat = 32
     /// Wide enough for `↻ 12 Nov 10:58` and the `6d 23h 59m 59s` countdown.
     static let resetWidth: CGFloat = 112
     static let quotaLineSpacing: CGFloat = 3
@@ -618,7 +611,6 @@ struct ProviderLimitRow: View {
     let entry: MenuAccountConnection
     let mark: String
     let openSettings: () -> Void
-    var historyButton: MenuQuotaHistoryButton? = nil
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
@@ -627,6 +619,9 @@ struct ProviderLimitRow: View {
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
     private var presentation: MenuConnectionState { MenuConnectionState(status: status) }
+    private var showsResetCredits: Bool {
+        status.providerID == "codex" && !entry.isSetup && !entry.account.badge.isEmpty && status.authentication == .signedIn
+    }
     private var color: Color { presentation.available ? rowColor(for: status) : FleetPalette.muted }
     private var markAccessibility: String {
         switch mark {
@@ -673,12 +668,14 @@ struct ProviderLimitRow: View {
                 .accessibilityLabel("\(status.name) (\(entry.accountScope)) actions")
                 .accessibilityHint(Text(subscription))
                 Spacer(minLength: 8)
-                historyButton
+                if showsResetCredits {
+                    CodexResetCreditLabel(credits: status.codexResetCredits)
+                }
             }
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in
-                        if ["gemini", "antigravity"].contains(status.providerID) {
+                        if ["gemini", "antigravity"].contains(status.providerID), window.quotaGroup == nil {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(window.label).font(.system(size: 10, weight: .medium, design: .monospaced))
                                     .foregroundColor(color).lineLimit(1)
@@ -726,6 +723,14 @@ struct ProviderLimitRow: View {
     func accountActions() -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
+        if showsResetCredits, let credits = status.codexResetCredits,
+           let first = credits.earliestExpiry, first > .now {
+            let groups = Dictionary(grouping: credits.expirations, by: { $0 })
+            for (date, group) in groups.sorted(by: { $0.key < $1.key }) {
+                let label = group.count == 1 ? "1 reset expires" : "\(group.count) resets expire"
+                items.append(.info("\(label) \(date.formatted(date: .abbreviated, time: .shortened))"))
+            }
+        }
         if !items.isEmpty { items.append(nil) }
         if entry.isSetup {
             items.append(.init(title: "Set up connection", enabled: !busy) {
@@ -926,8 +931,6 @@ final class ActionMenu: NSObject {
 }
 
 struct QuotaResetLabel: View {
-    static let font = Font.system(size: 11, weight: .medium, design: .monospaced)
-
     let resetAt: Date?
     var now: Date = .now
     var calendar: Calendar = .autoupdatingCurrent
@@ -954,7 +957,7 @@ struct QuotaResetLabel: View {
                 }
             }
         }
-        .font(Self.font)
+        .font(FleetRowMetrics.quotaFont)
         .lineLimit(1)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
@@ -980,6 +983,8 @@ struct LimitWindowLine: View {
     var isActive = true
     var showsLabel = true
     @State private var valueHovered = false
+    private var grouped: Bool { window.quotaGroup != nil }
+    private var menuLabel: String { grouped ? AntigravityUsage.compactMenuLabel(window.label) : window.label }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -987,22 +992,26 @@ struct LimitWindowLine: View {
             labelText
                 .foregroundColor(windowColor)
                 .lineLimit(1)
-                .frame(width: 66, alignment: .leading)
+                .minimumScaleFactor(grouped ? 0.85 : 1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: FleetRowMetrics.quotaLabelWidth, alignment: .leading)
+                .help(grouped ? menuLabel : "")
 
             // Hovering swaps the percentage for the estimated tokens left in place, like the reset
             // countdown: the estimate is an overlay, so the columns never move.
             let estimate = blockingWindow == nil ? window.estimatedTokensLeft.map(estimatedTokensText) : nil
             let showsEstimate = valueHovered && estimate != nil
             Text(windowValueText)
-                .font(limitWindowFont)
+                .font(FleetRowMetrics.quotaFont)
                 .foregroundColor(windowColor)
                 .lineLimit(1)
+                .fixedSize()
                 .opacity(showsEstimate ? 0 : 1)
-                .frame(width: 46, alignment: .trailing)
+                .frame(width: FleetRowMetrics.quotaValueWidth, alignment: .trailing)
                 .overlay(alignment: .trailing) {
                     if showsEstimate, let estimate {
                         Text(estimate)
-                            .font(limitWindowFont)
+                            .font(FleetRowMetrics.quotaFont)
                             .foregroundColor(windowColor)
                             .fixedSize()
                     }
@@ -1023,41 +1032,21 @@ struct LimitWindowLine: View {
     /// A qualifier such as "(Fable)" stays smaller than the period it narrows.
     private var labelText: Text {
         guard showsLabel else { return Text("") }
-        guard let split = window.label.range(of: " (") else { return Text(window.label).font(limitWindowFont) }
-        return Text(window.label[..<split.lowerBound]).font(limitWindowFont)
-            + Text(window.label[split.lowerBound...]).font(.system(size: 9, weight: .medium, design: .monospaced))
-    }
-
-    private var limitWindowFont: Font {
-        QuotaResetLabel.font
+        let label = menuLabel
+        guard let split = label.range(of: " (") else { return Text(label).font(FleetRowMetrics.quotaFont) }
+        return Text(label[..<split.lowerBound]).font(FleetRowMetrics.quotaFont)
+            + Text(label[split.lowerBound...]).font(.system(size: 9, weight: .medium, design: .monospaced))
     }
 
     private var blockingWindow: ProviderLimitWindow? {
-        guard let windowDuration = window.durationSeconds else {
-            return nil
-        }
-
-        return status.limitWindows
-            .filter { candidate in
-                guard candidate.id != window.id,
-                      candidate.remainingPercent <= 0,
-                      let candidateDuration = candidate.durationSeconds else {
-                    return false
-                }
-                return candidateDuration > windowDuration
-            }
-            .min {
-                let lhs = $0.durationSeconds ?? .greatestFiniteMagnitude
-                let rhs = $1.durationSeconds ?? .greatestFiniteMagnitude
-                return lhs < rhs
-            }
+        status.blockingWindow(for: window)
     }
 
     private var windowValueText: String {
         if blockingWindow != nil {
             return "-"
         }
-        return quotaPercent(window.remainingPercent)
+        return formattedNumber(window.remainingPercent.rounded(.toNearestOrAwayFromZero), fractionDigits: 0) + "%"
     }
 
     private var resetColor: Color {
@@ -1133,7 +1122,7 @@ struct LegendSection: View {
             GridRow {
                 title("Keys")
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 9) { legendKey("⌘R", "refresh"); legendKey("⌘S", "statistics"); legendKey("⌘,", "settings") }
+                    HStack(spacing: 9) { legendKey("⌘R", "refresh"); legendKey("⌘,", "settings") }
                     HStack(spacing: 9) { legendKey("← →", "tabs"); legendKey("Click", "jump to agent"); legendKey("Esc", "close") }
                 }
             }

@@ -10,16 +10,12 @@ struct CodexMonitoringProfile: Codable, Identifiable, Equatable {
 
 struct CodexMonitoringResult {
     let status: ProviderStatus
-    let usage: CodexAccountUsage?
-    let usageError: String?
-    var usageIdentity: CodexCredentialSwitch.Identity? = nil
-
 }
 
 /// Independent, monitor-only logins. Never imports or overwrites the native home.
 @MainActor
 final class CodexMonitoringStore: ObservableObject {
-    static let shared = CodexMonitoringStore(tracksAccountSignOuts: true)
+    static let shared = CodexMonitoringStore(tracksAccountSignOuts: true, syncsShellEnvironment: true)
     private static let minimumQuotaInterval: TimeInterval = 5 * 60
     @Published private(set) var profiles: [CodexMonitoringProfile]
     @Published private(set) var results: [String: CodexMonitoringResult] = [:]
@@ -38,36 +34,39 @@ final class CodexMonitoringStore: ObservableObject {
     private let root: URL
     private let loginAccounts: AccountStore?
     private let tracksAccountSignOuts: Bool
+    private let home: URL
+    private let syncsShellEnvironment: Bool
+    private var standard: URL { home.appendingPathComponent(".codex") }
     private var operation: CodexAuthenticationOperation?
     private var timer: Timer?
     private var quotaInterval = CodexMonitoringStore.minimumQuotaInterval
     private var refreshTask: Task<Void, Never>?
     private var lastRefresh: Date?
-    private var lastReportRefresh: Date?
-    private var fetchingReports = false
-    private var reportRefreshPending = false
     private var pendingManualRequestID: UUID?
     private var isManualRefresh = false
     private var sharedSnapshots: [String: CodexSharedLimitSnapshot]
-    private let measure: (URL, Bool, UUID?) async -> CodexMonitoringResult
+    private let measure: (URL, UUID?) async -> CodexMonitoringResult
     private let authenticate: @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void
 
     init(defaults: UserDefaults = .standard, root: URL? = nil, loginAccounts: AccountStore? = nil,
-         tracksAccountSignOuts: Bool = false,
-         measure: ((URL, Bool) async -> CodexMonitoringResult)? = nil,
+         tracksAccountSignOuts: Bool = false, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         syncsShellEnvironment: Bool = false,
+         measure: ((URL) async -> CodexMonitoringResult)? = nil,
          authenticate: @escaping @Sendable (CodexAuthenticationOperation, CodexAuthenticationOperation.Action, URL) throws -> Void = {
              try $0.run($1, timeout: $1 == .login ? 600 : 30, profileDirectory: $2)
          }) {
         self.defaults = defaults
         self.loginAccounts = loginAccounts
         self.tracksAccountSignOuts = tracksAccountSignOuts
+        self.home = home
+        self.syncsShellEnvironment = syncsShellEnvironment
         sharedSnapshots = defaults.data(forKey: "codex.sharedLimitSnapshots")
             .flatMap { try? JSONDecoder().decode([String: CodexSharedLimitSnapshot].self, from: $0) } ?? [:]
         self.root = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("AI Fleet/CodexProfiles", isDirectory: true)).standardizedFileURL
         self.authenticate = authenticate
         if let measure {
-            self.measure = { directory, includeReports, _ in await measure(directory, includeReports) }
+            self.measure = { directory, _ in await measure(directory) }
         } else {
             self.measure = Self.measureProfile
         }
@@ -81,7 +80,7 @@ final class CodexMonitoringStore: ObservableObject {
             !ShellLaunchEnvironment.isHookLoaded(home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
-    private static func measureProfile(_ directory: URL, includeReports: Bool, manualRequestID: UUID?) async -> CodexMonitoringResult {
+    private static func measureProfile(_ directory: URL, manualRequestID: UUID?) async -> CodexMonitoringResult {
         let auth = directory.appendingPathComponent("auth.json")
         let identity = try? CodexCredentialSwitch.identity(at: auth)
         let connection = ProviderConnection(id: directory.lastPathComponent, providerID: "codex", configDirectory: directory.path)
@@ -96,21 +95,7 @@ final class CodexMonitoringStore: ObservableObject {
                 status = await StatusService.shared.checkCodex(connection: connection, manualRequestID: manualRequestID)
             }
         }
-        guard includeReports, !Task.isCancelled else {
-            return CodexMonitoringResult(status: status, usage: nil, usageError: nil)
-        }
-        let identityError = "Profile identity changed or is unavailable; refresh again."
-        guard let identity, (try? CodexCredentialSwitch.identity(at: auth)) == identity else {
-            return CodexMonitoringResult(status: status, usage: nil, usageError: identityError)
-        }
-        let usage = await Task.detached(priority: .utility) {
-            try? CodexAccountUsageReader(profileDirectory: directory).read()
-        }.value
-        let sameIdentity = identity == (try? CodexCredentialSwitch.identity(at: auth))
-        return CodexMonitoringResult(status: status, usage: sameIdentity ? usage : nil,
-            usageError: !sameIdentity ? identityError
-                : usage == nil ? "Account tokens unavailable; quota is shown independently." : nil,
-            usageIdentity: sameIdentity && usage != nil ? identity : nil)
+        return CodexMonitoringResult(status: status)
     }
 
     func directory(for profile: CodexMonitoringProfile) throws -> URL {
@@ -229,9 +214,15 @@ final class CodexMonitoringStore: ObservableObject {
     private func launchTarget(for account: FleetAccount, home: URL) throws -> (selection: CodexLaunchSelection, directory: URL) {
         let profile = profile(for: account)
         let standard = home.appendingPathComponent(".codex")
-        let standardIdentity = activeAccountID == account.id
-            ? try? CodexCredentialSwitch.identity(at: standard.appendingPathComponent("auth.json")) : nil
-        let usesStandard = profile == nil || standardIdentity?.email.caseInsensitiveCompare(account.email) == .orderedSame
+        var usesStandard = true
+        if let profile {
+            // Decided by what the standard home holds, never by remembered state: its saved
+            // copy has a spent refresh token, and using it signs the standard login out.
+            let current = CodexTerminalLaunch.login(in: standard)
+            if current == .unreadable { throw CodexTerminalLaunch.Failure.standardLoginUnreadable }
+            let saved = try? CodexCredentialSwitch.identity(at: self.directory(for: profile).appendingPathComponent("auth.json"))
+            usesStandard = current.holds(email: account.email, accountID: saved?.accountID)
+        }
         let directory = if let profile, !usesStandard { try self.directory(for: profile) } else { standard }
         let identity = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
         guard identity.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw SwitchRecoveryError.identity }
@@ -334,20 +325,29 @@ final class CodexMonitoringStore: ObservableObject {
         }
     }
 
+    /// The standard home owns token refresh whenever it holds this profile's identity, whatever
+    /// Fleet remembered: Codex refresh tokens are single-use, so spending the saved copy's
+    /// token would sign the standard login out. The saved copy is then only checkpointed.
     private func measurementDirectory(for profile: CodexMonitoringProfile) throws -> URL {
         let saved = try directory(for: profile)
-        let shared = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-        if let activeAccountID, profile.accountID == activeAccountID {
-            // Only the shared home owns token refresh while this account is active.
-            guard let current = try? CodexCredentialSwitch.identity(at: shared.appendingPathComponent("auth.json")),
-                  let old = try? CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json")), current == old else {
+        switch CodexTerminalLaunch.login(in: standard) {
+        case .unreadable:
+            // Codex may be rewriting its login; never fall back to the saved copy meanwhile.
+            throw CodexMeasurementDeferred()
+        case .holds(let current)
+            where (try? CodexCredentialSwitch.identity(at: saved.appendingPathComponent("auth.json"))) == current:
+            if let accountID = profile.accountID, activeAccountID != accountID {
+                activeAccountID = accountID
+                defaults.set(accountID, forKey: "codex.activeAccountID")
+            }
+            return standard
+        default:
+            if let activeAccountID, profile.accountID == activeAccountID {
                 self.activeAccountID = nil
                 defaults.removeObject(forKey: "codex.activeAccountID")
-                return saved
             }
-            return shared
+            return saved
         }
-        return saved
     }
 
     func status(for account: FleetAccount, global: ProviderStatus, accounts: [FleetAccount]) -> ProviderStatus {
@@ -374,13 +374,6 @@ final class CodexMonitoringStore: ObservableObject {
                 account: status.account, authentication: .unknown, quotaState: .unavailable)
         }
         return status
-    }
-
-    func usage(for account: FleetAccount, global: ProviderStatus, accounts: [FleetAccount]) -> CodexAccountUsage? {
-        guard status(for: account, global: global, accounts: accounts).authentication == .signedIn else { return nil }
-        if let profile = profile(for: account) { return results[profile.id]?.usage }
-        // The old shared statistics cache has no account identity. Never assign it to a badge.
-        return nil
     }
 
     func remove(_ profile: CodexMonitoringProfile) {
@@ -427,7 +420,6 @@ final class CodexMonitoringStore: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
-        reportRefreshPending = false
         pendingManualRequestID = nil
         operation?.cancel()
         refreshTask?.cancel()
@@ -541,20 +533,7 @@ final class CodexMonitoringStore: ObservableObject {
         await refreshTask?.value
     }
 
-    func refreshReports(force: Bool = false) {
-        guard force || lastReportRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
-        if refreshing && !fetchingReports {
-            reportRefreshPending = true
-            return
-        }
-        refresh(force: true, includeReports: true, manualRequestID: nil)
-    }
-
     func refresh(force: Bool = false, manualRequestID: UUID? = nil) {
-        refresh(force: force, includeReports: false, manualRequestID: manualRequestID)
-    }
-
-    private func refresh(force: Bool, includeReports: Bool, manualRequestID: UUID?) {
         guard !SwitchCoordinator.shared.active.contains("codex") else { return }
         if refreshing {
             if let manualRequestID, !isManualRefresh { pendingManualRequestID = manualRequestID }
@@ -564,7 +543,6 @@ final class CodexMonitoringStore: ObservableObject {
               force || lastRefresh.map({ Date().timeIntervalSince($0) >= quotaInterval }) ?? true else { return }
         refreshing = true
         isManualRefresh = manualRequestID != nil
-        fetchingReports = includeReports
         let profiles = self.profiles
         let polledAt = Date()
         refreshTask = Task {
@@ -575,19 +553,14 @@ final class CodexMonitoringStore: ObservableObject {
                     let completedAt = Date()
                     self.lastRefresh = completedAt
                     self.timer?.fireDate = completedAt.addingTimeInterval(self.quotaInterval)
-                    if includeReports { self.lastReportRefresh = completedAt }
                 }
                 self.refreshing = false
                 self.isManualRefresh = false
-                self.fetchingReports = false
                 self.refreshTask = nil
                 let pending = self.pendingManualRequestID
                 self.pendingManualRequestID = nil
                 if !Task.isCancelled, let pending {
                     self.refresh(force: true, manualRequestID: pending)
-                } else if self.reportRefreshPending && !Task.isCancelled {
-                    self.reportRefreshPending = false
-                    self.refreshReports(force: true)
                 }
             }
             for profile in profiles {
@@ -597,26 +570,25 @@ final class CodexMonitoringStore: ObservableObject {
                     // An unconnected profile must not launch app-server or create credentials.
                     guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("auth.json").path) else {
                         let status = LocalProviderAuth.signedOut.status(for: ProviderCatalog.codex)
-                        self.results[profile.id] = CodexMonitoringResult(status: status, usage: nil, usageError: nil)
+                        self.results[profile.id] = CodexMonitoringResult(status: status)
                         self.observeAccountLogin(status, profile: profile, directory: directory, polledAt: polledAt)
                         continue
                     }
                     if byHome[directory] == nil { homes.append(directory) }
                     byHome[directory, default: []].append(profile)
+                } catch is CodexMeasurementDeferred {
+                    continue
                 } catch {
                     self.recordMeasurementError(error, profile: profile)
                 }
             }
-            await QuotaRefreshBatch.run(homes, measure: { await self.measure($0, includeReports, manualRequestID) }) { directory, result in
+            if self.syncsShellEnvironment, (try? CodexTerminalLaunch.readSelection(home: self.home)) != nil {
+                // New terminals follow the account the standard home holds now.
+                try? ShellLaunchEnvironment.write(home: self.home)
+            }
+            await QuotaRefreshBatch.run(homes, measure: { await self.measure($0, manualRequestID) }) { directory, result in
                 for profile in byHome[directory] ?? [] {
-                    if !includeReports, result.usage == nil, let previous = self.results[profile.id],
-                       let identity = previous.usageIdentity,
-                       (try? CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))) == identity {
-                        self.results[profile.id] = CodexMonitoringResult(status: result.status, usage: previous.usage,
-                            usageError: previous.usageError, usageIdentity: identity)
-                    } else {
-                        self.results[profile.id] = result
-                    }
+                    self.results[profile.id] = result
                     self.observeAccountLogin(result.status, profile: profile, directory: directory, polledAt: polledAt)
                     guard let active = self.activeAccountID, profile.accountID == active else { continue }
                     do {
@@ -650,21 +622,5 @@ final class CodexMonitoringStore: ObservableObject {
     }
 }
 
-func codexMonitoringTokens(_ usage: CodexAccountUsage?, start: Date?, end: Date?) -> Int? {
-    guard let usage else { return nil }
-    if start == nil, end == nil { return usage.lifetimeTokens }
-    // Missing daily coverage is unknown, never a claimed zero-token period.
-    guard !usage.daily.isEmpty else { return nil }
-    // These are provider-reported date buckets, not locally timestamped session days.
-    return usage.daily.filter { (start == nil || $0.day >= start!) && (end == nil || $0.day <= end!) }
-        .reduce(0) { $0 + $1.tokens }
-}
 
-private func codexMonitoringIdentity(_ directory: URL) -> String? {
-    guard let data = try? Data(contentsOf: directory.appendingPathComponent("auth.json")),
-          let auth = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-    let tokens = auth["tokens"] as? [String: Any]
-    guard let accountID = tokens?["account_id"] as? String ?? auth["account_id"] as? String,
-          !accountID.isEmpty else { return nil }
-    return accountID
-}
+private struct CodexMeasurementDeferred: Error {}

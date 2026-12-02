@@ -20,7 +20,7 @@ enum CodexTerminalLaunch {
     ]
 
     enum Failure: LocalizedError {
-        case redirectedPath, invalidSelection, missingCLI, preparationFailed, conflictingOverride
+        case redirectedPath, invalidSelection, missingCLI, preparationFailed, conflictingOverride, standardLoginUnreadable
         var errorDescription: String? {
             switch self {
             case .redirectedPath:
@@ -33,6 +33,8 @@ enum CodexTerminalLaunch {
                 return "Could not prepare shared Codex settings. Existing files were preserved."
             case .conflictingOverride:
                 return "This command overrides account isolation. Use an explicit CODEX_HOME for custom authentication or server connections."
+            case .standardLoginUnreadable:
+                return "The terminal Codex login is being updated. Try again in a moment."
             }
         }
     }
@@ -54,6 +56,39 @@ enum CodexTerminalLaunch {
         return directory
     }
 
+    /// What the standard home's `auth.json` holds right now.
+    enum StandardLogin: Equatable {
+        case absent, unreadable
+        case holds(CodexCredentialSwitch.Identity)
+
+        func holds(email: String, accountID: String?) -> Bool {
+            guard case .holds(let identity) = self else { return false }
+            return identity.email.caseInsensitiveCompare(email) == .orderedSame &&
+                (accountID == nil || identity.accountID == accountID)
+        }
+    }
+
+    /// A file that does not parse (Codex may be rewriting it) is unreadable, not absent.
+    static func login(in directory: URL) -> StandardLogin {
+        let url = directory.appendingPathComponent("auth.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return .absent }
+        do { return .holds(try CodexCredentialSwitch.identity(at: url)) }
+        catch CodexCredentialSwitch.Failure.missingLogin { return .absent }
+        catch { return .unreadable }
+    }
+
+    /// The credential home a selection runs from. Codex refresh tokens are single-use, so while
+    /// the standard home holds the selected identity, the saved copy is stale: spending it
+    /// signs the standard login out. An unreadable standard login fails closed.
+    static func credentialDirectory(_ selection: CodexLaunchSelection, home: URL) throws -> URL {
+        let standard = home.appendingPathComponent(".codex")
+        if selection.usesStandardHome { return standard }
+        let current = login(in: standard)
+        if current == .unreadable { throw Failure.standardLoginUnreadable }
+        if current.holds(email: selection.email, accountID: selection.workspaceID) { return standard }
+        return try profileDirectory(selection, home: home)
+    }
+
     static func readSelection(home: URL) throws -> CodexLaunchSelection? {
         let url = selectionURL(home: home)
         try checkPath(url)
@@ -68,8 +103,8 @@ enum CodexTerminalLaunch {
     static func choose(_ selection: CodexLaunchSelection, home: URL,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws {
         guard nativeExecutable(environment: environment) != nil else { throw Failure.missingCLI }
-        let saved = try profileDirectory(selection, home: home)
-        let directory = selection.usesStandardHome ? home.appendingPathComponent(".codex") : saved
+        _ = try profileDirectory(selection, home: home)
+        let directory = try credentialDirectory(selection, home: home)
         try validateIdentity(selection, directory: directory)
         if directory != home.appendingPathComponent(".codex") {
             try prepareSharedState(directory: directory, home: home)
@@ -225,7 +260,7 @@ enum CodexTerminalLaunch {
             return Plan(executable: native, arguments: arguments, environment: environment,
                         selection: nil, directory: standard, routed: false)
         }
-        let directory = selection.usesStandardHome ? standard : try profileDirectory(selection, home: home)
+        let directory = try credentialDirectory(selection, home: home)
         try validateIdentity(selection, directory: directory)
         // Explicit CLI overrides must not escape file-backed, account-scoped authentication.
         for argument in arguments {
@@ -305,7 +340,7 @@ enum CodexTerminalLaunch {
                 let loginStatus = command == "login" && arguments.last == "status"
                 if command == "logout" || (command == "login" && !loginStatus) {
                     try CodexCredentialSwitch.checkLegacyConsumers(plan.directory)
-                    if plan.selection?.usesStandardHome == true {
+                    if plan.directory == home.appendingPathComponent(".codex") {
                         let pids = try CodexProcessInventory().runningPIDs()
                         guard pids.isEmpty else { throw CodexAuthenticationError.activeProcesses(pids) }
                     }

@@ -4,24 +4,129 @@ import XCTest
 @testable import AIFleet
 
 final class MenuLayoutTests: XCTestCase {
-    func testQuotaPopupKeepsItsArrowAtTheFirstRowWhenClamped() throws {
-        let screen = CGRect(x: 0, y: 0, width: 1512, height: 949)
-        let firstRow = CGRect(x: 1160, y: 920, width: 23, height: 20)
-        let placement = try XCTUnwrap(QuotaPopoverPlacement(anchor: firstRow, screen: screen, contentHeight: 590))
-        XCTAssertTrue(screen.contains(placement.frame))
-        XCTAssertTrue(placement.arrowOnRight)
-        XCTAssertLessThan(placement.frame.maxX, firstRow.minX)
-        XCTAssertEqual(placement.frame.minY + placement.tip.y, firstRow.midY)
-        XCTAssertLessThanOrEqual(placement.shoulderY + QuotaPopoverPlacement.arrowHalfHeight,
-                                 placement.body.maxY - QuotaPopoverPlacement.cornerRadius)
+    @MainActor
+    func testCodexResetCreditsFitTheHeaderAndGroupAccountMenuExpirations() throws {
+        let now = Date()
+        let first = now.addingTimeInterval(3 * QuotaPace.daySeconds)
+        let second = now.addingTimeInterval(7 * QuotaPace.daySeconds)
+        let balances: [CodexResetCredits?] = [
+            .init(availableCount: 3, expirations: [second, first, second]),
+            .init(availableCount: 3, expirations: [first]),
+            .init(availableCount: 1, expirations: [now.addingTimeInterval(3600)]),
+            .init(availableCount: 2, expirations: []),
+            .init(availableCount: 0, expirations: []), nil
+        ]
+        let connection = ProviderConnection.global("codex")
+        let rows = balances.enumerated().map { index, balance in
+            let account = FleetAccount(id: "sample-\(index)", badgeIndex: index, name: "Sample",
+                                       email: "sample@example.test", connections: [connection])
+            let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "", lastUpdated: now,
+                remainingPercent: 42, limitWindows: [
+                    .init(id: "5h", label: "5h", remainingPercent: 42, resetAt: now.addingTimeInterval(3600)),
+                    .init(id: "7d", label: "7d", remainingPercent: 67, resetAt: second)
+                ], codexResetCredits: balance)
+            let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+            return ProviderLimitRow(entry: entry, mark: index == 0 ? "→" : "", openSettings: {})
+        }
+        let titles = rows[0].accountActions().makeMenu().items.map(\.title)
+        XCTAssertEqual(titles.filter { $0.contains("reset") }, [
+            "1 reset expires \(first.formatted(date: .abbreviated, time: .shortened))",
+            "2 resets expire \(second.formatted(date: .abbreviated, time: .shortened))"
+        ])
+        let width = FleetMenuLayout.width - 36
+        let baseline = try XCTUnwrap(ImageRenderer(content: rows[5].frame(width: width)).nsImage).size
+        for row in rows {
+            XCTAssertEqual(try XCTUnwrap(ImageRenderer(content: row.frame(width: width)).nsImage).size, baseline)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let content = VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows.indices, id: \.self) { rows[$0] }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width)
+            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertEqual(image.width, Int(FleetMenuLayout.width * renderer.scale))
+            if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
+                let file = scheme == .light ? "codex-resets-light.png" : "codex-resets-dark.png"
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: directory).appendingPathComponent(file))
+            }
+        }
+    }
 
-        let moved = firstRow.offsetBy(dx: -1080, dy: -430)
-        let opposite = try XCTUnwrap(QuotaPopoverPlacement(anchor: moved, screen: screen, contentHeight: 240))
-        XCTAssertTrue(screen.contains(opposite.frame))
-        XCTAssertFalse(opposite.arrowOnRight)
-        XCTAssertGreaterThan(opposite.frame.minX, moved.maxX)
-        XCTAssertEqual(opposite.frame.minY + opposite.tip.y, moved.midY)
-        XCTAssertEqual(opposite.shoulderY, opposite.tip.y)
+    @MainActor
+    func testProviderQuotaRowsFitOnOneLineAtMenuWidth() throws {
+        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini Models", 64.15),
+                       ("g7", "7d (Gemini)", "Gemini Models", 89.29),
+                       ("c5", "5h (Opus, Sonnet)", "Claude and GPT models", 0.0),
+                       ("c7", "7d (Opus, Sonnet)", "Claude and GPT models", 50.0)].map { id, label, group, percent in
+            ProviderLimitWindow(id: id, label: label, remainingPercent: percent,
+                                resetAt: Date(timeIntervalSinceNow: 3600), quotaGroup: group)
+        }
+        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "", lastUpdated: Date(),
+                                    remainingPercent: 0, limitWindows: windows)
+        func lineHeight(_ window: ProviderLimitWindow) throws -> CGFloat {
+            let line = LimitWindowLine(window: window, status: status)
+                .frame(width: FleetMenuLayout.width - 36 - FleetRowMetrics.detailIndent)
+            return try XCTUnwrap(ImageRenderer(content: line).nsImage).size.height
+        }
+        let long = ProviderLimitWindow(id: "extra", label: "5h (Opus, Sonnet, GPT, additional family)",
+                                       remainingPercent: 62, resetAt: nil, quotaGroup: "Shared")
+        let singleLine = try lineHeight(windows[1])
+        for window in windows + [long] {
+            XCTAssertEqual(try lineHeight(window), singleLine, window.label)
+        }
+
+        let peers = [("Claude", "7d (Fable)", 53.0), ("Codex", "7d", 100.0), ("Kimi", "1m", 8.5)].map { name, label, value in
+            let window = ProviderLimitWindow(id: "quota", label: label, remainingPercent: value, resetAt: windows[0].resetAt)
+            return ProviderStatus(id: name.lowercased(), name: name, state: .ok, detail: "", lastUpdated: Date(),
+                                  remainingPercent: value, limitWindows: [window])
+        }
+        let entries = ([status] + peers).map { status in
+            let connection = ProviderConnection.global(status.providerID)
+            let account = FleetAccount(id: "sample", badgeIndex: 0, name: "Sample", email: "", connections: [connection])
+            return MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+        }
+        let rows = VStack(alignment: .leading, spacing: 10) {
+            ForEach(entries) { ProviderLimitRow(entry: $0, mark: "→", openSettings: {}) }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        let renderer = ImageRenderer(content: rows)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, Int(FleetMenuLayout.width * renderer.scale))
+        if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: directory).appendingPathComponent("provider-quota-columns.png"))
+        }
+    }
+
+    @MainActor
+    func testProvidersRenderTheSameQuotaColumnsAndRoundOnlyTheDisplayedValue() throws {
+        func renderedLine(_ provider: String, _ percent: Double, label: String = "5h", group: String? = nil) throws -> Data {
+            let window = ProviderLimitWindow(id: "g5", label: label, remainingPercent: percent,
+                                            resetAt: nil, quotaGroup: group)
+            let status = ProviderStatus(id: provider, name: provider, state: .ok, detail: "",
+                                        lastUpdated: nil, remainingPercent: percent, limitWindows: [window])
+            let line = LimitWindowLine(window: window, status: status)
+                .frame(width: FleetMenuLayout.width - 36 - FleetRowMetrics.detailIndent)
+            let renderer = ImageRenderer(content: line)
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.cgImage?.dataProvider?.data) as Data
+        }
+        let standard = try renderedLine("claude", 64)
+        for cached in ["5h", "5h (Gemini)", "5h (Gemini, Orchestrator)"] {
+            XCTAssertEqual(try renderedLine("antigravity", 64.15, label: cached, group: "Gemini Models"), standard, cached)
+        }
+        XCTAssertEqual(try renderedLine("antigravity", 64.15, label: "5h (Opus, Sonnet)", group: "Claude and GPT models"),
+                       try renderedLine("claude", 64, label: "5h (Claude)"))
+        for (raw, whole) in [(0.49, 0.0), (0.5, 1.0), (64.49, 64.0), (64.5, 65.0), (99.5, 100.0)] {
+            XCTAssertEqual(try renderedLine("codex", raw), try renderedLine("kimi", whole), "\(raw)")
+        }
+        XCTAssertNotEqual(standard, try renderedLine("claude", 65))
     }
 
     func testMenuPanelHangsBelowStatusItemAndStaysOnScreen() {
@@ -46,7 +151,7 @@ final class MenuLayoutTests: XCTestCase {
         let screen = FleetMenuScreen()
         let service = StatusService(session: URLSession(configuration: .ephemeral))
         let host = NSHostingController(rootView: FleetMenuRoot(screen: screen, agents: AgentSessionsService(), service: service,
-            openSettings: {}, openStatistics: {}, openLogs: {}))
+            openSettings: {}, openLogs: {}))
         host.sizingOptions = [.preferredContentSize]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 354, height: 400),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -149,7 +254,7 @@ final class MenuLayoutTests: XCTestCase {
             anchor.appearance = NSAppearance(named: appearance)
             let service = StatusService(session: URLSession(configuration: .ephemeral))
             let host = NSHostingController(rootView:
-                AIFleetMenuView(openSettings: {}, openStatistics: {}, openLogs: {}, screen: FleetMenuScreen(), agents: AgentSessionsService())
+                AIFleetMenuView(openSettings: {}, openLogs: {}, screen: FleetMenuScreen(), agents: AgentSessionsService())
                     .environmentObject(service).environmentObject(AppSettings.shared)
                     .environment(\.colorScheme, appearance == .darkAqua ? .dark : .light))
             host.sizingOptions = [.preferredContentSize]

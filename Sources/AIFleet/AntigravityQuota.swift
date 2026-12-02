@@ -8,6 +8,7 @@ struct AntigravityLoginSnapshot: Equatable {
     var accessToken: String? = nil
     var email: String? = nil
     var expired = false
+    var credentialKey: String? = nil
 
     static func read(now: Date = Date()) -> Self {
         guard let result = LocalCommandReader.read(
@@ -41,8 +42,10 @@ struct AntigravityLoginSnapshot: Equatable {
         let expired = record.token?.expiry.flatMap(date).map { $0 <= now } ?? false
         // Only the CLI renews the hourly access token. A refresh token alone proves no access.
         let auth: LocalProviderAuth = !access.isEmpty && !expired ? .signedIn : (!refresh.isEmpty ? .unknown : .signedOut)
+        let credential = access.isEmpty ? refresh : access
+        let key = credential.isEmpty ? nil : SHA256.hash(data: Data(credential.utf8)).map { String(format: "%02x", $0) }.joined()
         return Self(auth: auth, accessToken: access.isEmpty || expired ? nil : access,
-                    email: record.id_token_email, expired: expired)
+                    email: record.id_token_email, expired: expired, credentialKey: key)
     }
 
     /// Go writes the expiry with nanoseconds and a zone offset; the fraction is dropped.
@@ -64,25 +67,46 @@ enum AntigravityQuota {
                        quotaState: auth == .signedIn ? .unavailable : .unknown, quotaFailure: reason)
     }
 
-    static func check(manualRequestID: UUID? = nil,
+    static func check(manualRequestID: UUID? = nil, poller: QuotaRequestPoller = .antigravity,
+                      session: URLSession = liveSession,
+                      usage: @escaping @Sendable () -> AntigravityUsage.Reading = { AntigravityUsage.read() },
                       read: @escaping @Sendable () -> AntigravityLoginSnapshot = { .read() }) async -> ProviderStatus {
-        let snapshot = await Task.detached(priority: .utility) { read() }.value
-        let account = ProviderAccountIdentity(email: snapshot.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
-        switch snapshot.auth {
-        case .signedOut: return status("Sign in required", auth: .signInRequired, account: account)
-        case .unknown:
-            return status(snapshot.expired ? "Open agy to renew sign-in" : "Auth status unknown", account: account,
-                          reason: snapshot.expired ? .credentialsExpired : .identityUnverified)
-        case .signedIn: break // Locally usable credential; server identity still needs verification.
+        let initial = await Task.detached(priority: .utility) { read() }.value
+        guard let key = initial.credentialKey, initial.auth == .signedIn || initial.auth == .unknown && initial.expired else {
+            return loginStatus(initial)
         }
-        guard let token = snapshot.accessToken else { return status("Sign in required", account: account) }
-        let key = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
-        return await QuotaRequestPoller.antigravity.status(key: key, manualRequestID: manualRequestID) {
-            await fetch(token: token, cachedEmail: snapshot.email)
+        return await poller.status(key: key, manualRequestID: manualRequestID) {
+            let reading = await Task.detached(priority: .utility) { usage() }.value
+            // /usage reads the global login and can renew it. Bind its output only if the
+            // credential stayed the same or rotated for the same, subsequently verified email.
+            let current: AntigravityLoginSnapshot
+            if case .legacy = reading { current = initial }
+            else { current = await Task.detached(priority: .utility) { read() }.value }
+            guard let token = current.accessToken else {
+                if case .failed(.rateLimited) = reading { return .init(status: loginStatus(current), rateLimited: true) }
+                return .init(status: loginStatus(current))
+            }
+            if current.credentialKey != key {
+                guard let before = initial.email, let after = current.email, !before.isEmpty,
+                      before.caseInsensitiveCompare(after) == .orderedSame else {
+                    return .init(status: status("Login changed · refresh", reason: .identityUnverified))
+                }
+            }
+            return await fetch(token: token, cachedEmail: current.email, session: session, usage: reading)
         }
     }
 
-    static func fetch(token: String, cachedEmail: String? = nil, session: URLSession = liveSession) async -> GeminiQuota.Result {
+    private static func loginStatus(_ snapshot: AntigravityLoginSnapshot) -> ProviderStatus {
+        let account = ProviderAccountIdentity(email: snapshot.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
+        if snapshot.auth == .signedOut {
+            return status("Sign in required", auth: .signInRequired, account: account)
+        }
+        return status(snapshot.expired ? "Open agy to renew sign-in" : "Auth status unknown", account: account,
+                      reason: snapshot.expired ? .credentialsExpired : .identityUnverified)
+    }
+
+    static func fetch(token: String, cachedEmail: String? = nil, session: URLSession = liveSession,
+                      usage: AntigravityUsage.Reading = .legacy) async -> GeminiQuota.Result {
         typealias Result = GeminiQuota.Result
         var identity = cachedEmail.map {
             ProviderAccountIdentity(email: $0, organizationID: nil, organizationName: nil, subscriptionType: nil)
@@ -97,6 +121,22 @@ enum AntigravityQuota {
             }
             identityConfirmed = true
             identity = ProviderAccountIdentity(email: email, organizationID: nil, organizationName: nil, subscriptionType: nil)
+            if case .report = usage, let cachedEmail, !cachedEmail.isEmpty,
+               cachedEmail.caseInsensitiveCompare(email) != .orderedSame {
+                return Result(status: status("Quota account could not be verified", reason: .identityUnverified))
+            }
+            if case .failed(let reason) = usage {
+                switch reason {
+                case .rateLimited:
+                    return Result(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: reason), rateLimited: true)
+                case .signInRequired:
+                    return Result(status: status("Sign in required", auth: .signInRequired, account: identity, reason: reason))
+                case .accessDenied:
+                    return Result(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: reason))
+                default:
+                    return Result(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity, reason: reason))
+                }
+            }
             // Plan and project are labels here. The model list is requested even without them.
             var project: String?
             do {
@@ -108,7 +148,15 @@ enum AntigravityQuota {
                     ?? (load["cloudaicompanionProject"] as? [String: Any])?["id"] as? String
                 identity = ProviderAccountIdentity(email: email, organizationID: project, organizationName: nil,
                                                    subscriptionType: tier?["name"] as? String ?? tier?["id"] as? String)
-            } catch let failure as GeminiQuota.RequestFailure where failure.code != 401 && failure.code != 429 {}
+            } catch {
+                // The native report already carries the quotas. Plan metadata is optional.
+                if case .legacy = usage {
+                    guard let failure = error as? GeminiQuota.RequestFailure, failure.code != 401, failure.code != 429 else { throw error }
+                }
+            }
+            if case .report(let data) = usage {
+                return Result(status: measured(try AntigravityUsage.windows(from: data), account: identity, now: Date()))
+            }
             let models = try await GeminiQuota.request(url: URL(string: endpoint + "fetchAvailableModels")!, token: token,
                                                        body: project.map { ["project": $0] } ?? [:], session: session)
             return Result(status: try decode(JSONSerialization.data(withJSONObject: models), account: identity))
@@ -160,6 +208,10 @@ enum AntigravityQuota {
             }
             return [ProviderLimitWindow(id: first.id, label: family, remainingPercent: first.remainingPercent, resetAt: first.resetAt)]
         }.sorted { ($0.label, $0.id) < ($1.label, $1.id) }
+        return measured(windows, account: account, now: now)
+    }
+
+    private static func measured(_ windows: [ProviderLimitWindow], account: ProviderAccountIdentity?, now: Date) -> ProviderStatus {
         guard let lowest = windows.min(by: { $0.remainingPercent < $1.remainingPercent }) else {
             return status("Signed in · no quota data", auth: .signedIn, account: account)
         }

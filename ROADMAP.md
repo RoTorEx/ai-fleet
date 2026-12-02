@@ -17,8 +17,7 @@ Open the menu to check available accounts. Choose **Needs you** to find a waitin
 | Status | Step | Result or next check |
 | --- | --- | --- |
 | Planned | Make process recovery reliable | Retain the native action menu through selection, then test Stop, Cancel, and the Force Quit confirmation on a disposable process. [Process actions](Sources/AIFleet/UI/CodexProcessesView.swift) |
-| Planned | Explain each Statistics scope | Place period controls with the reports they affect and label account quota and the fixed 72-hour local token view. Exercise an account change with the same provider and model selected. [Statistics](Sources/AIFleet/UI/StatisticsView.swift) · [Quota history](Sources/AIFleet/UI/QuotaHistoryView.swift) |
 | Planned | Put the next action next to provider status | Open status details by pointer or keyboard. Give each actionable state one destination for setup, sign-in, retry, or scoped Logs. Use one connection action policy for Providers and Accounts. [Provider menu](Sources/AIFleet/UI/AIFleetMenuView.swift) · [Accounts](Sources/AIFleet/UI/AccountsSettingsView.swift) |
 | Planned | Keep waiting sessions visible | Expand affected groups while **Needs you** is active, restore saved group state in **All**, and provide keyboard access to the request or reply preview and the exact terminal jump. [Agents](Sources/AIFleet/UI/AgentsView.swift) |
 
-The [existing acceptance queue](TASK.md#combined-user-acceptance-after-design) owns live account switching, session binding, statistics, and permissions checks. [Account statistics](TASK.md#account-statistics) owns multi-account reporting work.
+The [existing acceptance queue](TASK.md#combined-user-acceptance-after-design) owns live account switching, session binding, and permissions checks.

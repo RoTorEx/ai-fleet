@@ -3,7 +3,7 @@ import XCTest
 
 final class KimiQuotaTests: XCTestCase {
     @MainActor
-    func testMonthlyQuotaFromTheManagedAPIUsesTheVerifiedLoginForHistory() async throws {
+    func testMonthlyQuotaFromTheManagedAPIReadsBothWindows() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("credentials")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -17,41 +17,12 @@ final class KimiQuotaTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let service = StatusService(session: session)
         let connection = ProviderConnection(id: "fixture", providerID: "kimi", configDirectory: root.path)
-        let account = FleetAccount(id: "account", badgeIndex: 0, name: "Fixture", email: "fixture@example.test",
-                                   connections: [connection])
-        func target(_ status: ProviderStatus) throws -> QuotaHistoryTarget {
-            let row = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
-            return try XCTUnwrap(QuotaHistoryTarget(row: row, codex: CodexMonitoringStore.shared))
-        }
 
         let status = await service.checkKimi(connection: connection)
         XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [74.5, 19.5])
-        let first = try target(status)
-        let report = try XCTUnwrap(first.report)
-        let month = try XCTUnwrap(first.primaryQuotaWindow)
-        XCTAssertEqual(month.id, "monthly")
-        let now = try XCTUnwrap(report.fetchedAt)
-        var history = QuotaHistory()
-        history.observe([report], now: now)
-        let stored = try JSONEncoder().encode(history)
-        XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains("fixture-user"))
-        guard case .quota(let chart) = first.quotaFigure(history: history, now: now) else {
-            return XCTFail("A verified monthly quota should open a cycle chart")
-        }
-        XCTAssertEqual(chart.period, .monthly)
-        XCTAssertEqual(chart.latest?.used, 80.5)
-        XCTAssertEqual(chart.cycleRange?.upperBound, month.resetAt)
-        let drawing = QuotaHistoryDrawing(data: .quota(chart), otherLimits: status.limitWindows.filter { $0.id != month.id })
-        XCTAssertEqual(drawing.accessibilityTitle(for: .overview), "Monthly Quota (per account)")
-        let summary = drawing.headerReadout(for: .overview, colorScheme: .dark)
-        XCTAssertEqual(summary.leading.map(\.text), ["1m 80.5% used"])
-        XCTAssertEqual(summary.fiveHour?.text, "5h 25.5% used")
-
-        try Data(#"{"access_token":"fixture-two"}"#.utf8).write(to: auth)
-        let next = try target(await service.checkKimi(connection: connection))
-        let otherReport = try XCTUnwrap(next.report)
-        let otherKey = QuotaHistoryKey(report: otherReport, window: try XCTUnwrap(next.primaryQuotaWindow))
-        XCTAssertNil(history.records[otherKey], "A changed Kimi login cannot inherit measurements from the old login")
+        let month = try XCTUnwrap(status.limitWindows.first { $0.id == "monthly" })
+        XCTAssertTrue(month.isQuotaCycle)
+        XCTAssertNotNil(month.resetAt)
     }
 
     @MainActor

@@ -6,7 +6,7 @@ enum CodexAuthenticationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .busy:
-            return "Codex statistics or sign-in is still running. Wait for it to finish and retry. Your login was not changed."
+            return "A Codex login renewal or sign-in is still running. Wait for it to finish and retry. Your login was not changed."
         case .activeProcesses(let pids):
             return "Codex is still running (PIDs: \(pids.map(String.init).joined(separator: ", "))). To change this account's login, review and stop its remaining processes in Agents → Processes, then retry. Selecting a default for new launches does not require stopping anything. Reopen saved conversations with codex resume. Your login was not changed."
         case .inventoryUnavailable:
