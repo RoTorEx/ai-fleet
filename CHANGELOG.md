@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Align each Codex account's one-use reset count with the quota times. Hover to see each expiry. The account row turns yellow when a reset has less than five days left.
+
 ## [2.0.1] - 2026-12-02
 
 - Show each Codex account's available one-use resets and earliest expiry beside its name in Providers. Hover for the exact deadline or click the account name for the reported expiry dates.

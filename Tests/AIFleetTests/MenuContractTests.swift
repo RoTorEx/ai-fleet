@@ -275,21 +275,50 @@ final class MenuContractTests: XCTestCase {
         let first = try XCTUnwrap(partial.earliestExpiry)
         XCTAssertEqual(partial.expirations, [now.addingTimeInterval(2 * QuotaPace.daySeconds)])
         let text = CodexResetCreditText(partial, now: now)
-        XCTAssertEqual(text.count, "4 resets")
-        XCTAssertTrue(text.deadline?.hasPrefix("earliest known ") == true)
+        XCTAssertEqual(text.count, "4")
+        XCTAssertTrue(text.detail.contains("Reset 1 · "))
         XCTAssertTrue(text.detail.contains("3 expiries unknown"))
-        XCTAssertFalse(text.urgent)
-        XCTAssertEqual(CodexResetCreditText(partial, now: first).count, "Resets unknown")
+        XCTAssertTrue(text.urgent)
+        XCTAssertEqual(CodexResetCreditText(partial, now: first).count, "—")
+        XCTAssertFalse(CodexResetCreditText(partial, now: first).urgent)
         XCTAssertTrue(CodexResetCreditText(partial, now: first.addingTimeInterval(-3600)).urgent)
-        XCTAssertEqual(CodexResetCreditText(try balance(#"{"available_count":0}"#), now: now).count, "No resets")
+        XCTAssertEqual(CodexResetCreditText(try balance(#"{"available_count":0}"#), now: now).count, "0")
         let countOnly = CodexResetCreditText(try balance(#"{"available_count":1,"credits":"invalid"}"#), now: now)
-        XCTAssertEqual(countOnly.count, "1 reset")
-        XCTAssertNil(countOnly.deadline)
+        XCTAssertEqual(countOnly.count, "1")
+        XCTAssertTrue(countOnly.detail.contains("1 expiry unknown"))
+        XCTAssertFalse(countOnly.urgent)
+        XCTAssertEqual(CodexResetCreditText(nil, now: now).count, "—")
         XCTAssertNil(try balance(#"{"available_count":-1}"#))
         let oldPayload = #"{"rate_limit":{"primary_window":{"used_percent":55}},"rate_limit_reset_credits":"invalid"}"#
         let usage = try decoder.decode(CodexUsageResponse.self, from: Data(oldPayload.utf8))
         XCTAssertNil(usage.rateLimitResetCredits)
         XCTAssertEqual(usage.rateLimit?.primaryWindow?.usedPercent, 55)
+    }
+
+    func testResetTooltipOrdersEveryExpiryAndWarnsStrictlyInsideFiveDays() {
+        let now = Date(timeIntervalSince1970: 0)
+        let first = now.addingTimeInterval(5 * 24 * 3600)
+        let later = first.addingTimeInterval(3600)
+        let balance = CodexResetCredits(availableCount: 3, expirations: [later, first, later])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 3600)!
+        var format = Date.FormatStyle(date: .long, time: .shortened)
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        let text = CodexResetCreditText(balance, now: now, calendar: calendar)
+        XCTAssertEqual(text.count, "3")
+        XCTAssertEqual(text.detail.components(separatedBy: "\n"), [
+            "3 resets available.", "Reset 1 · \(first.formatted(format))",
+            "Reset 2 · \(later.formatted(format))", "Reset 3 · \(later.formatted(format))"
+        ])
+        XCTAssertFalse(text.urgent)
+        XCTAssertTrue(CodexResetCreditText(balance, now: now.addingTimeInterval(1)).urgent)
+        let afterFirst = CodexResetCreditText(balance, now: first, calendar: calendar)
+        XCTAssertTrue(afterFirst.urgent)
+        XCTAssertEqual(afterFirst.count, "—")
+        XCTAssertFalse(afterFirst.detail.contains("Reset 1 · "))
+        XCTAssertTrue(afterFirst.detail.contains("Reset 2 · "))
+        XCTAssertFalse(CodexResetCreditText(balance, now: later).urgent)
     }
 }
 

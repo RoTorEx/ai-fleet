@@ -14,7 +14,8 @@ final class MenuLayoutTests: XCTestCase {
             .init(availableCount: 3, expirations: [first]),
             .init(availableCount: 1, expirations: [now.addingTimeInterval(3600)]),
             .init(availableCount: 2, expirations: []),
-            .init(availableCount: 0, expirations: []), nil
+            .init(availableCount: 0, expirations: []), nil,
+            .init(availableCount: 2, expirations: [second, second])
         ]
         let connection = ProviderConnection.global("codex")
         let rows = balances.enumerated().map { index, balance in

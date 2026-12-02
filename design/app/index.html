@@ -97,8 +97,12 @@
   .provider-row .row strong { flex: 1; }
   .provider-row p { margin: 0; }
   .provider-row .icon { min-height: 25px; }
-  .reset-credits { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .quota-line { display: grid; grid-template-columns: 1fr 5em minmax(8em, auto); gap: 7px; color: var(--muted); font-size: 13px; }
+  .provider-head, .quota-line { display: grid; grid-template-columns: minmax(0, 1fr) 65px 116px; gap: 7px; align-items: baseline; }
+  .provider-head > .row { grid-column: 1 / -1; flex-wrap: nowrap; }
+  .provider-head:has(.reset-credits) > .row { grid-column: 1 / 3; }
+  .provider-head.expiring { border-radius: 4px; background: rgb(255 204 0 / 20%); }
+  .reset-credits { white-space: nowrap; font-size: 13px; }
+  .quota-line { color: var(--muted); font-size: 13px; }
   .quota-line strong { color: var(--text); text-align: right; }
   .agent-filters button { flex: 0 0 auto; padding-inline: 6px; white-space: nowrap; font-size: 13px; }
   .process-row .row { gap: 4px; }
@@ -210,7 +214,7 @@ const providers = {
   antigravity: { label: "Antigravity", models: [] }
 };
 const initialAccounts = [
-  { id: "studio", name: "Studio", badge: "α", email: "studio@example.test", codexResets: { count: 3, firstInHours: 48 }, services: { codex: "connected", kimi: "connected", glm: "setup", qwen: "signin" } },
+  { id: "studio", name: "Studio", badge: "α", email: "studio@example.test", codexResets: { count: 3, hours: [48, 144, 240] }, services: { codex: "connected", kimi: "connected", glm: "setup", qwen: "signin" } },
   { id: "personal", name: "Personal", badge: "β", email: "personal@example.test", services: { claude: "signin", grok: "signin" } },
   { id: "work", name: "Work", badge: "γ", email: "work@example.test", services: { claude: "connected", antigravity: "signin" } }
 ];
@@ -276,7 +280,6 @@ const choice = (id, object, current, test = id) =>
 const fmt = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dateTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value;
 const count = n => fmt.format(n);
 const percent = n => n.toFixed(1) + "%";
@@ -360,20 +363,22 @@ function providersView() {
     ).join("") : '<p class="muted">' + readiness + '</p>';
     const key = esc(id + "/" + account.id);
     let resets = "";
+    let resetHint = "";
+    let expiring = false;
     if (id === "codex" && status === "connected") {
       const balance = fixture === "live" ? account.codexResets : null;
-      const expiry = balance && new Date(+now + balance.firstInHours * hour);
-      resets = balance
-        ? '<span class="reset-credits muted" title="' + balance.count + ' resets available. Earliest expiration ' +
-          dateTime.format(expiry) + '">⌛︎ ' + balance.count + ' resets · first expires ' + shortDate.format(expiry) + '</span>'
-        : '<span class="reset-credits muted">Resets unknown</span>';
+      expiring = balance?.hours.some(hours => hours > 0 && hours < 5 * 24);
+      resetHint = balance ? [balance.count + " resets available.", ...balance.hours.map((hours, index) =>
+        "Reset " + (index + 1) + " · " + dateTime.format(+now + hours * hour))].join("\n") : "The available Codex reset count is unknown.";
+      resets = '<span class="reset-credits muted mono" aria-label="' + esc(resetHint) + '">⌛︎ ' + (balance?.count ?? "—") + '</span>';
     }
-    return '<article class="provider-row"><div class="row"><strong>' +
+    return '<article class="provider-row"><div class="provider-head' + (expiring ? ' expiring' : '') + '"' +
+      (resetHint ? ' title="' + esc(resetHint) + '"' : '') + '><div class="row"><strong>' +
       (data.launch[id] === account.id ? "→ " : "") + label + '</strong>' +
       btn("ⓘ", "provider-status", 'class="icon ghost" data-key="' + key + '" aria-label="' + label + ' status"') +
       (providers[id].models.length ? btn(chartIcon, "quota", 'class="icon ghost" data-key="' + key +
         '" aria-label="' + label + ' quota" ' + (id === "claude" && status === "connected" ? hook("quota-claude") : "")) : "") +
-      resets + '</div>' + limits + '</article>';
+      '</div>' + resets + '</div>' + limits + '</article>';
   }).join("") + '</div>' : empty("No visible providers", "Enable a provider in General or add one in Accounts."));
 }
 function agentsView() {
