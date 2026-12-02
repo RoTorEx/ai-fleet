@@ -9,7 +9,7 @@ trap 'rm -f "$findings"' EXIT HUP INT TERM
 
 git ls-files -co --exclude-standard | while IFS= read -r path; do
   case "$path" in
-    .env|.env.*|*/.env|*/.env.*|*.key|*.pem|*.p12|*.pfx|*.mobileprovision|auth.json|*/auth.json|credentials.json|*/credentials.json|config.json|*/config.json|.vibe/KERNEL_SOURCE)
+    .env|.env.*|*/.env|*/.env.*|*.key|*.pem|*.p12|*.pfx|*.mobileprovision|auth.json|*/auth.json|credentials.json|*/credentials.json|config.json|*/config.json|*/KERNEL_SOURCE)
       case "$path" in
         .env.example|*/.env.example) ;;
         *) printf 'sensitive filename: %s\n' "$path" >>"$findings" ;;

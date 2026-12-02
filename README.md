@@ -309,13 +309,6 @@ repository, updates `AppBundle/Info.plist` and `CHANGELOG.md`, creates a release
 commit, and adds the annotated `vMAJOR.MINOR.PATCH` tag. `make release-push`
 pushes `main` and the tag; CI builds, verifies, and attaches the release assets.
 
-## Kernel sync
-
-```bash
-make vibe-kernel-set
-make vibe-pull
-```
-
 ## Security and privacy
 
 AI Fleet reads credentials only from the local paths documented above and sends
