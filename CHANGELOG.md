@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-02
+
 - Show numbered Codex reset deadlines inside the menu, using the same material and compact time format as other menu details.
 
 ## [2.0.4] - 2026-12-02
