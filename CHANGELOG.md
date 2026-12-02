@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-02
+
 - Show Codex reset expiries as soon as the pointer enters the account header.
 
 ## [2.0.2] - 2026-12-02
