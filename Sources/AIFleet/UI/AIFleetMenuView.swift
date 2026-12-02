@@ -988,7 +988,7 @@ struct LimitWindowLine: View {
                 .foregroundColor(windowColor)
                 .lineLimit(1)
                 .opacity(showsEstimate ? 0 : 1)
-                .frame(width: grouped ? 32 : 46, alignment: .trailing)
+                .frame(width: grouped ? 50 : 46, alignment: .trailing)
                 .overlay(alignment: .trailing) {
                     if showsEstimate, let estimate {
                         Text(estimate)

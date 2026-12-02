@@ -6,8 +6,8 @@ import XCTest
 final class MenuLayoutTests: XCTestCase {
     @MainActor
     func testAntigravityModelQualifiersCanWrapInsideTheProvidersMenu() throws {
-        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini", 88.0),
-                       ("g7", "7d (Gemini, Orchestrator)", "Gemini", 97.0),
+        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini", 68.25),
+                       ("g7", "7d (Gemini, Orchestrator)", "Gemini", 89.69),
                        ("c5", "5h (Opus, Sonnet)", "Claude", 62.0),
                        ("c7", "7d (Opus, Sonnet)", "Claude", 81.0)].map { id, label, group, percent in
             ProviderLimitWindow(id: id, label: label, remainingPercent: percent,
@@ -37,6 +37,21 @@ final class MenuLayoutTests: XCTestCase {
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
                 to: URL(fileURLWithPath: directory).appendingPathComponent("antigravity-quotas.png"))
         }
+    }
+
+    @MainActor
+    func testGroupedQuotaShowsBothFractionalDigits() throws {
+        func renderedLine(_ percent: Double) throws -> Data {
+            let window = ProviderLimitWindow(id: "g5", label: "5h (Gemini, Orchestrator)",
+                                             remainingPercent: percent, resetAt: nil, quotaGroup: "Gemini")
+            let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "",
+                                        lastUpdated: nil, remainingPercent: percent, limitWindows: [window])
+            let line = LimitWindowLine(window: window, status: status).frame(width: 300)
+            let renderer = ImageRenderer(content: line)
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.cgImage?.dataProvider?.data) as Data
+        }
+        XCTAssertNotEqual(try renderedLine(68.25), try renderedLine(68.26))
     }
 
     func testMenuPanelHangsBelowStatusItemAndStaysOnScreen() {
