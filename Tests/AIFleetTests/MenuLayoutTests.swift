@@ -5,9 +5,9 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     @MainActor
-    func testAntigravityQuotaNamesStayOnOneLineInTheProvidersMenu() throws {
-        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini Models", 66.25),
-                       ("g7", "7d (Gemini)", "Gemini Models", 89.69),
+    func testProviderQuotaRowsFitOnOneLineAtMenuWidth() throws {
+        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini Models", 64.15),
+                       ("g7", "7d (Gemini)", "Gemini Models", 89.29),
                        ("c5", "5h (Opus, Sonnet)", "Claude and GPT models", 0.0),
                        ("c7", "7d (Opus, Sonnet)", "Claude and GPT models", 50.0)].map { id, label, group, percent in
             ProviderLimitWindow(id: id, label: label, remainingPercent: percent,
@@ -27,28 +27,37 @@ final class MenuLayoutTests: XCTestCase {
             XCTAssertEqual(try lineHeight(window), singleLine, window.label)
         }
 
-        let connection = ProviderConnection.global("antigravity")
-        let account = FleetAccount(id: "sample", badgeIndex: 0, name: "Sample", email: "", connections: [connection])
-        let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
-        let row = ProviderLimitRow(entry: entry, mark: "→", openSettings: {})
-            .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width, alignment: .leading)
-            .background(Color(nsColor: .windowBackgroundColor))
-        let renderer = ImageRenderer(content: row)
+        let peers = [("Claude", "7d (Fable)", 53.0), ("Codex", "7d", 100.0), ("Kimi", "1m", 8.5)].map { name, label, value in
+            let window = ProviderLimitWindow(id: "quota", label: label, remainingPercent: value, resetAt: windows[0].resetAt)
+            return ProviderStatus(id: name.lowercased(), name: name, state: .ok, detail: "", lastUpdated: Date(),
+                                  remainingPercent: value, limitWindows: [window])
+        }
+        let entries = ([status] + peers).map { status in
+            let connection = ProviderConnection.global(status.providerID)
+            let account = FleetAccount(id: "sample", badgeIndex: 0, name: "Sample", email: "", connections: [connection])
+            return MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+        }
+        let rows = VStack(alignment: .leading, spacing: 10) {
+            ForEach(entries) { ProviderLimitRow(entry: $0, mark: "→", openSettings: {}) }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        let renderer = ImageRenderer(content: rows)
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage)
         XCTAssertEqual(image.width, Int(FleetMenuLayout.width * renderer.scale))
         if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
-                to: URL(fileURLWithPath: directory).appendingPathComponent("antigravity-quotas.png"))
+                to: URL(fileURLWithPath: directory).appendingPathComponent("provider-quota-columns.png"))
         }
     }
 
     @MainActor
-    func testGroupedQuotaShowsBothFractionalDigitsAndCompactsCachedLabels() throws {
-        func renderedLine(_ percent: Double, label: String = "5h (Gemini)") throws -> Data {
+    func testProvidersRenderTheSameQuotaColumnsAndRoundOnlyTheDisplayedValue() throws {
+        func renderedLine(_ provider: String, _ percent: Double, label: String = "5h", group: String? = nil) throws -> Data {
             let window = ProviderLimitWindow(id: "g5", label: label, remainingPercent: percent,
-                                            resetAt: nil, quotaGroup: "Gemini Models")
-            let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "",
+                                            resetAt: nil, quotaGroup: group)
+            let status = ProviderStatus(id: provider, name: provider, state: .ok, detail: "",
                                         lastUpdated: nil, remainingPercent: percent, limitWindows: [window])
             let line = LimitWindowLine(window: window, status: status)
                 .frame(width: FleetMenuLayout.width - 36 - FleetRowMetrics.detailIndent)
@@ -56,8 +65,16 @@ final class MenuLayoutTests: XCTestCase {
             renderer.scale = 2
             return try XCTUnwrap(renderer.cgImage?.dataProvider?.data) as Data
         }
-        XCTAssertNotEqual(try renderedLine(68.25), try renderedLine(68.26))
-        XCTAssertEqual(try renderedLine(66.25, label: "5h (Gemini, Orchestrator)"), try renderedLine(66.25))
+        let standard = try renderedLine("claude", 64)
+        for cached in ["5h", "5h (Gemini)", "5h (Gemini, Orchestrator)"] {
+            XCTAssertEqual(try renderedLine("antigravity", 64.15, label: cached, group: "Gemini Models"), standard, cached)
+        }
+        XCTAssertEqual(try renderedLine("antigravity", 64.15, label: "5h (Opus, Sonnet)", group: "Claude and GPT models"),
+                       try renderedLine("claude", 64, label: "5h (Claude)"))
+        for (raw, whole) in [(0.49, 0.0), (0.5, 1.0), (64.49, 64.0), (64.5, 65.0), (99.5, 100.0)] {
+            XCTAssertEqual(try renderedLine("codex", raw), try renderedLine("kimi", whole), "\(raw)")
+        }
+        XCTAssertNotEqual(standard, try renderedLine("claude", 65))
     }
 
     func testMenuPanelHangsBelowStatusItemAndStaysOnScreen() {

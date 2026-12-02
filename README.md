@@ -101,9 +101,10 @@ Install the CLI with `brew install --cask antigravity-cli`, then choose
 **Antigravity → Sign in with Google** and complete Google's browser flow. AI
 Fleet verifies the Google email and reads the native `agy -p /usage --output-format json`
 report with CLI 1.5.20 or newer. The Providers tab shows each group's five-hour
-and weekly percentages and reset times. For example, `5h (Opus, Sonnet)` means
-those models share the displayed limit. Inside `agy`, open `/usage` to see the
-same groups. Automatic reads are spaced at least five minutes apart.
+and weekly percentages and reset times. The Gemini pool uses `5h` and `7d`.
+For example, `5h (Claude)` is the five-hour quota shared by Opus and Sonnet.
+Inside `agy`, open `/usage` to see the same groups. Automatic reads are spaced
+at least five minutes apart.
 
 The CLI owns token renewal and sign-out. If Fleet shows **Open agy to renew sign-in**,
 open `agy` and refresh. See [Antigravity integration](business/antigravity.md).
