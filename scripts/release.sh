@@ -11,7 +11,7 @@ usage() {
 Prepare one AI Fleet release.
 
 Usage:
-  make release
+  make release [VERSION=MAJOR.MINOR.PATCH]
 
 The command requires a clean main branch, prompts for the exact
 MAJOR.MINOR.PATCH version, runs make check, updates AppBundle/Info.plist and
@@ -48,8 +48,6 @@ version_is_greater() {
 update_metadata() {
     target="$1"
     release_date="$(date +%Y-%m-%d)"
-    temp_dir="${TMPDIR:-/tmp}/ai-fleet-release-$$"
-    mkdir -p "$temp_dir"
 
     grep -qx '## \[Unreleased\]' CHANGELOG.md \
         || fail "CHANGELOG.md must contain an exact ## [Unreleased] heading"
@@ -58,7 +56,7 @@ update_metadata() {
     awk '
         $0 == "## [Unreleased]" { active = 1; next }
         active && /^## / { active = 0 }
-        active && /[^[:space:]]/ { found = 1 }
+        active && !/^[[:space:]]*#/ && /[^[:space:]]/ { found = 1 }
         END { exit found ? 0 : 1 }
     ' CHANGELOG.md || fail "CHANGELOG.md has no Unreleased entries"
 
@@ -92,21 +90,21 @@ case "${1:-}" in
     *) fail "make release does not accept arguments" ;;
 esac
 
-trap 'rm -rf "${TMPDIR:-/tmp}/ai-fleet-release-$$"' EXIT HUP INT TERM
-
 branch="$(git branch --show-current)"
 [ "$branch" = "main" ] || fail "release must run from main, not $branch"
 [ -z "$(git status --porcelain)" ] || fail "commit or remove local changes before releasing"
 
 git fetch origin main --tags
-git merge-base --is-ancestor origin/main HEAD \
-    || fail "local main is behind or diverged from origin/main"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || fail "synchronize main with origin/main first"
 
 current="$(read_version)"
 [ -n "$current" ] || fail "could not read version from AppBundle/Info.plist"
 printf 'Current version: %s\n' "$current"
-printf 'Release version (MAJOR.MINOR.PATCH): '
-read -r target
+target=${VERSION:-}
+if [ -z "$target" ]; then
+    printf 'Release version (MAJOR.MINOR.PATCH): '
+    read -r target
+fi
 [ -n "$target" ] || fail "release version is required"
 validate_version "$target"
 version_is_greater "$current" "$target" \
@@ -116,13 +114,22 @@ tag="v$target"
 ! git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1 \
     || fail "tag $tag already exists"
 
-make check
+temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-fleet-release.XXXXXXXX")
+trap 'rm -rf "$temp_dir"' EXIT
+trap 'exit 1' HUP INT TERM
 update_metadata "$target"
-make check
+if ! make check; then
+    for path in AppBundle/Info.plist CHANGELOG.md; do
+        if cmp -s "$path" "$temp_dir/${path##*/}"; then
+            git show "HEAD:$path" > "$path"
+        fi
+    done
+    fail "release checks failed"
+fi
 
 git add AppBundle/Info.plist CHANGELOG.md
 git diff --cached --quiet && fail "release produced no metadata changes"
-git commit -m "build: release v$target"
+git commit -m "build: release v$target" -- AppBundle/Info.plist CHANGELOG.md
 git tag -a "$tag" -m "Release $target"
 
 echo "Prepared $tag"

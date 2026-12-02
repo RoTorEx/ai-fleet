@@ -108,7 +108,7 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" \
-              --verify-tag \
+              --verify-tag --latest \
               --title "$GITHUB_REF_NAME" \
               --generate-notes
           fi
