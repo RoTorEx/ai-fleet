@@ -50,7 +50,9 @@ selection does not migrate running requests or establish cross-account resumabil
 that full live transition remains a separate user check.
 
 Each saved login has an accountID linking it to the existing FleetAccount and
-its Greek badge. The label is internal legacy metadata, not another account.
+its Greek badge. A migrated account can retain the reserved ID `default`
+when selected for new Codex commands. Its saved credential directory still uses
+the profile UUID. The label is internal legacy metadata, not another account.
 In Settings → Accounts, Sign In on an account's Codex row starts the browser
 flow. Connect Provider never adds a duplicate provider association. The same `Codex (badge)` appears in the
 menu and Settings. Internal auth homes and the

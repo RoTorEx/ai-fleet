@@ -48,7 +48,7 @@ enum CodexTerminalLaunch {
     }
 
     static func profileDirectory(_ selection: CodexLaunchSelection, home: URL) throws -> URL {
-        guard UUID(uuidString: selection.profileID) != nil, UUID(uuidString: selection.accountID) != nil,
+        guard UUID(uuidString: selection.profileID) != nil, FleetAccount.isValidID(selection.accountID),
               !selection.email.isEmpty else { throw Failure.invalidSelection }
         let directory = support(home: home).appendingPathComponent("CodexProfiles/\(selection.profileID)")
         try checkPath(directory)

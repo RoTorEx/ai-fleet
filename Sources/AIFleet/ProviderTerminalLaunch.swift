@@ -29,9 +29,7 @@ enum ProviderTerminalLaunch {
     static let defaultsKey = "terminal.providerProfiles"
 
     static func directory(_ profile: ProviderLaunchProfile, home: URL) throws -> URL {
-        // The migrated native account retains its reserved ID when it gains an email.
-        guard providers.contains(profile.providerID),
-              profile.accountID == FleetAccount.defaultID || UUID(uuidString: profile.accountID) != nil else {
+        guard providers.contains(profile.providerID), FleetAccount.isValidID(profile.accountID) else {
             throw Failure.invalidProfile
         }
         guard profile.credentialHomeID == nil || UUID(uuidString: profile.credentialHomeID!) != nil else { throw Failure.invalidProfile }
