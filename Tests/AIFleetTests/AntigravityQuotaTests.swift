@@ -79,6 +79,7 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertEqual(status.limitWindows.map(\.remainingPercent), [0, 35, 80],
                        "A quota with a reset time and no fraction is spent: proto3 JSON leaves out a zero")
         XCTAssertEqual(status.remainingPercent, 0)
+        XCTAssertFalse(status.isAccountQuotaExhausted, "Older CLIs report independent quotas per model")
         XCTAssertEqual(status.windowLabel, "Claude Opus 4.6 (Thinking)")
         XCTAssertEqual(status.state, .limited)
         XCTAssertNotNil(status.limitWindows[2].resetAt)
@@ -179,6 +180,7 @@ final class AntigravityQuotaTests: XCTestCase {
         let status = await AntigravityQuota.check(poller: poller, session: mockSession(), usage: { .report(report) }, read: { login })
         XCTAssertTrue(status.hasCurrentQuota)
         XCTAssertEqual(status.remainingPercent, 0)
+        XCTAssertFalse(status.isAccountQuotaExhausted, "A spent Gemini week still leaves the Claude group available")
         let windows = status.limitWindows
         guard windows.count == 4 else { return XCTFail("Expected both windows for both groups") }
         XCTAssertEqual(windows.map(\.label), ["5h", "7d", "5h (Claude)", "7d (Claude)"])

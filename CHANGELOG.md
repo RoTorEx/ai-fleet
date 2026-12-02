@@ -6,6 +6,7 @@ Tracks real product and release progress.
 
 - Show each Codex account's available one-use resets and earliest expiry beside its name in Providers. Hover for the exact deadline or click the account name for the reported expiry dates.
 - Show Antigravity's native `agy /usage` quotas as `5h` and `7d` for Gemini and `5h (Claude)` and `7d (Claude)` for a shared Opus and Sonnet quota. All provider rows align whole percentages and reset dates in the same columns.
+- Keep checking Antigravity while any model group has quota, so an exhausted Claude or Gemini group no longer delays alerts for the other.
 - Show live processes in Agents before iTerm2 finishes linking and reading activity. Resume large scans across polls, keep confirmed pane links through partial failures, and track alert freshness per session.
 
 ## [2.0.0] - 2026-12-01
