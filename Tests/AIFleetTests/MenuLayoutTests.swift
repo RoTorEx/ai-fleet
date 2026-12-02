@@ -5,6 +5,58 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     @MainActor
+    func testCodexResetCreditsFitTheHeaderAndGroupAccountMenuExpirations() throws {
+        let now = Date()
+        let first = now.addingTimeInterval(3 * QuotaPace.daySeconds)
+        let second = now.addingTimeInterval(7 * QuotaPace.daySeconds)
+        let balances: [CodexResetCredits?] = [
+            .init(availableCount: 3, expirations: [second, first, second]),
+            .init(availableCount: 3, expirations: [first]),
+            .init(availableCount: 1, expirations: [now.addingTimeInterval(3600)]),
+            .init(availableCount: 2, expirations: []),
+            .init(availableCount: 0, expirations: []), nil
+        ]
+        let connection = ProviderConnection.global("codex")
+        let rows = balances.enumerated().map { index, balance in
+            let account = FleetAccount(id: "sample-\(index)", badgeIndex: index, name: "Sample",
+                                       email: "sample@example.test", connections: [connection])
+            let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "", lastUpdated: now,
+                remainingPercent: 42, limitWindows: [
+                    .init(id: "5h", label: "5h", remainingPercent: 42, resetAt: now.addingTimeInterval(3600)),
+                    .init(id: "7d", label: "7d", remainingPercent: 67, resetAt: second)
+                ], codexResetCredits: balance)
+            let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+            return ProviderLimitRow(entry: entry, mark: index == 0 ? "→" : "", openSettings: {})
+        }
+        let titles = rows[0].accountActions().makeMenu().items.map(\.title)
+        XCTAssertEqual(titles.filter { $0.contains("reset") }, [
+            "1 reset expires \(first.formatted(date: .abbreviated, time: .shortened))",
+            "2 resets expire \(second.formatted(date: .abbreviated, time: .shortened))"
+        ])
+        let width = FleetMenuLayout.width - 36
+        let baseline = try XCTUnwrap(ImageRenderer(content: rows[5].frame(width: width)).nsImage).size
+        for row in rows {
+            XCTAssertEqual(try XCTUnwrap(ImageRenderer(content: row.frame(width: width)).nsImage).size, baseline)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let content = VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows.indices, id: \.self) { rows[$0] }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 10).frame(width: FleetMenuLayout.width)
+            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertEqual(image.width, Int(FleetMenuLayout.width * renderer.scale))
+            if let directory = ProcessInfo.processInfo.environment["FLEET_UI_CAPTURE_DIR"] {
+                let file = scheme == .light ? "codex-resets-light.png" : "codex-resets-dark.png"
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: directory).appendingPathComponent(file))
+            }
+        }
+    }
+
+    @MainActor
     func testProviderQuotaRowsFitOnOneLineAtMenuWidth() throws {
         let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini Models", 64.15),
                        ("g7", "7d (Gemini)", "Gemini Models", 89.29),

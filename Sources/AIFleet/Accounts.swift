@@ -94,7 +94,7 @@ struct ProviderConnection: Codable, Identifiable, Equatable {
         ProviderStatus(id: statusID, name: ProviderCatalog.definition(for: providerID)?.name ?? providerID,
                        state: source.state, detail: source.detail, lastUpdated: source.lastUpdated,
                        remainingPercent: source.remainingPercent, windowLabel: source.windowLabel,
-                       resetAt: source.resetAt, limitWindows: source.limitWindows, providerID: providerID,
+                       resetAt: source.resetAt, limitWindows: source.limitWindows, codexResetCredits: source.codexResetCredits, providerID: providerID,
                        account: source.account,
                        notificationScope: "\(statusID).\(source.account?.scope ?? "unidentified")",
                        quotaNotice: source.quotaNotice, authentication: source.authentication, quotaState: source.quotaState, quotaFailure: source.quotaFailure)

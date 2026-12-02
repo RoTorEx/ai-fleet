@@ -95,6 +95,24 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         XCTAssertEqual(paused, stale)
     }
 
+    func testCodexRechecksAnExhaustedAccountWhenABankedResetExpires() async {
+        let start = Date(timeIntervalSince1970: 1000)
+        let deadline = start.addingTimeInterval(60)
+        let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.codex)
+        let before = ProviderStatus(id: "codex", name: "Codex", state: .limited, detail: "", lastUpdated: start,
+            remainingPercent: 0, codexResetCredits: .init(availableCount: 1, expirations: [deadline]))
+        let after = ProviderStatus(id: "codex", name: "Codex", state: .limited, detail: "", lastUpdated: deadline,
+            remainingPercent: 0, codexResetCredits: .init(availableCount: 0, expirations: []))
+        _ = await poller.status(key: "saved", now: start) { .init(status: before) }
+        let cached = await poller.status(key: "saved", now: deadline.addingTimeInterval(-1)) {
+            XCTFail("The confirmed balance is still current.")
+            return .init(status: after)
+        }
+        XCTAssertEqual(cached.codexResetCredits?.availableCount, 1)
+        let fresh = await poller.status(key: "saved", now: deadline) { .init(status: after) }
+        XCTAssertEqual(fresh.codexResetCredits?.availableCount, 0)
+    }
+
     func testRepeatedMenuRefreshesUseCacheAndCooldownKeepsLastGoodMeasurement() async throws {
         let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
