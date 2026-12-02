@@ -5,6 +5,71 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     @MainActor
+    func testCodexResetPopoverAppearsOnPointerEntryAndClosesOnExit() async throws {
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let credits = CodexResetCredits(availableCount: 2, expirations: [
+            Date(timeIntervalSinceNow: 86_400), Date(timeIntervalSinceNow: 172_800)
+        ])
+        let host = NSHostingController(rootView: VStack(spacing: 0) {
+            Text("Codex (α)").frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(CodexResetCreditHeader(credits: credits, showsCredits: true))
+                .frame(height: 20)
+            Color.clear.frame(height: 40)
+        })
+        let panel = FleetMenuPanel(content: host.view)
+        panel.layout(contentSize: NSSize(width: 318, height: 60),
+                     below: NSRect(x: screen.midX, y: screen.midY, width: 18, height: 20), in: screen)
+        panel.orderFront(nil)
+        defer { panel.orderOut(nil) }
+        host.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        func descendant<T: NSView>(of view: NSView, matching type: T.Type, _ matches: (T) -> Bool) -> T? {
+            if let match = view as? T, matches(match) { return match }
+            for child in view.subviews {
+                if let match = descendant(of: child, matching: type, matches) { return match }
+            }
+            return nil
+        }
+        let target = try XCTUnwrap(descendant(of: host.view, matching: CodexResetHoverView.self) { _ in true })
+        let area = try XCTUnwrap(target.trackingAreas.first { $0.options.contains(.mouseEnteredAndExited) })
+        let owner = try XCTUnwrap(area.owner as? NSResponder)
+        XCTAssertTrue(area.options.contains([.activeAlways, .inVisibleRect]))
+        XCTAssertTrue(target.visibleRect.contains(NSPoint(x: FleetRowMetrics.resetColumnLeading + 12, y: 5)))
+        XCTAssertNil(target.hitTest(NSPoint(x: 35, y: 5)), "The account button must still receive clicks")
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 1, trackingNumber: 0, userData: nil))
+        }
+        func visibleDetail() -> NSTextField? {
+            for window in NSApp.windows where window.isVisible {
+                if let view = window.contentView,
+                   let label = descendant(of: view, matching: NSTextField.self, { $0.accessibilityIdentifier() == "codex-reset-expiries" }) {
+                    return label
+                }
+            }
+            return nil
+        }
+        owner.mouseExited(with: try event(.mouseExited))
+        XCTAssertNil(visibleDetail())
+        owner.mouseEntered(with: try event(.mouseEntered))
+        let label = try XCTUnwrap(visibleDetail(), "The card must already be visible when mouseEntered returns")
+        XCTAssertEqual(label.stringValue, CodexResetCreditText(credits, now: .now).detail)
+        let textWidth = min(300, try XCTUnwrap(label.cell).cellSize.width)
+        XCTAssertGreaterThanOrEqual(label.visibleRect.width, floor(textWidth), "The reported dates must be readable")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(label.window).contentLayoutRect.width, textWidth)
+        XCTAssertGreaterThan(label.visibleRect.height, try XCTUnwrap(label.font).pointSize * 2)
+        target.update("No Codex resets available.")
+        XCTAssertEqual(visibleDetail()?.stringValue, "No Codex resets available.")
+        owner.mouseExited(with: try event(.mouseExited))
+        XCTAssertNil(visibleDetail())
+        owner.mouseEntered(with: try event(.mouseEntered))
+        XCTAssertNotNil(visibleDetail())
+        host.view.removeFromSuperview()
+        XCTAssertNil(visibleDetail(), "Closing the menu while hovered must dismiss the card")
+    }
+
+    @MainActor
     func testCodexResetCreditsFitTheHeaderAndGroupAccountMenuExpirations() throws {
         let now = Date()
         let first = now.addingTimeInterval(3 * QuotaPace.daySeconds)
