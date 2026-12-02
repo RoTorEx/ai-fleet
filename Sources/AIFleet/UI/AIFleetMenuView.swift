@@ -524,6 +524,9 @@ enum FleetRowMetrics {
     static let quotaFont = Font.system(size: 11, weight: .medium, design: .monospaced)
     static let quotaLabelWidth: CGFloat = 80
     static let quotaValueWidth: CGFloat = 32
+    static let quotaColumnSpacing: CGFloat = 7
+    static let resetInset: CGFloat = 4
+    static let resetColumnLeading = detailIndent + quotaLabelWidth + quotaValueWidth + 2 * quotaColumnSpacing + resetInset
     /// Wide enough for `↻ 12 Nov 10:58` and the `6d 23h 59m 59s` countdown.
     static let resetWidth: CGFloat = 112
     static let quotaLineSpacing: CGFloat = 3
@@ -667,11 +670,9 @@ struct ProviderLimitRow: View {
                 .onHover { isNameHovered = $0 }
                 .accessibilityLabel("\(status.name) (\(entry.accountScope)) actions")
                 .accessibilityHint(Text(subscription))
-                Spacer(minLength: 8)
-                if showsResetCredits {
-                    CodexResetCreditLabel(credits: status.codexResetCredits)
-                }
+                Spacer(minLength: 0)
             }
+            .modifier(CodexResetCreditHeader(credits: status.codexResetCredits, showsCredits: showsResetCredits))
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in
@@ -987,7 +988,7 @@ struct LimitWindowLine: View {
     private var menuLabel: String { grouped ? AntigravityUsage.compactMenuLabel(window.label) : window.label }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: FleetRowMetrics.quotaColumnSpacing) {
             // Fixed columns keep periods, values and reset dates aligned across providers.
             labelText
                 .foregroundColor(windowColor)
@@ -1023,7 +1024,7 @@ struct LimitWindowLine: View {
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)
-                .padding(.leading, 4)
+                .padding(.leading, FleetRowMetrics.resetInset)
 
             Spacer(minLength: 0)
         }

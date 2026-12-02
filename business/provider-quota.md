@@ -36,15 +36,15 @@ The optional details request has the same five-second timeout as the Codex app s
 A 429 pauses detail reads for that credential for at least five minutes and honors
 a later Retry-After. [Codex details timeout and fallback](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/request_processors/account_processor/rate_limit_resets.rs)
 
-The Providers header shows the count and first expiry for the signed-in account.
-An incomplete list reads `earliest known`. A count without dates appears on its
-own. A reported zero reads `No resets` and missing or stale data reads
-`Resets unknown`. After a displayed deadline passes, a new reading confirms
-the balance. In the final 24 hours, only the hourglass turns amber and the summary
-includes the local time so an imminent deadline is visible in the list. Hover
-and VoiceOver give the exact local date and time. The account menu groups
-available resets with the same expiry. Quota percentages, Lowest and
-threshold notifications continue to use the main quota windows.
+In Providers, the signed-in account's header aligns an hourglass and the
+available count with the quota time column. A reported zero displays as `0`.
+An unknown balance displays as `—`, including after a reported expiry passes
+while Fleet waits for a new reading. Hover and VoiceOver list each upcoming
+reset in expiry order with its local date and time, and give the number of
+unreported expiries. The account header turns yellow when any known future
+expiry is less than five days away. The account menu groups resets with the
+same expiry. Quota percentages, Lowest and threshold notifications use the
+main quota windows.
 
 ## Qwen Token Plan quota
 

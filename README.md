@@ -239,9 +239,9 @@ for Reply ready, Needs you and Quota warning. Silent keeps that event's banner
 quiet. The picker includes local agent sounds and macOS sounds.
 
 The menu shows the remaining quota and reset time for each limit window.
-Beside each signed-in Codex account, an hourglass shows its available one-use
-resets and the first expiry. Hover for the exact local time or click the
-account name to see the reported expirations grouped by deadline.
+An hourglass in the time column shows each signed-in Codex account's available
+one-use resets. Hover over the account row to see when each reset expires.
+The row turns yellow when a reset has less than five days left.
 For Codex it intentionally shows only the main account limits; separate
 model-specific limits such as Spark are omitted.
 
