@@ -400,7 +400,8 @@ final class ProviderLaunchStore: ObservableObject {
         message = "Cancelling sign-in…"
     }
 
-    func signIn(_ account: FleetAccount, providerID: String, executable: URL? = nil) {
+    func signIn(_ account: FleetAccount, providerID: String, executable: URL? = nil,
+                statusService suppliedStatus: StatusService? = nil) {
         guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
         if providerID == GLMCodingPlan.providerID {
             SettingsNavigation.shared.editCodingPlan(for: account.id)
@@ -443,14 +444,15 @@ final class ProviderLaunchStore: ObservableObject {
             busy = true
             message = "Complete \(providerID) sign-in in your browser. The default launch account is unchanged."
             Task {
+                let statusService = suppliedStatus ?? StatusService.shared
                 defer {
                     if cancellation.isCancelled { message = "Sign-in cancelled." }
                     signInCancellation = nil
                     signingIn = nil
                     busy = false
-                    StatusService.shared.refresh()
+                    statusService.refresh()
                 }
-                await StatusService.shared.joinRefreshBeforeAccountAuth()
+                await statusService.joinRefreshBeforeAccountAuth()
                 guard !cancellation.isCancelled else { return }
                 if providerID == "claude" { StatusService.invalidateClaudeQuota(directory: directory.path) }
                 let result = await Task.detached(priority: .utility) {

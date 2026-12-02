@@ -12,6 +12,13 @@ final class ProviderTerminalLaunchTests: XCTestCase {
     }
 
     @MainActor
+    private func fixtureStatusService() -> StatusService {
+        StatusService(session: URLSession(configuration: .ephemeral)) { connection in
+            LocalProviderAuth.unknown.status(for: ProviderCatalog.definition(for: connection.providerID)!)
+        }
+    }
+
+    @MainActor
     func testKimiSignInForMigratedDefaultAccountLaunchesAndPreservesNativeCredentials() async throws {
         let root = try root(), suite = TestDefaults.suite("legacy-kimi-login")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -27,7 +34,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         let account = FleetAccount(id: FleetAccount.defaultID, badgeIndex: 0, name: "Migrated",
                                    email: "fixture@example.test", connections: [.global("kimi")])
         let store = ProviderLaunchStore(defaults: defaults, home: root)
-        store.signIn(account, providerID: "kimi", executable: executable)
+        store.signIn(account, providerID: "kimi", executable: executable, statusService: fixtureStatusService())
         XCTAssertTrue(store.busy, "Sign in must reach the CLI instead of rejecting the legacy account ID")
         let deadline = Date().addingTimeInterval(5)
         while store.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -54,6 +61,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         defaults.set(["claude": account.id], forKey: "terminal.providerSelections")
         let store = ProviderLaunchStore(defaults: defaults, home: root)
         defer { store.cancelSignIn() }
+        let statusService = fixtureStatusService()
         let executable = root.appendingPathComponent("fixture-claude")
         try """
         #!/bin/sh
@@ -64,7 +72,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
 
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        store.signIn(account, providerID: "claude", executable: executable)
+        store.signIn(account, providerID: "claude", executable: executable, statusService: statusService)
         XCTAssertEqual(store.signingIn, .init(accountID: account.id, providerID: "claude"))
         var pending = saved
         pending.credentialHomeID = try XCTUnwrap(defaults.string(forKey: "accounts.pendingClaude.\(account.id)"))
@@ -86,7 +94,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(store.profile("claude", accountID: account.id), saved)
         XCTAssertEqual(store.selected["claude"], account.id)
 
-        store.signIn(account, providerID: "claude", executable: executable)
+        store.signIn(account, providerID: "claude", executable: executable, statusService: statusService)
         XCTAssertEqual(store.signingIn, .init(accountID: account.id, providerID: "claude"))
         store.cancelSignIn()
         let retryDeadline = Date().addingTimeInterval(3)
@@ -124,7 +132,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         exit 2
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        store.signIn(account, providerID: "claude", executable: executable)
+        store.signIn(account, providerID: "claude", executable: executable, statusService: fixtureStatusService())
         let deadline = Date().addingTimeInterval(5)
         while store.busy && Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertFalse(store.busy)
