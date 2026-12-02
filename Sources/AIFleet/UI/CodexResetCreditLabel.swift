@@ -73,6 +73,7 @@ struct CodexResetCreditHeader: ViewModifier {
             .font(FleetRowMetrics.quotaFont)
             .foregroundStyle(FleetPalette.muted)
             .fixedSize()
+            .background(CodexResetHoverArea(detail: text.detail))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text.detail))
             Spacer(minLength: 0)
@@ -83,8 +84,6 @@ struct CodexResetCreditHeader: ViewModifier {
                     .fill(Color(nsColor: .systemYellow).opacity(contrast == .increased ? 0.35 : 0.2))
             }
         }
-        .contentShape(Rectangle())
-        .background(CodexResetHoverArea(detail: text.detail))
     }
 }
 
@@ -103,7 +102,9 @@ final class CodexResetHoverView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // The menu is a nonactivating panel. Track its visible header even when another window is key.
+        // AppKit can extend visibleRect past an unclipped view's bounds.
+        clipsToBounds = true
+        // The menu is a nonactivating panel. Track the count even when another window is key.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways],
                                        owner: self, userInfo: nil))
         label.font = .systemFont(ofSize: 12)
@@ -136,6 +137,8 @@ final class CodexResetHoverView: NSView {
     override func mouseEntered(with event: NSEvent) {
         guard window != nil, !visibleRect.isEmpty, !popover.isShown else { return }
         popover.show(relativeTo: visibleRect, of: self, preferredEdge: .minY)
+        // The read-only card can overlap another provider's name.
+        controller.view.window?.ignoresMouseEvents = true
     }
 
     override func mouseExited(with event: NSEvent) { popover.close() }

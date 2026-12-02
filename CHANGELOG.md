@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show reset expiries only while hovering over the Codex hourglass or count. Clicking a provider name opens its account actions on the first click.
+
 ## [2.0.3] - 2026-12-02
 
 - Show Codex reset expiries as soon as the pointer enters the account header.
