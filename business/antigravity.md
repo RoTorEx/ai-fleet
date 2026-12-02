@@ -45,6 +45,9 @@ executable. Version 1.5.20 is the first version verified here to return a
 structured built-in report with zero model turns. Fleet enables slash commands
 for this invocation so a user's print-mode preference cannot turn the command
 into a model prompt. Older versions keep the HTTP reader described below.
+The child inherits the app environment, including the login home where the CLI
+reads its settings. Set `FLEET_TEST_LIVE_ANTIGRAVITY=1` for the opt-in Swift
+test to exercise the signed-in native reader with an in-memory polling schedule.
 
 The source is `command.data.groups[].buckets[]` in a successful `usage` report
 with zero turns. Each group has separate five-hour and weekly windows. Each
