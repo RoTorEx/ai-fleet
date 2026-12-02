@@ -89,6 +89,24 @@ final class CodexTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(ShellLaunchEnvironment.values(home: f.home), [:])
     }
 
+    func testSwitchBackToMigratedDefaultAccountUsesItsStandardLogin() throws {
+        let f = try fixture()
+        let personal = CodexLaunchSelection(accountID: FleetAccount.defaultID, profileID: f.beta.profileID,
+                                            email: f.beta.email, workspaceID: f.beta.workspaceID, usesStandardHome: true)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
+        try CodexTerminalLaunch.choose(personal, home: f.home, environment: f.environment)
+
+        XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), personal)
+        XCTAssertEqual(try String(contentsOf: ShellLaunchEnvironment.environmentFile(home: f.home)), "")
+
+        for (accountID, profileID) in [("unknown", personal.profileID), (personal.accountID, "default")] {
+            let invalid = CodexLaunchSelection(accountID: accountID, profileID: profileID,
+                                               email: personal.email, workspaceID: personal.workspaceID, usesStandardHome: true)
+            XCTAssertThrowsError(try CodexTerminalLaunch.choose(invalid, home: f.home, environment: f.environment))
+        }
+        XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), personal)
+    }
+
     func testSharedHistorySettingsAndSkillsRemainAvailableAndOldProfileAssetsArePreserved() throws {
         let f = try fixture()
         let profile = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)

@@ -114,6 +114,10 @@ struct FleetAccount: Codable, Identifiable, Equatable {
     }
 
     static let defaultID = "default"
+    static func isValidID(_ id: String) -> Bool {
+        id == defaultID || UUID(uuidString: id) != nil
+    }
+
     static let current = FleetAccount(id: defaultID, badgeIndex: -1, name: "Default", email: "",
         connections: ProviderCatalog.all.filter { !$0.executableNames.isEmpty }.map { ProviderConnection.global($0.id) })
     var badge: String {

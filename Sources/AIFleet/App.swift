@@ -25,7 +25,7 @@ struct AIFleetApp: App {
             let arguments = Array(CommandLine.arguments.dropFirst(2))
             guard arguments.count == 1,
                   let account = AccountStore.shared.accounts.first(where: { $0.id == arguments[0] }) else {
-                FileHandle.standardError.write(Data("Choose an existing AI Fleet account UUID.\n".utf8))
+                FileHandle.standardError.write(Data("Choose an existing AI Fleet account ID.\n".utf8))
                 exit(1)
             }
             let store = CodexMonitoringStore.shared
