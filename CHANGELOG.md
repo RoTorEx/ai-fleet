@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show numbered Codex reset deadlines inside the menu, using the same material and compact time format as other menu details.
+
 ## [2.0.4] - 2026-12-02
 
 - Show reset expiries only while hovering over the Codex hourglass or count. Clicking a provider name opens its account actions on the first click.

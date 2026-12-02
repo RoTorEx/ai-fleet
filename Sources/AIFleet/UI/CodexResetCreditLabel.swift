@@ -5,18 +5,21 @@ struct CodexResetCreditText {
 
     let count: String
     let detail: String
+    let hint: String
     var urgent = false
 
     init(_ credits: CodexResetCredits?, now: Date, calendar: Calendar = .autoupdatingCurrent) {
         guard let credits else {
             count = "—"
             detail = "The available Codex reset count is unknown."
+            hint = "Balance unknown"
             return
         }
         let total = credits.availableCount
         guard total > 0 else {
             count = "0"
             detail = "No Codex resets available."
+            hint = "No resets available"
             return
         }
 
@@ -24,18 +27,23 @@ struct CodexResetCreditText {
         let stale = expirations.first.map { $0 <= now } ?? false
         count = stale ? "—" : String(total)
         var lines = [stale ? "Reset balance awaiting refresh." : "\(total) \(total == 1 ? "reset" : "resets") available."]
+        var shortLines = stale ? ["Awaiting refresh"] : []
         var exact = Date.FormatStyle(date: .long, time: .shortened)
         exact.calendar = calendar
         exact.timeZone = calendar.timeZone
         for (index, date) in expirations.enumerated() where date > now {
             if date.timeIntervalSince(now) < Self.warningInterval { urgent = true }
             lines.append("Reset \(index + 1) · \(date.formatted(exact))")
+            shortLines.append("#\(index + 1)  \(formatResetTime(date, now: now, calendar: calendar, includeDate: true))")
         }
         let missing = total - expirations.count
         if missing > 0 {
-            lines.append("\(missing) \(missing == 1 ? "expiry" : "expiries") unknown.")
+            let note = "\(missing) \(missing == 1 ? "expiry" : "expiries") unknown"
+            lines.append(note + ".")
+            shortLines.append(note)
         }
         detail = lines.joined(separator: "\n")
+        hint = shortLines.joined(separator: "\n")
     }
 }
 
@@ -73,7 +81,7 @@ struct CodexResetCreditHeader: ViewModifier {
             .font(FleetRowMetrics.quotaFont)
             .foregroundStyle(FleetPalette.muted)
             .fixedSize()
-            .background(CodexResetHoverArea(detail: text.detail))
+            .overlay(CodexResetHoverArea(detail: text.hint))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text.detail))
             Spacer(minLength: 0)
@@ -95,10 +103,46 @@ private struct CodexResetHoverArea: NSViewRepresentable {
     func updateNSView(_ view: CodexResetHoverView, context: Context) { view.update(detail) }
 }
 
+struct CodexResetExpiryCard: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(FleetPalette.value)
+            .lineSpacing(2)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .fleetHelpCard(cornerRadius: 6)
+            .background(FleetPalette.background.opacity(0.25), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .accessibilityHidden(true) // The count already exposes the full localized dates.
+    }
+}
+
+private final class ResetExpiryScrollView: NSScrollView {
+    let rows: NSHostingView<CodexResetExpiryCard>
+
+    init(text: String) {
+        rows = NSHostingView(rootView: CodexResetExpiryCard(text: text))
+        super.init(frame: .zero)
+        drawsBackground = false
+        scrollerStyle = .overlay
+        autohidesScrollers = true
+        hasVerticalScroller = true
+        documentView = rows
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class CodexResetHoverView: NSView {
-    private let popover = NSPopover()
-    private let controller = NSViewController()
-    private let label = NSTextField(wrappingLabelWithString: "")
+    private var detail = ""
+    private var card: ResetExpiryScrollView?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -107,44 +151,83 @@ final class CodexResetHoverView: NSView {
         // The menu is a nonactivating panel. Track the count even when another window is key.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways],
                                        owner: self, userInfo: nil))
-        label.font = .systemFont(ofSize: 12)
-        label.setAccessibilityIdentifier("codex-reset-expiries")
-        controller.view = NSView()
-        controller.view.addSubview(label)
-        popover.contentViewController = controller
-        popover.animates = false
     }
 
     required init?(coder: NSCoder) { nil }
 
-    // The account button and the surrounding scroll view keep their mouse events.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    // The count only needs to receive wheel events when the list cannot fit.
+    private var canScroll: Bool {
+        guard let card else { return false }
+        return card.rows.frame.height > card.contentSize.height
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        canScroll ? super.hitTest(point) : nil
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if canScroll, let card { card.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
 
     func update(_ detail: String) {
-        guard label.stringValue != detail, let cell = label.cell else { return }
-        label.stringValue = detail
-        // A wrapping label in an unopened popover can report zero layout width.
-        // Measure the text cell before presentation, including its native insets.
-        let width = min(300, ceil(cell.cellSize.width))
-        let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
-        let height = ceil(cell.cellSize(forBounds: bounds).height)
-        label.frame = NSRect(x: 10, y: 8, width: width, height: height)
-        let size = NSSize(width: width + 20, height: height + 16)
-        controller.preferredContentSize = size
-        popover.contentSize = size
+        guard self.detail != detail else { return }
+        self.detail = detail
+        if let card {
+            card.rows.rootView = CodexResetExpiryCard(text: detail)
+            positionCard()
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard window != nil, !visibleRect.isEmpty, !popover.isShown else { return }
-        popover.show(relativeTo: visibleRect, of: self, preferredEdge: .minY)
-        // The read-only card can overlap another provider's name.
-        controller.view.window?.ignoresMouseEvents = true
+        guard card == nil, !visibleRect.isEmpty, let window, let surface = window.contentView else { return }
+        let view = ResetExpiryScrollView(text: detail)
+        card = view
+        surface.addSubview(view, positioned: .above, relativeTo: nil)
+        positionCard()
+        NotificationCenter.default.addObserver(self, selector: #selector(windowVisibilityChanged),
+                                               name: NSWindow.didChangeOcclusionStateNotification, object: window)
     }
 
-    override func mouseExited(with event: NSEvent) { popover.close() }
+    private func positionCard() {
+        guard let card, let surface = card.superview else { return }
+        let available = surface.bounds.insetBy(dx: 6, dy: 6)
+        let anchor = convert(visibleRect, to: surface)
+        let size = card.rows.fittingSize
+        let lowSpace = max(0, anchor.minY - 3 - available.minY)
+        let highSpace = max(0, available.maxY - anchor.maxY - 3)
+        let below = surface.isFlipped ? highSpace : lowSpace
+        let above = surface.isFlipped ? lowSpace : highSpace
+        let useBelow = size.height <= below || below >= above
+        let useHighY = useBelow == surface.isFlipped
+        let height = min(size.height, useHighY ? highSpace : lowSpace)
+        let width = min(size.width, available.width)
+        let x = max(available.minX, min(anchor.minX, available.maxX - width))
+        let y = useHighY ? anchor.maxY + 3 : anchor.minY - 3 - height
+        let frame = NSRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
+        if card.frame != frame { card.frame = frame }
+        if card.rows.frame.size != size { card.rows.setFrameSize(size) }
+    }
+
+    private func dismissCard() {
+        guard let card else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        self.card = nil
+        card.removeFromSuperview()
+    }
+
+    @objc private func windowVisibilityChanged() {
+        if window?.occlusionState.contains(.visible) != true { dismissCard() }
+    }
+
+    override func mouseExited(with event: NSEvent) { dismissCard() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if visibleRect.isEmpty { dismissCard() } else { positionCard() }
+    }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { popover.close() }
+        if newWindow !== window { dismissCard() }
         super.viewWillMove(toWindow: newWindow)
     }
 }
