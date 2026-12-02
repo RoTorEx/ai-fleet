@@ -226,6 +226,39 @@ final class AntigravityQuotaTests: XCTestCase {
         }
     }
 
+    func testNativeCommandRunsWithTheLoginHomeAndSlashCommandsEnabled() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        set -eu
+        if [ "$1" = --version ]; then echo 1.5.20; exit 0; fi
+        test -n "$HOME" && test -d "$HOME" || exit 1
+        test "$#" -eq 6 && test "$1" = --settings && test "$2" = '{"disableSlashCommands":false}' || exit 2
+        test "$3" = -p && test "$4" = /usage && test "$5" = --output-format && test "$6" = json || exit 3
+        printf '%s\n' '{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[]}}}'
+        """# + "\n"
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        guard case .report(let data) = AntigravityUsage.read(executable: executable) else {
+            return XCTFail("The native quota command needs the login home")
+        }
+        XCTAssertTrue(try AntigravityUsage.windows(from: data).isEmpty)
+    }
+
+    func testLiveSignedInCLIProvidesGroupedQuotaThroughFleet() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLEET_TEST_LIVE_ANTIGRAVITY"] == "1",
+                          "Requires an explicitly selected local Antigravity login and CLI 1.5.20 or newer")
+        let status = await AntigravityQuota.check(manualRequestID: UUID(),
+            poller: .init(defaults: nil, provider: ProviderCatalog.antigravity))
+        XCTAssertTrue(status.hasCurrentQuota, status.detail)
+        XCTAssertFalse(status.account?.email?.isEmpty ?? true)
+        XCTAssertFalse(status.limitWindows.isEmpty)
+        XCTAssertTrue(status.limitWindows.allSatisfy { $0.quotaGroup != nil })
+    }
+
     func testNativeRenewalMayRotateTokensButMayNotSwitchAccountsDuringTheRead() async {
         final class Login: @unchecked Sendable {
             private let lock = NSLock()

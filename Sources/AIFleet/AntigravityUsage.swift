@@ -9,8 +9,14 @@ enum AntigravityUsage {
     }
 
     static func read(executable: URL? = ProviderCatalog.executableURL(for: ProviderCatalog.antigravity)) -> Reading {
+        // Foundation passes an empty environment when Process.environment is explicitly nil.
+        // agy needs the login home to locate its settings, even when /usage runs without a TTY.
+        var environment = ProcessInfo.processInfo.environment
+        if environment["HOME"]?.isEmpty != false {
+            environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+        }
         guard let executable,
-              let version = LocalCommandReader.read(executableURL: executable, arguments: ["--version"]),
+              let version = LocalCommandReader.read(executableURL: executable, arguments: ["--version"], environment: environment),
               version.exitCode == 0,
               let installed = AppSemanticVersion(String(decoding: version.data, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -18,7 +24,7 @@ enum AntigravityUsage {
         // A user can disable slash commands globally. Keep /usage a built-in even in that case.
         let arguments = ["--settings", #"{"disableSlashCommands":false}"#, "-p", "/usage", "--output-format", "json"]
         guard let result = LocalCommandReader.readWithError(executableURL: executable, arguments: arguments,
-                                                             timeout: 30) else { return .failed(.network) }
+                                                             timeout: 30, environment: environment) else { return .failed(.network) }
         return reading(stdout: result.data, stderr: result.error, exitCode: result.exitCode)
     }
 
