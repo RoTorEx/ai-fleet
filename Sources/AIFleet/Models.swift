@@ -48,6 +48,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     let windowLabel: String?
     let resetAt: Date?
     let limitWindows: [ProviderLimitWindow]
+    let codexResetCredits: CodexResetCredits?
     let account: ProviderAccountIdentity?
     let notificationScope: String
     let quotaNotice: String?
@@ -65,6 +66,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         windowLabel: String? = nil,
         resetAt: Date? = nil,
         limitWindows: [ProviderLimitWindow] = [],
+        codexResetCredits: CodexResetCredits? = nil,
         providerID: String? = nil,
         account: ProviderAccountIdentity? = nil,
         notificationScope: String? = nil,
@@ -83,6 +85,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         self.windowLabel = windowLabel
         self.resetAt = resetAt
         self.limitWindows = limitWindows
+        self.codexResetCredits = codexResetCredits
         self.account = account
         self.notificationScope = notificationScope ?? id
         self.quotaNotice = quotaNotice
@@ -176,11 +179,12 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     func withAccount(_ identity: ProviderAccountIdentity?) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, providerID: providerID, account: identity,
+                       limitWindows: limitWindows, codexResetCredits: codexResetCredits, providerID: providerID, account: identity,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
 
+    /// Old quota windows can be shown as stale. Spendable resets need a confirmed balance.
     func withQuotaNotice(_ notice: String, reason: QuotaFailure? = nil) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
@@ -191,7 +195,8 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     func withAuthentication(_ authentication: Authentication) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, providerID: providerID, account: account,
+                       limitWindows: limitWindows, codexResetCredits: authentication == .signedIn ? codexResetCredits : nil,
+                       providerID: providerID, account: account,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
@@ -325,8 +330,17 @@ struct KimiOAuthRefreshResponse: Codable {
 
 // MARK: - Codex
 
-struct CodexUsageResponse: Codable {
+struct CodexUsageResponse: Decodable {
     let rateLimit: RateLimit?
+    let rateLimitResetCredits: CodexResetCreditReport?
+
+    private enum CodingKeys: String, CodingKey { case rateLimit, rateLimitResetCredits }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        rateLimit = try values.decodeIfPresent(RateLimit.self, forKey: .rateLimit)
+        rateLimitResetCredits = try? values.decode(CodexResetCreditReport.self, forKey: .rateLimitResetCredits)
+    }
 
     struct RateLimit: Codable {
         let primaryWindow: Window?

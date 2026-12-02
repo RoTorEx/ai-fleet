@@ -21,6 +21,31 @@ visible. A window is weekly when the provider reports a seven-day duration or
 explicitly identifies a model-specific weekly cap; Kimi also reports a monthly
 cap. Kimi and Qwen token prices are unconfigured, and Fleet never shows a cost.
 
+## Codex reset credits
+
+A banked reset is a one-use allowance attached to a Codex account. Its expiry is
+the deadline to use it. The account's regular quota windows have their own refresh dates.
+Fleet reads the available count from the account's `wham/usage` response. For
+a positive or missing count it reads `wham/rate-limit-reset-credits` with the same
+bearer and workspace. The details endpoint's count takes precedence, even when
+the list is capped. Fleet uses each available credit's ID once and reads future
+expiry timestamps. A failed details request leaves the usage count and quota
+windows available. [Codex backend client](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/backend-client/src/client/rate_limit_resets.rs)
+
+The optional details request has the same five-second timeout as the Codex app server.
+A 429 pauses detail reads for that credential for at least five minutes and honors
+a later Retry-After. [Codex details timeout and fallback](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/request_processors/account_processor/rate_limit_resets.rs)
+
+The Providers header shows the count and first expiry for the signed-in account.
+An incomplete list reads `earliest known`. A count without dates appears on its
+own. A reported zero reads `No resets` and missing or stale data reads
+`Resets unknown`. After a displayed deadline passes, a new reading confirms
+the balance. In the final 24 hours, only the hourglass turns amber and the summary
+includes the local time so an imminent deadline is visible in the list. Hover
+and VoiceOver give the exact local date and time. The account menu groups
+available resets with the same expiry. Quota percentages, Lowest and
+threshold notifications continue to use the main quota windows.
+
 ## Qwen Token Plan quota
 
 Qwen Code's API key does not expose its plan quota, and qwen.ai subscriptions

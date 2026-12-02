@@ -619,6 +619,9 @@ struct ProviderLimitRow: View {
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
     private var presentation: MenuConnectionState { MenuConnectionState(status: status) }
+    private var showsResetCredits: Bool {
+        status.providerID == "codex" && !entry.isSetup && !entry.account.badge.isEmpty && status.authentication == .signedIn
+    }
     private var color: Color { presentation.available ? rowColor(for: status) : FleetPalette.muted }
     private var markAccessibility: String {
         switch mark {
@@ -665,6 +668,9 @@ struct ProviderLimitRow: View {
                 .accessibilityLabel("\(status.name) (\(entry.accountScope)) actions")
                 .accessibilityHint(Text(subscription))
                 Spacer(minLength: 8)
+                if showsResetCredits {
+                    CodexResetCreditLabel(credits: status.codexResetCredits)
+                }
             }
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
@@ -717,6 +723,14 @@ struct ProviderLimitRow: View {
     func accountActions() -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
+        if showsResetCredits, let credits = status.codexResetCredits,
+           let first = credits.earliestExpiry, first > .now {
+            let groups = Dictionary(grouping: credits.expirations, by: { $0 })
+            for (date, group) in groups.sorted(by: { $0.key < $1.key }) {
+                let label = group.count == 1 ? "1 reset expires" : "\(group.count) resets expire"
+                items.append(.info("\(label) \(date.formatted(date: .abbreviated, time: .shortened))"))
+            }
+        }
         if !items.isEmpty { items.append(nil) }
         if entry.isSetup {
             items.append(.init(title: "Set up connection", enabled: !busy) {

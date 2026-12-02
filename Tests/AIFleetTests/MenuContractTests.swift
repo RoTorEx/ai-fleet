@@ -253,6 +253,44 @@ final class MenuContractTests: XCTestCase {
         XCTAssertEqual(mapped.quotaFailureReason, .rateLimited)
         XCTAssertEqual(MenuConnectionState(status: mapped).detail, "Quota requests limited")
     }
+
+    func testResetCreditCountsAndDeadlinesStayIndependentOfQuotaWindows() throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func balance(_ json: String) throws -> CodexResetCredits? {
+            let report = try decoder.decode(CodexResetCreditReport.self, from: Data(json.utf8))
+            let formatter = ISO8601DateFormatter()
+            return report.balance(at: now) { $0.flatMap(formatter.date(from:)) }
+        }
+        let partial = try XCTUnwrap(balance(#"""
+        {"available_count":4,"credits":[
+          {"id":"a","status":"available","expires_at":"1970-01-03T00:00:00Z"},
+          {"id":"a","status":"available","expires_at":"1970-01-03T00:00:00Z"},
+          {"id":"b","status":"available","expires_at":null},
+          {"id":"c","status":"available","expires_at":"not a date"},
+          {"id":"d","status":"available","expires_at":"1969-12-31T23:59:59Z"},
+          {"id":"e","status":"redeeming","expires_at":"1970-01-02T00:00:00Z"},17]}
+        """#))
+        let first = try XCTUnwrap(partial.earliestExpiry)
+        XCTAssertEqual(partial.expirations, [now.addingTimeInterval(2 * QuotaPace.daySeconds)])
+        let text = CodexResetCreditText(partial, now: now)
+        XCTAssertEqual(text.count, "4 resets")
+        XCTAssertTrue(text.deadline?.hasPrefix("earliest known ") == true)
+        XCTAssertTrue(text.detail.contains("3 expiries unknown"))
+        XCTAssertFalse(text.urgent)
+        XCTAssertEqual(CodexResetCreditText(partial, now: first).count, "Resets unknown")
+        XCTAssertTrue(CodexResetCreditText(partial, now: first.addingTimeInterval(-3600)).urgent)
+        XCTAssertEqual(CodexResetCreditText(try balance(#"{"available_count":0}"#), now: now).count, "No resets")
+        let countOnly = CodexResetCreditText(try balance(#"{"available_count":1,"credits":"invalid"}"#), now: now)
+        XCTAssertEqual(countOnly.count, "1 reset")
+        XCTAssertNil(countOnly.deadline)
+        XCTAssertNil(try balance(#"{"available_count":-1}"#))
+        let oldPayload = #"{"rate_limit":{"primary_window":{"used_percent":55}},"rate_limit_reset_credits":"invalid"}"#
+        let usage = try decoder.decode(CodexUsageResponse.self, from: Data(oldPayload.utf8))
+        XCTAssertNil(usage.rateLimitResetCredits)
+        XCTAssertEqual(usage.rateLimit?.primaryWindow?.usedPercent, 55)
+    }
 }
 
 private final class ActionMenuTrackingFixture: NSMenu {

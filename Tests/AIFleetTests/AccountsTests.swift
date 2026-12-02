@@ -210,6 +210,24 @@ final class AccountsTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveCodexResetBalance() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLEET_TEST_LIVE_CODEX_RESETS"] == "1",
+                          "Opt in to read the standard Codex login's reset balance.")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let status = await StatusService(session: session).checkCodex(connection: .global("codex"))
+        XCTAssertEqual(status.authentication, .signedIn)
+        XCTAssertNotNil(status.account?.email)
+        let credits = try XCTUnwrap(status.codexResetCredits, "Codex did not report a reset count.")
+        XCTAssertGreaterThanOrEqual(credits.availableCount, credits.expirations.count)
+        if credits.availableCount == 0 { print("Codex confirmed a zero reset balance.") }
+        else if let date = credits.earliestExpiry {
+            XCTAssertGreaterThan(date, Date())
+            print("Codex supplied a positive reset count and an expiration.")
+        } else { print("Codex supplied a positive reset count without an expiration.") }
+    }
+
+    @MainActor
     func testCodexAndKimiRequestsStayScopedAndRefreshOnlyOriginatingKimiFile() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -231,6 +249,12 @@ final class AccountsTests: XCTestCase {
             let codexResult = await service.checkCodex(connection: codex)
             let kimiResult = await service.checkKimi(connection: kimi)
             XCTAssertEqual(codexResult.remainingPercent, id == "a" ? 80 : 10)
+            let credits = try XCTUnwrap(codex.status(from: codexResult).codexResetCredits)
+            XCTAssertEqual(credits.availableCount, id == "a" ? 3 : 1)
+            XCTAssertEqual(credits.earliestExpiry, id == "a" ? ISO8601DateFormatter().date(from: "2099-12-04T17:00:00Z") : nil)
+            XCTAssertFalse(credits.hasAllExpirations)
+            XCTAssertNil(codexResult.withQuotaNotice("Last known").codexResetCredits)
+            XCTAssertNil(codexResult.withAuthentication(.signInRequired).codexResetCredits)
             XCTAssertEqual(kimiResult.remainingPercent, id == "a" ? 80 : 10)
             let written = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: kimi.credentialURL()!)) as? [String: Any])
             XCTAssertEqual(written["access_token"] as? String, "test-\(id)")
@@ -252,6 +276,7 @@ private final class AccountQuotaProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let body: String
+        var status = 200
         if request.url?.host == "auth.kimi.com" {
             let data = request.httpBody ?? request.httpBodyStream.map { stream in
                 stream.open()
@@ -266,15 +291,36 @@ private final class AccountQuotaProtocol: URLProtocol {
             let id = request.value(forHTTPHeaderField: "Authorization") == "Bearer test-b" ? "b" : "a"
             let used = id == "a" ? 20 : 90
             if request.url?.host == "chatgpt.com" {
+                XCTAssertEqual(request.httpMethod, "GET")
                 guard request.value(forHTTPHeaderField: "ChatGPT-Account-ID") == "workspace-\(id)" else {
                     client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired)); return
                 }
-                body = "{\"rate_limit\":{\"primary_window\":{\"used_percent\":\(used),\"limit_window_seconds\":18000}}}"
+                switch request.url?.path {
+                case "/backend-api/wham/usage":
+                    body = """
+                    {"rate_limit":{"primary_window":{"used_percent":\(used),"limit_window_seconds":18000}},
+                     "rate_limit_reset_credits":{"available_count":1}}
+                    """
+                case "/backend-api/wham/rate-limit-reset-credits" where id == "a":
+                    body = """
+                    {"available_count":3,"credits":[
+                      {"id":"late","status":"available","expires_at":"2099-12-10T18:00:00.500Z"},
+                      {"id":"used","status":"redeemed","expires_at":"2099-12-03T18:00:00Z"},
+                      {"id":"first","status":"available","expires_at":"2099-12-04T18:00:00+01:00"}]}
+                    """
+                case "/backend-api/wham/rate-limit-reset-credits":
+                    status = 429
+                    body = "{}"
+                default:
+                    XCTFail("Unexpected Codex read")
+                    status = 404
+                    body = "{}"
+                }
             } else {
                 body = "{\"usage\":{\"limit\":100,\"used\":\(used)}}"
             }
         }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
