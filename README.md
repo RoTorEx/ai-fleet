@@ -306,7 +306,7 @@ make release
 make release-push
 ```
 
-`make release` prompts for the exact `MAJOR.MINOR.PATCH` version, verifies the
+`make release` accepts `VERSION=MAJOR.MINOR.PATCH` or prompts for the exact numeric bundle version, verifies the
 repository, updates `AppBundle/Info.plist` and `CHANGELOG.md`, creates a release
 commit, and adds the annotated `vMAJOR.MINOR.PATCH` tag. `make release-push`
 pushes `main` and the tag; CI builds, verifies, and attaches the release assets.

@@ -43,7 +43,7 @@ git -C "$fixture" push -u origin main >/dev/null
 
 (
     cd "$fixture"
-    printf '1.2.3\n' | make release >/dev/null
+    MAKEFLAGS= make release VERSION=1.2.3 >/dev/null
 )
 
 test "$(git -C "$fixture" tag --points-at HEAD)" = 'v1.2.3'
