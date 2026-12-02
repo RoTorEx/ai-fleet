@@ -97,6 +97,7 @@
   .provider-row .row strong { flex: 1; }
   .provider-row p { margin: 0; }
   .provider-row .icon { min-height: 25px; }
+  .reset-credits { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
   .quota-line { display: grid; grid-template-columns: 1fr 5em minmax(8em, auto); gap: 7px; color: var(--muted); font-size: 13px; }
   .quota-line strong { color: var(--text); text-align: right; }
   .agent-filters button { flex: 0 0 auto; padding-inline: 6px; white-space: nowrap; font-size: 13px; }
@@ -209,7 +210,7 @@ const providers = {
   antigravity: { label: "Antigravity", models: [] }
 };
 const initialAccounts = [
-  { id: "studio", name: "Studio", badge: "α", email: "studio@example.test", services: { codex: "connected", kimi: "connected", glm: "setup", qwen: "signin" } },
+  { id: "studio", name: "Studio", badge: "α", email: "studio@example.test", codexResets: { count: 3, firstInHours: 48 }, services: { codex: "connected", kimi: "connected", glm: "setup", qwen: "signin" } },
   { id: "personal", name: "Personal", badge: "β", email: "personal@example.test", services: { claude: "signin", grok: "signin" } },
   { id: "work", name: "Work", badge: "γ", email: "work@example.test", services: { claude: "connected", antigravity: "signin" } }
 ];
@@ -275,6 +276,7 @@ const choice = (id, object, current, test = id) =>
 const fmt = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dateTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value;
 const count = n => fmt.format(n);
 const percent = n => n.toFixed(1) + "%";
@@ -357,12 +359,21 @@ function providersView() {
       '% left</strong><time>↻ ' + dateTime.format(+now + window.hours * hour) + '</time></div>'
     ).join("") : '<p class="muted">' + readiness + '</p>';
     const key = esc(id + "/" + account.id);
+    let resets = "";
+    if (id === "codex" && status === "connected") {
+      const balance = fixture === "live" ? account.codexResets : null;
+      const expiry = balance && new Date(+now + balance.firstInHours * hour);
+      resets = balance
+        ? '<span class="reset-credits muted" title="' + balance.count + ' resets available. Earliest expiration ' +
+          dateTime.format(expiry) + '">⌛︎ ' + balance.count + ' resets · first expires ' + shortDate.format(expiry) + '</span>'
+        : '<span class="reset-credits muted">Resets unknown</span>';
+    }
     return '<article class="provider-row"><div class="row"><strong>' +
       (data.launch[id] === account.id ? "→ " : "") + label + '</strong>' +
       btn("ⓘ", "provider-status", 'class="icon ghost" data-key="' + key + '" aria-label="' + label + ' status"') +
       (providers[id].models.length ? btn(chartIcon, "quota", 'class="icon ghost" data-key="' + key +
         '" aria-label="' + label + ' quota" ' + (id === "claude" && status === "connected" ? hook("quota-claude") : "")) : "") +
-      '</div>' + limits + '</article>';
+      resets + '</div>' + limits + '</article>';
   }).join("") + '</div>' : empty("No visible providers", "Enable a provider in General or add one in Accounts."));
 }
 function agentsView() {

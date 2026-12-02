@@ -142,6 +142,37 @@ final class CodexTerminalLaunchTests: XCTestCase {
                                                            explicitSelection: selection))
     }
 
+    func testSavedCopyIsNeverUsedWhileTheStandardHomeHoldsThatAccount() throws {
+        let f = try fixture()
+        let standard = f.home.appendingPathComponent(".codex")
+        let alphaHome = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)
+        try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
+        let envFile = ShellLaunchEnvironment.environmentFile(home: f.home)
+        let routed = "CODEX_HOME=\(alphaHome.path)\nCODEX_SQLITE_HOME=\(standard.path)\n"
+        XCTAssertEqual(try String(contentsOf: envFile, encoding: .utf8), routed)
+
+        // The standard home now holds alpha, e.g. after `codex login` in an ordinary terminal.
+        let alphaAuth = try Data(contentsOf: alphaHome.appendingPathComponent("auth.json"))
+        try alphaAuth.write(to: standard.appendingPathComponent("auth.json"))
+        XCTAssertEqual(try CodexTerminalLaunch.credentialDirectory(f.alpha, home: f.home), standard)
+        XCTAssertEqual(try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: f.environment,
+                                                   explicitSelection: f.alpha).directory, standard)
+
+        try Data("{\"tokens\":".utf8).write(to: standard.appendingPathComponent("auth.json"))
+        XCTAssertThrowsError(try CodexTerminalLaunch.plan(arguments: [], home: f.home, environment: f.environment,
+                                                         explicitSelection: f.alpha)) {
+            XCTAssertEqual($0 as? CodexTerminalLaunch.Failure, .standardLoginUnreadable)
+        }
+        try ShellLaunchEnvironment.write(home: f.home)
+        XCTAssertEqual(try String(contentsOf: envFile, encoding: .utf8), routed,
+                       "Terminals keep the last routing while the standard login cannot be read")
+
+        try alphaAuth.write(to: standard.appendingPathComponent("auth.json"))
+        try ShellLaunchEnvironment.write(home: f.home)
+        XCTAssertEqual(try String(contentsOf: envFile, encoding: .utf8), "",
+                       "New terminals use the standard home once it holds the selected account")
+    }
+
     func testOrdinaryCommandsRunNativelyAndOnlyExplicitLaunchesAreRouted() throws {
         let f = try fixture()
         try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)

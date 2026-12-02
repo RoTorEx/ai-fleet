@@ -33,6 +33,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private var task: Task<Void, Never>?
     private let session: URLSession
     private let codexQuotaPoller: QuotaRequestPoller
+    private var codexCreditDetailsRetryAt: [String: Date] = [:]
     private let kimiQuotaPoller: QuotaRequestPoller
     private var kimiProfiles: [String: (endpoint: URL, tokenDigest: SHA256.Digest, identity: ProviderAccountIdentity)] = [:]
     private let connectionCheck: ((ProviderConnection) async -> ProviderStatus)?
@@ -949,7 +950,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
             let measuredAt = Date()
             let windows = candidates.map(\.providerWindow)
-            let identity = windows.contains { $0.historyPeriod != nil }
+            let identity = windows.contains { $0.isQuotaCycle }
                 ? await kimiIdentity(accessToken: token, usagesURL: url, connectionID: connection.id) : nil
             return .init(status: ProviderStatus(
                 id: "kimi",
@@ -989,7 +990,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let userId: String
             let email: String?
         }
-        guard let (data, response) = try? await session.data(for: request, delegate: KimiProfileRedirectGuard()),
+        guard let (data, response) = try? await session.data(for: request, delegate: QuotaRedirectGuard()),
               let http = response as? HTTPURLResponse, http.url == url, (200..<300).contains(http.statusCode),
               let profile = try? decoder.decode(Profile.self, from: data), !profile.userId.isEmpty,
               let host = url.host else { return nil }
@@ -1071,12 +1072,12 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         let source = (credentials.accountID ?? "") + "\u{0}" + credentials.accessToken
         let key = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
         let status = await codexQuotaPoller.status(key: key, manualRequestID: manualRequestID) {
-            await self.fetchCodexStatus(credentials: credentials)
+            await self.fetchCodexStatus(credentials: credentials, key: key)
         }
         return status.withAccount(credentials.identity)
     }
 
-    private func fetchCodexStatus(credentials: (accessToken: String, accountID: String?, identity: ProviderAccountIdentity?)) async -> QuotaFetchResult {
+    private func fetchCodexStatus(credentials: (accessToken: String, accountID: String?, identity: ProviderAccountIdentity?), key: String) async -> QuotaFetchResult {
         let url = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
         var request = URLRequest(url: url)
         request.setValue("Bearer \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
@@ -1086,7 +1087,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         request.timeoutInterval = 15
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request, delegate: QuotaRedirectGuard())
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 if let http = response as? HTTPURLResponse, http.statusCode == 401 {
                     return QuotaFetchResult(status: Self.unavailableStatus(for: ProviderCatalog.codex))
@@ -1101,6 +1102,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                                          detail: "Unavailable", lastUpdated: Date()))
             }
             let decoded = try decoder.decode(CodexUsageResponse.self, from: data)
+            let credits = await codexResetCredits(for: request, key: key, summary: decoded.rateLimitResetCredits)
             let candidates = [
                 ("primary", decoded.rateLimit?.primaryWindow),
                 ("secondary", decoded.rateLimit?.secondaryWindow)
@@ -1110,7 +1112,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 }
             guard let selected = candidates.min(by: { $0.remaining < $1.remaining }) else {
                 return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
-                                         detail: "No limit data", lastUpdated: Date()))
+                                         detail: "No limit data", lastUpdated: Date(), codexResetCredits: credits))
             }
 
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
@@ -1123,12 +1125,37 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 remainingPercent: selected.remaining,
                 windowLabel: selected.label,
                 resetAt: selected.resetAt,
-                limitWindows: candidates.map(\.providerWindow)
+                limitWindows: candidates.map(\.providerWindow),
+                codexResetCredits: credits
             ))
         } catch {
             return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .offline,
                 detail: "Offline", lastUpdated: Date(), quotaFailure: error is DecodingError ? .invalidResponse : .network))
         }
+    }
+
+    private func codexResetCredits(for usageRequest: URLRequest, key: String,
+                                   summary: CodexResetCreditReport?) async -> CodexResetCredits? {
+        let fallback = summary?.balance(at: Date(), parseDate: parseISO8601)
+        if fallback?.availableCount == 0 { return fallback }
+        if let retryAt = codexCreditDetailsRetryAt[key], retryAt > Date() { return fallback }
+        codexCreditDetailsRetryAt.removeValue(forKey: key)
+
+        var request = usageRequest
+        request.url = usageRequest.url?.deletingLastPathComponent().appendingPathComponent("rate-limit-reset-credits")
+        request.timeoutInterval = 5
+        guard let (data, response) = try? await session.data(for: request, delegate: QuotaRedirectGuard()),
+              let http = response as? HTTPURLResponse else { return fallback }
+        if http.statusCode == 429 {
+            let now = Date()
+            let retry = QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: now)
+            codexCreditDetailsRetryAt = codexCreditDetailsRetryAt.filter { $0.value > now }
+            codexCreditDetailsRetryAt[key] = max(now.addingTimeInterval(QuotaRequestPoller.initialBackoff), retry ?? now)
+            return fallback
+        }
+        guard (200..<300).contains(http.statusCode),
+              let details = try? decoder.decode(CodexResetCreditReport.self, from: data) else { return fallback }
+        return details.balance(at: Date(), parseDate: parseISO8601) ?? fallback
     }
 
     // MARK: - Auth readers
@@ -1287,7 +1314,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 }
 
-private final class KimiProfileRedirectGuard: NSObject, URLSessionTaskDelegate {
+private final class QuotaRedirectGuard: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

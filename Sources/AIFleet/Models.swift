@@ -9,6 +9,8 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
     let limitCount: Int?
     let unit: String?
     let weeklyModel: String?
+    /// Independent model groups have their own short and weekly windows.
+    let quotaGroup: String?
     /// An estimate of the plan's tokens left, shown on hover; nil when no estimate is possible.
     var estimatedTokensLeft: Int? = nil
 
@@ -20,7 +22,8 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
         usedCount: Int? = nil,
         limitCount: Int? = nil,
         unit: String? = nil,
-        weeklyModel: String? = nil
+        weeklyModel: String? = nil,
+        quotaGroup: String? = nil
     ) {
         self.id = id
         self.label = label
@@ -30,6 +33,7 @@ struct ProviderLimitWindow: Codable, Identifiable, Equatable {
         self.limitCount = limitCount
         self.unit = unit
         self.weeklyModel = weeklyModel
+        self.quotaGroup = quotaGroup
     }
 }
 
@@ -44,6 +48,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     let windowLabel: String?
     let resetAt: Date?
     let limitWindows: [ProviderLimitWindow]
+    let codexResetCredits: CodexResetCredits?
     let account: ProviderAccountIdentity?
     let notificationScope: String
     let quotaNotice: String?
@@ -61,6 +66,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         windowLabel: String? = nil,
         resetAt: Date? = nil,
         limitWindows: [ProviderLimitWindow] = [],
+        codexResetCredits: CodexResetCredits? = nil,
         providerID: String? = nil,
         account: ProviderAccountIdentity? = nil,
         notificationScope: String? = nil,
@@ -79,6 +85,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         self.windowLabel = windowLabel
         self.resetAt = resetAt
         self.limitWindows = limitWindows
+        self.codexResetCredits = codexResetCredits
         self.account = account
         self.notificationScope = notificationScope ?? id
         self.quotaNotice = quotaNotice
@@ -161,14 +168,23 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         state != .notInstalled
     }
 
+    func blockingWindow(for window: ProviderLimitWindow) -> ProviderLimitWindow? {
+        guard let duration = window.durationSeconds else { return nil }
+        return limitWindows.filter { candidate in
+            candidate.id != window.id && candidate.quotaGroup == window.quotaGroup && candidate.remainingPercent <= 0 &&
+                (candidate.durationSeconds ?? 0) > duration
+        }.min { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
+    }
+
     func withAccount(_ identity: ProviderAccountIdentity?) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, providerID: providerID, account: identity,
+                       limitWindows: limitWindows, codexResetCredits: codexResetCredits, providerID: providerID, account: identity,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
 
+    /// Old quota windows can be shown as stale. Spendable resets need a confirmed balance.
     func withQuotaNotice(_ notice: String, reason: QuotaFailure? = nil) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
@@ -179,7 +195,8 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     func withAuthentication(_ authentication: Authentication) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, providerID: providerID, account: account,
+                       limitWindows: limitWindows, codexResetCredits: authentication == .signedIn ? codexResetCredits : nil,
+                       providerID: providerID, account: account,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
@@ -189,7 +206,9 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
 extension ProviderLimitWindow {
     /// The monthly window is labeled "1m", which on its own would read as one minute.
     var durationSeconds: Double? {
-        id == "monthly" ? 30 * 24 * 60 * 60 : AIFleet.durationSeconds(for: label)
+        if id == "monthly" { return 30 * 24 * 60 * 60 }
+        let period = quotaGroup == nil ? label : String(label.prefix(while: { $0 != " " }))
+        return AIFleet.durationSeconds(for: period)
     }
 }
 
@@ -311,8 +330,17 @@ struct KimiOAuthRefreshResponse: Codable {
 
 // MARK: - Codex
 
-struct CodexUsageResponse: Codable {
+struct CodexUsageResponse: Decodable {
     let rateLimit: RateLimit?
+    let rateLimitResetCredits: CodexResetCreditReport?
+
+    private enum CodingKeys: String, CodingKey { case rateLimit, rateLimitResetCredits }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        rateLimit = try values.decodeIfPresent(RateLimit.self, forKey: .rateLimit)
+        rateLimitResetCredits = try? values.decode(CodexResetCreditReport.self, forKey: .rateLimitResetCredits)
+    }
 
     struct RateLimit: Codable {
         let primaryWindow: Window?
@@ -385,4 +413,13 @@ extension KeyedDecodingContainer {
         }
         return nil
     }
+}
+
+extension ProviderLimitWindow {
+    var isWeeklyQuota: Bool {
+        durationSeconds == QuotaPace.weekSeconds || weeklyModel != nil
+    }
+
+    /// A weekly or monthly allowance, as opposed to a short rolling window.
+    var isQuotaCycle: Bool { id == "monthly" || isWeeklyQuota }
 }

@@ -30,7 +30,6 @@ struct FleetMenuRoot: View {
     @ObservedObject var agents: AgentSessionsService
     let service: StatusService
     let openSettings: () -> Void
-    let openStatistics: () -> Void
     let openLogs: () -> Void
 
     var body: some View {
@@ -38,7 +37,7 @@ struct FleetMenuRoot: View {
             if !screen.isOpen {
                 Color.clear.frame(width: 1, height: 1)
             } else {
-                AIFleetMenuView(openSettings: openSettings, openStatistics: openStatistics, openLogs: openLogs,
+                AIFleetMenuView(openSettings: openSettings, openLogs: openLogs,
                                 screen: screen, agents: agents)
                     .environmentObject(service)
                     .environmentObject(AppSettings.shared)
@@ -218,7 +217,6 @@ final class StatusBarController: NSObject {
     private let panel: FleetMenuPanel
     private var previousApp: NSRunningApplication?
     private let openSettings: (NSRect?) -> Void
-    private let openStatistics: (NSRect?) -> Void
     private let openLogs: (NSRect?) -> Void
     private var globalClickMonitor: Any?
     private var localEventMonitor: Any?
@@ -231,21 +229,18 @@ final class StatusBarController: NSObject {
         service: StatusService,
         agents: AgentSessionsService,
         openSettings: @escaping (NSRect?) -> Void,
-        openStatistics: @escaping (NSRect?) -> Void,
         openLogs: @escaping (NSRect?) -> Void
     ) {
         self.agents = agents
         self.openSettings = openSettings
-        self.openStatistics = openStatistics
         self.openLogs = openLogs
         // The root view is built before `self` exists; its actions resolve through this box.
-        var actions: (settings: () -> Void, statistics: () -> Void, logs: () -> Void) = ({}, {}, {})
+        var actions: (settings: () -> Void, logs: () -> Void) = ({}, {})
         hostingController = NSHostingController(rootView: FleetMenuRoot(
             screen: screen,
             agents: agents,
             service: service,
             openSettings: { actions.settings() },
-            openStatistics: { actions.statistics() },
             openLogs: { actions.logs() }
         ))
         hostingController.sizingOptions = [.preferredContentSize]
@@ -254,7 +249,6 @@ final class StatusBarController: NSObject {
 
         actions = (
             settings: { [weak self] in self?.openWindowFromMenu(openSettings) },
-            statistics: { [weak self] in self?.openWindowFromMenu(openStatistics) },
             logs: { [weak self] in self?.openWindowFromMenu(openLogs) }
         )
 
@@ -488,9 +482,6 @@ final class StatusBarController: NSObject {
                 case ",":
                     self.openWindowFromMenu(self.openSettings)
                     return nil
-                case "s":
-                    self.openWindowFromMenu(self.openStatistics)
-                    return nil
                 case "l":
                     self.openWindowFromMenu(self.openLogs)
                     return nil
@@ -557,7 +548,7 @@ final class StatusBarController: NSObject {
         guard let identifier = event.window?.identifier?.rawValue else {
             return false
         }
-        return identifier == "ai-fleet-settings" || identifier == MenuQuotaHistory.windowIdentifier.rawValue
+        return identifier == "ai-fleet-settings"
     }
 }
 

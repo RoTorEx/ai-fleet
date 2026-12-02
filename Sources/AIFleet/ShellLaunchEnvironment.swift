@@ -68,10 +68,19 @@ enum ShellLaunchEnvironment {
     /// vendor CLI keeps its own default home (for Claude this also keeps its Keychain item).
     static func values(home: URL) -> [String: String] {
         var result: [String: String] = [:]
-        if let selection = try? CodexTerminalLaunch.readSelection(home: home), !selection.usesStandardHome,
-           let directory = try? CodexTerminalLaunch.profileDirectory(selection, home: home) {
-            result["CODEX_HOME"] = directory.path
-            result["CODEX_SQLITE_HOME"] = home.appendingPathComponent(".codex").path
+        if let selection = try? CodexTerminalLaunch.readSelection(home: home), !selection.usesStandardHome {
+            let standard = home.appendingPathComponent(".codex")
+            do {
+                // The standard home owns refresh whenever it holds the selected account.
+                let directory = try CodexTerminalLaunch.credentialDirectory(selection, home: home)
+                if directory != standard {
+                    result["CODEX_HOME"] = directory.path
+                    result["CODEX_SQLITE_HOME"] = standard.path
+                }
+            } catch CodexTerminalLaunch.Failure.standardLoginUnreadable {
+                // Codex may be rewriting its login: keep the last routing until it can be read.
+                for key in ["CODEX_HOME", "CODEX_SQLITE_HOME"] { result[key] = exported(home: home)[key] }
+            } catch {}
         }
         // Only providers with Switch export a selection: a stale choice for a provider without
         // Switch (Qwen) could otherwise never be undone from the UI.
@@ -82,6 +91,16 @@ enum ShellLaunchEnvironment {
             if let value = scoped[selector] { result[selector] = value }
         }
         return result.filter { managedKeys.contains($0.key) && $0.value.hasPrefix("/") && !$0.value.contains(where: \.isNewline) }
+    }
+
+    private static func exported(home: URL) -> [String: String] {
+        guard let text = try? String(contentsOf: environmentFile(home: home), encoding: .utf8) else { return [:] }
+        var values: [String: String] = [:]
+        for line in text.split(separator: "\n") {
+            guard let separator = line.firstIndex(of: "=") else { continue }
+            values[String(line[..<separator])] = String(line[line.index(after: separator)...])
+        }
+        return values
     }
 
     /// Rewrites the environment file from the stored selections. Call after every selection change.

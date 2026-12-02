@@ -138,10 +138,9 @@ final class AccountProviderPresentationTests: XCTestCase {
         accounts.attachGlobal("codex", to: personal.id)
         accounts.attachGlobal("codex", to: work.id)
         accounts.attachGlobal("claude", to: third.id)
-        let measure: (URL, Bool) async -> CodexMonitoringResult = { directory, _ in
+        let measure: (URL) async -> CodexMonitoringResult = { directory in
             let email = try! String(contentsOf: directory.appendingPathComponent("auth.json"))
-            return CodexMonitoringResult(status: self.status(email, remaining: email == personal.email ? 87 : 24),
-                                         usage: nil, usageError: nil)
+            return CodexMonitoringResult(status: self.status(email, remaining: email == personal.email ? 87 : 24))
         }
         let codex = CodexMonitoringStore(defaults: defaults, root: root, measure: measure)
         for account in [personal, work] {
@@ -267,7 +266,7 @@ final class AccountProviderPresentationTests: XCTestCase {
     }
 
     @MainActor
-    func testWrongBrowserAccountDoesNotExposeItsQuotaOrTokenTotalUnderWorkBadge() async throws {
+    func testWrongBrowserAccountDoesNotExposeItsQuotaUnderWorkBadge() async throws {
         let suite = TestDefaults.suite("bound-account-mismatch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { TestDefaults.remove(suite, from: defaults) }
@@ -277,10 +276,8 @@ final class AccountProviderPresentationTests: XCTestCase {
         let accounts = AccountStore(defaults: defaults)
         let account = accounts.add(email: "work@example.test")
         accounts.attachGlobal("codex", to: account.id)
-        let codex = CodexMonitoringStore(defaults: defaults, root: root, measure: { _, _ in
-            CodexMonitoringResult(status: self.status("personal@example.test", remaining: 99),
-                usage: CodexAccountUsage(lifetimeTokens: 1234, peakDailyTokens: nil, longestRunningTurnSeconds: nil,
-                    currentStreakDays: nil, longestStreakDays: nil, daily: [], fetchedAt: Date()), usageError: nil)
+        let codex = CodexMonitoringStore(defaults: defaults, root: root, measure: { _ in
+            CodexMonitoringResult(status: self.status("personal@example.test", remaining: 99))
         })
         let profile = codex.ensureProfile(for: account)
         let directory = try codex.directory(for: profile)
@@ -292,7 +289,6 @@ final class AccountProviderPresentationTests: XCTestCase {
         XCTAssertNil(displayed.remainingPercent)
         XCTAssertTrue(displayed.limitWindows.isEmpty)
         XCTAssertEqual(displayed.authentication, .unknown)
-        XCTAssertNil(codex.usage(for: account, global: displayed, accounts: accounts.visibleAccounts))
     }
 
     func testBriefRateLimitPauseKeepsLastKnownLimitsLookingCurrent() {

@@ -31,7 +31,7 @@ actor QuotaRequestPoller {
     /// restarts the period. Manual refresh still requests at once.
     static let cautionInterval: TimeInterval = 15 * 60
     static let cautionPeriod: TimeInterval = 2 * 60 * 60
-    private static let initialBackoff: TimeInterval = 300
+    static let initialBackoff: TimeInterval = 300
     private static let maxBackoff: TimeInterval = 3600
 
     private struct Entry: Codable {
@@ -111,7 +111,10 @@ actor QuotaRequestPoller {
         if let caution, !result.rateLimited {
             interval = max(interval, min(Self.cautionInterval, caution.timeIntervalSince(startedAt)))
         }
-        let automaticAt = startedAt.addingTimeInterval(interval)
+        var automaticAt = startedAt.addingTimeInterval(interval)
+        if caution == nil, let expiry = result.status.codexResetCredits?.earliestExpiry, expiry > startedAt {
+            automaticAt = min(automaticAt, expiry)
+        }
         let entry: Entry
         if result.rateLimited {
             let failures = min(5, (previous?.rateLimitFailures ?? defaults?.integer(forKey: prefix + ".failures") ?? 0) + 1)

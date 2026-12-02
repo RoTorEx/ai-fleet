@@ -61,10 +61,10 @@ final class CodexAuthenticationTests: XCTestCase {
         }
     }
 
-    func testStatisticsAndAuthCannotOverlapAndReleaseGateOnFailure() throws {
+    func testAuthenticationRenewalAndLoginCannotOverlapAndReleaseGateOnFailure() throws {
         try CodexCredentialAccess.perform {
             XCTAssertThrowsError(try CodexAuthenticationOperation().run(.login, inventory: { XCTFail("Must not inspect processes"); return [] }))
-            XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: nil).read()) { error in
+            XCTAssertThrowsError(try CodexAccountUsageReader(executableURL: nil).refreshAuthentication()) { error in
                 guard case CodexAuthenticationError.busy = error else { return XCTFail("Wrong error") }
             }
         }
