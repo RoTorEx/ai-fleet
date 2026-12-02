@@ -5,21 +5,31 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     @MainActor
-    func testCodexResetPopoverAppearsOnPointerEntryAndClosesOnExit() async throws {
+    func testOnlyTheResetCountShowsExpiriesAndProviderNamesOpenTheirMenusOnFirstClick() async throws {
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
         let credits = CodexResetCredits(availableCount: 2, expirations: [
             Date(timeIntervalSinceNow: 86_400), Date(timeIntervalSinceNow: 172_800)
         ])
+        func row(_ name: String) -> some View {
+            let id = name.lowercased()
+            let connection = ProviderConnection.global(id)
+            let account = FleetAccount(id: "test-\(id)", badgeIndex: 0, name: name,
+                                       email: "\(id)@example.test", connections: [connection])
+            let status = ProviderStatus(id: id, name: name, state: .ok, detail: "", lastUpdated: .now,
+                remainingPercent: 42, limitWindows: [.init(id: "7d", label: "7d", remainingPercent: 42, resetAt: .now)],
+                codexResetCredits: id == "codex" ? credits : nil, authentication: .signedIn)
+            let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
+            return ProviderLimitRow(entry: entry, mark: "→", openSettings: {})
+                .frame(height: 50, alignment: .topLeading)
+        }
         let host = NSHostingController(rootView: VStack(spacing: 0) {
-            Text("Codex (α)").frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(CodexResetCreditHeader(credits: credits, showsCredits: true))
-                .frame(height: 20)
-            Color.clear.frame(height: 40)
+            row("Codex")
+            row("Claude")
         })
         let panel = FleetMenuPanel(content: host.view)
-        panel.layout(contentSize: NSSize(width: 318, height: 60),
-                     below: NSRect(x: screen.midX, y: screen.midY, width: 18, height: 20), in: screen)
-        panel.orderFront(nil)
+        panel.layout(contentSize: NSSize(width: 318, height: 100),
+                     below: NSRect(x: screen.minX + 180, y: screen.midY, width: 18, height: 20), in: screen)
+        panel.makeKeyAndOrderFront(nil)
         defer { panel.orderOut(nil) }
         host.view.layoutSubtreeIfNeeded()
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -34,10 +44,21 @@ final class MenuLayoutTests: XCTestCase {
         let area = try XCTUnwrap(target.trackingAreas.first { $0.options.contains(.mouseEnteredAndExited) })
         let owner = try XCTUnwrap(area.owner as? NSResponder)
         XCTAssertTrue(area.options.contains([.activeAlways, .inVisibleRect]))
-        XCTAssertTrue(target.visibleRect.contains(NSPoint(x: FleetRowMetrics.resetColumnLeading + 12, y: 5)))
-        XCTAssertNil(target.hitTest(NSPoint(x: 35, y: 5)), "The account button must still receive clicks")
+        let rect = target.convert(target.visibleRect, to: host.view)
+        let leading = FleetRowMetrics.resetColumnLeading
+        let namePoint = NSPoint(x: 40, y: rect.midY)
+        let down: CGFloat = host.view.isFlipped ? 1 : -1
+        XCTAssertEqual(rect.minX, leading, accuracy: 1)
+        for x in [leading + 3, leading + 16] {
+            XCTAssertTrue(rect.contains(NSPoint(x: x, y: rect.midY)), "Both the hourglass and digit show expiries")
+        }
+        for point in [namePoint, NSPoint(x: leading - 3, y: rect.midY), NSPoint(x: leading + 25, y: rect.midY),
+                      NSPoint(x: rect.midX, y: rect.midY + down * 20)] {
+            XCTAssertFalse(rect.contains(point), "The name, whitespace and quota line must stay outside the hover target")
+        }
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [],
+            let location = host.view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            return try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
                 eventNumber: 1, trackingNumber: 0, userData: nil))
         }
@@ -58,11 +79,17 @@ final class MenuLayoutTests: XCTestCase {
         let textWidth = min(300, try XCTUnwrap(label.cell).cellSize.width)
         XCTAssertGreaterThanOrEqual(label.visibleRect.width, floor(textWidth), "The reported dates must be readable")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(label.window).contentLayoutRect.width, textWidth)
+        XCTAssertTrue(try XCTUnwrap(label.window).ignoresMouseEvents)
         XCTAssertGreaterThan(label.visibleRect.height, try XCTUnwrap(label.font).pointSize * 2)
         target.update("No Codex resets available.")
         XCTAssertEqual(visibleDetail()?.stringValue, "No Codex resets available.")
         owner.mouseExited(with: try event(.mouseExited))
         XCTAssertNil(visibleDetail())
+        for (provider, y) in [("codex", namePoint.y), ("claude", namePoint.y + down * 50)] {
+            let location = host.view.convert(NSPoint(x: namePoint.x, y: y), to: nil)
+            try await assertFirstClickOpensAccountMenu(provider, at: location, in: panel)
+            XCTAssertNil(visibleDetail())
+        }
         owner.mouseEntered(with: try event(.mouseEntered))
         XCTAssertNotNil(visibleDetail())
         host.view.removeFromSuperview()
@@ -70,7 +97,37 @@ final class MenuLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testCodexResetCreditsFitTheHeaderAndGroupAccountMenuExpirations() throws {
+    private func assertFirstClickOpensAccountMenu(_ provider: String, at point: NSPoint, in panel: FleetMenuPanel) async throws {
+        let opened = expectation(description: "First click opens \(provider)'s account actions")
+        let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                           object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu else { return }
+                RunLoop.main.perform(inModes: [.eventTracking, .default]) { menu.cancelTrackingWithoutAnimation() }
+                XCTAssertEqual(menu.items.first?.title, "\(provider)@example.test")
+                XCTAssertTrue(menu.items.contains { $0.title == "Launch in Terminal" })
+                XCTAssertFalse(menu.items.contains { $0.title.contains("reset") })
+                opened.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        func click(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        }
+        // AppKit controls can consume the matching up event inside mouseDown.
+        let press = try click(.leftMouseDown)
+        NSApp.postEvent(try click(.leftMouseUp), atStart: true)
+        NSApp.sendEvent(press)
+        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(up)
+        }
+        await fulfillment(of: [opened], timeout: 2)
+    }
+
+    @MainActor
+    func testCodexResetCreditsFitTheHeader() throws {
         let now = Date()
         let first = now.addingTimeInterval(3 * QuotaPace.daySeconds)
         let second = now.addingTimeInterval(7 * QuotaPace.daySeconds)
@@ -94,11 +151,6 @@ final class MenuLayoutTests: XCTestCase {
             let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
             return ProviderLimitRow(entry: entry, mark: index == 0 ? "→" : "", openSettings: {})
         }
-        let titles = rows[0].accountActions().makeMenu().items.map(\.title)
-        XCTAssertEqual(titles.filter { $0.contains("reset") }, [
-            "1 reset expires \(first.formatted(date: .abbreviated, time: .shortened))",
-            "2 resets expire \(second.formatted(date: .abbreviated, time: .shortened))"
-        ])
         let width = FleetMenuLayout.width - 36
         let baseline = try XCTUnwrap(ImageRenderer(content: rows[5].frame(width: width)).nsImage).size
         for row in rows {

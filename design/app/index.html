@@ -102,9 +102,9 @@
   .provider-head > .row { grid-column: 1 / -1; flex-wrap: nowrap; }
   .provider-head:has(.reset-credits) > .row { grid-column: 1 / 3; }
   .provider-head.expiring { border-radius: 4px; background: rgb(255 204 0 / 20%); }
-  .reset-credits { white-space: nowrap; font-size: 13px; }
+  .reset-credits { justify-self: start; white-space: nowrap; font-size: 13px; }
   .reset-expiries { display: none; position: absolute; z-index: 2; top: 100%; right: 0; max-width: 100%; padding: 8px 10px; white-space: pre-line; font-size: 12px; line-height: 1.45; color: var(--text); background: var(--bar); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 3px 8px #0003; pointer-events: none; }
-  .provider-head:hover > .reset-expiries { display: block; }
+  .reset-credits:hover + .reset-expiries { display: block; }
   .quota-line { color: var(--muted); font-size: 13px; }
   .quota-line strong { color: var(--text); text-align: right; }
   .agent-filters button { flex: 0 0 auto; padding-inline: 6px; white-space: nowrap; font-size: 13px; }

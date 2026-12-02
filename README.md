@@ -240,7 +240,8 @@ quiet. The picker includes local agent sounds and macOS sounds.
 
 The menu shows the remaining quota and reset time for each limit window.
 An hourglass in the time column shows each signed-in Codex account's available
-one-use resets. Hover over the account row to see when each reset expires.
+one-use resets. Hover over the hourglass or count to see when each reset expires.
+Click the provider name to open its account actions.
 The row turns yellow when a reset has less than five days left.
 For Codex it intentionally shows only the main account limits; separate
 model-specific limits such as Spark are omitted.

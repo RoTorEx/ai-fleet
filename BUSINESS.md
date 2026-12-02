@@ -127,7 +127,7 @@ bill users.
   are intentionally ignored; they must never stand in for a missing main 5h
   window. If Codex returns the main 5h window again, the existing primary/secondary
   parsing displays it automatically. The Codex account header shows the available
-  one-use reset count. Hovering reveals each reported expiry. [Provider quota](business/provider-quota.md#codex-reset-credits)
+  one-use reset count. Hovering over the hourglass or count reveals each reported expiry. [Provider quota](business/provider-quota.md#codex-reset-credits)
 - All windows follow the current macOS light or dark appearance.
 - The menu header starts with Active/Paused and ⓘ, followed by Refresh (⌘R) and
   Options, whose icons use the same muted color. The Providers tab below carries

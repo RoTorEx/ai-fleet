@@ -724,14 +724,6 @@ struct ProviderLimitRow: View {
     func accountActions() -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
-        if showsResetCredits, let credits = status.codexResetCredits,
-           let first = credits.earliestExpiry, first > .now {
-            let groups = Dictionary(grouping: credits.expirations, by: { $0 })
-            for (date, group) in groups.sorted(by: { $0.key < $1.key }) {
-                let label = group.count == 1 ? "1 reset expires" : "\(group.count) resets expire"
-                items.append(.info("\(label) \(date.formatted(date: .abbreviated, time: .shortened))"))
-            }
-        }
         if !items.isEmpty { items.append(nil) }
         if entry.isSetup {
             items.append(.init(title: "Set up connection", enabled: !busy) {
@@ -858,13 +850,9 @@ final class ActionMenu: NSObject {
     struct Item {
         let title: String
         var enabled = true
-        /// A small secondary information line instead of a command.
-        var detail = false
         var shortcut = ""
         var children: [Item]? = nil
         let action: () -> Void
-
-        static func info(_ title: String) -> Item { Item(title: title, enabled: false, detail: true) {} }
     }
 
     private let items: [Item?]
@@ -917,10 +905,6 @@ final class ActionMenu: NSObject {
                 actions.append(item.action)
             }
             menuItem.isEnabled = item.enabled
-            if item.detail {
-                menuItem.attributedTitle = NSAttributedString(string: item.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
-            }
             menu.addItem(menuItem)
         }
         return menu
