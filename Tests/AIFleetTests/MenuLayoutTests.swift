@@ -5,23 +5,27 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     @MainActor
-    func testAntigravityModelQualifiersCanWrapInsideTheProvidersMenu() throws {
-        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini", 68.25),
-                       ("g7", "7d (Gemini, Orchestrator)", "Gemini", 89.69),
-                       ("c5", "5h (Opus, Sonnet)", "Claude", 62.0),
-                       ("c7", "7d (Opus, Sonnet)", "Claude", 81.0)].map { id, label, group, percent in
+    func testAntigravityQuotaNamesStayOnOneLineInTheProvidersMenu() throws {
+        let windows = [("g5", "5h (Gemini, Orchestrator)", "Gemini Models", 66.25),
+                       ("g7", "7d (Gemini)", "Gemini Models", 89.69),
+                       ("c5", "5h (Opus, Sonnet)", "Claude and GPT models", 0.0),
+                       ("c7", "7d (Opus, Sonnet)", "Claude and GPT models", 50.0)].map { id, label, group, percent in
             ProviderLimitWindow(id: id, label: label, remainingPercent: percent,
                                 resetAt: Date(timeIntervalSinceNow: 3600), quotaGroup: group)
         }
         let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "", lastUpdated: Date(),
-                                    remainingPercent: 62, limitWindows: windows)
+                                    remainingPercent: 0, limitWindows: windows)
         func lineHeight(_ window: ProviderLimitWindow) throws -> CGFloat {
-            let line = LimitWindowLine(window: window, status: status).frame(width: 300)
+            let line = LimitWindowLine(window: window, status: status)
+                .frame(width: FleetMenuLayout.width - 36 - FleetRowMetrics.detailIndent)
             return try XCTUnwrap(ImageRenderer(content: line).nsImage).size.height
         }
         let long = ProviderLimitWindow(id: "extra", label: "5h (Opus, Sonnet, GPT, additional family)",
                                        remainingPercent: 62, resetAt: nil, quotaGroup: "Shared")
-        XCTAssertGreaterThan(try lineHeight(long), try lineHeight(windows[2]))
+        let singleLine = try lineHeight(windows[1])
+        for window in windows + [long] {
+            XCTAssertEqual(try lineHeight(window), singleLine, window.label)
+        }
 
         let connection = ProviderConnection.global("antigravity")
         let account = FleetAccount(id: "sample", badgeIndex: 0, name: "Sample", email: "", connections: [connection])
@@ -40,18 +44,20 @@ final class MenuLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testGroupedQuotaShowsBothFractionalDigits() throws {
-        func renderedLine(_ percent: Double) throws -> Data {
-            let window = ProviderLimitWindow(id: "g5", label: "5h (Gemini, Orchestrator)",
-                                             remainingPercent: percent, resetAt: nil, quotaGroup: "Gemini")
+    func testGroupedQuotaShowsBothFractionalDigitsAndCompactsCachedLabels() throws {
+        func renderedLine(_ percent: Double, label: String = "5h (Gemini)") throws -> Data {
+            let window = ProviderLimitWindow(id: "g5", label: label, remainingPercent: percent,
+                                            resetAt: nil, quotaGroup: "Gemini Models")
             let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "",
                                         lastUpdated: nil, remainingPercent: percent, limitWindows: [window])
-            let line = LimitWindowLine(window: window, status: status).frame(width: 300)
+            let line = LimitWindowLine(window: window, status: status)
+                .frame(width: FleetMenuLayout.width - 36 - FleetRowMetrics.detailIndent)
             let renderer = ImageRenderer(content: line)
             renderer.scale = 2
             return try XCTUnwrap(renderer.cgImage?.dataProvider?.data) as Data
         }
         XCTAssertNotEqual(try renderedLine(68.25), try renderedLine(68.26))
+        XCTAssertEqual(try renderedLine(66.25, label: "5h (Gemini, Orchestrator)"), try renderedLine(66.25))
     }
 
     func testMenuPanelHangsBelowStatusItemAndStaysOnScreen() {

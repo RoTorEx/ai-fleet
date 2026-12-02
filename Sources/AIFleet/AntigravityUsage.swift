@@ -81,12 +81,21 @@ enum AntigravityUsage {
                       let window = bucket.window, let period = ["weekly": "7d", "5h": "5h"][window],
                       seen.insert(id).inserted else { return nil }
                 let reset = bucket.reset_time.flatMap(AntigravityLoginSnapshot.date)
-                return ProviderLimitWindow(id: id, label: "\(period) (\(scope))", remainingPercent: fraction * 100,
+                return ProviderLimitWindow(id: id, label: compactMenuLabel("\(period) (\(scope))"), remainingPercent: fraction * 100,
                     resetAt: reset.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }, quotaGroup: group.name)
             }
             windows += buckets.sorted { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
         }
         return windows
+    }
+
+    /// Also used when the menu restores a quota saved with the older family names.
+    static func compactMenuLabel(_ label: String) -> String {
+        guard label.contains("Orchestrator"), let opening = label.range(of: " ("), label.hasSuffix(")") else { return label }
+        let families = label[opening.upperBound...].dropLast().components(separatedBy: ", ")
+        guard families.contains("Gemini"), families.contains("Orchestrator") else { return label }
+        let visible = families.filter { $0 != "Orchestrator" }.joined(separator: ", ")
+        return String(label[..<opening.upperBound]) + visible + ")"
     }
 
     private static func modelScope(group: String, description: String?) -> String {

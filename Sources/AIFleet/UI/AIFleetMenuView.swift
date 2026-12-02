@@ -969,15 +969,18 @@ struct LimitWindowLine: View {
     var showsLabel = true
     @State private var valueHovered = false
     private var grouped: Bool { window.quotaGroup != nil }
+    private var menuLabel: String { grouped ? AntigravityUsage.compactMenuLabel(window.label) : window.label }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: grouped ? 4 : 7) {
             // Fixed columns keep periods, values and reset dates aligned across providers.
             labelText
                 .foregroundColor(windowColor)
-                .lineLimit(grouped ? nil : 1)
+                .lineLimit(1)
+                .minimumScaleFactor(grouped ? 0.85 : 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minWidth: grouped ? nil : 66, maxWidth: grouped ? .infinity : 66, alignment: .leading)
+                .help(grouped ? menuLabel : "")
 
             // Hovering swaps the percentage for the estimated tokens left in place, like the reset
             // countdown: the estimate is an overlay, so the columns never move.
@@ -987,6 +990,7 @@ struct LimitWindowLine: View {
                 .font(limitWindowFont)
                 .foregroundColor(windowColor)
                 .lineLimit(1)
+                .fixedSize(horizontal: grouped, vertical: false)
                 .opacity(showsEstimate ? 0 : 1)
                 .frame(width: grouped ? 50 : 46, alignment: .trailing)
                 .overlay(alignment: .trailing) {
@@ -1013,9 +1017,10 @@ struct LimitWindowLine: View {
     /// A qualifier such as "(Fable)" stays smaller than the period it narrows.
     private var labelText: Text {
         guard showsLabel else { return Text("") }
-        guard let split = window.label.range(of: " (") else { return Text(window.label).font(limitWindowFont) }
-        return Text(window.label[..<split.lowerBound]).font(limitWindowFont)
-            + Text(window.label[split.lowerBound...]).font(.system(size: 9, weight: .medium, design: .monospaced))
+        let label = menuLabel
+        guard let split = label.range(of: " (") else { return Text(label).font(limitWindowFont) }
+        return Text(label[..<split.lowerBound]).font(limitWindowFont)
+            + Text(label[split.lowerBound...]).font(.system(size: 9, weight: .medium, design: .monospaced))
     }
 
     private var limitWindowFont: Font {
