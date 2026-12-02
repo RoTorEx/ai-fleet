@@ -99,15 +99,20 @@ Rules:
   `(Low)`, draw on one quota. When they report the same percent and reset time
   they are one line named without the parenthetical; when they differ, each
   keeps its line.
-- Model names take their own line above the bar, as for Gemini. Lowest and
-  notifications use the lowest model.
+- Model names take their own line above the bar, as for Gemini. Lowest uses
+  the lowest model. Threshold notifications track each window separately.
 
-Automatic requests are coalesced per hashed access token and spaced at least
-five minutes apart, or 20 minutes at zero quota. Manual Refresh bypasses the
-automatic interval. HTTP 429 pauses requests for at least five minutes and honors
-a later Retry-After, including during Manual Refresh. The schedule and cooldown
-survive app restart for the same credential. HTTP 401 requires
-sign-in. HTTP 403, 429 and server or network errors keep signed-in status only
+### Polling
+
+Automatic requests for the same hashed access token share a result. While any
+measured group has quota in all its windows, the next automatic request is
+eligible after five minutes. Fleet waits 20 minutes only when every group has
+an exhausted five-hour or weekly window. On older CLIs each reported model has
+its own quota. This keeps threshold alerts current for groups that can still run.
+Manual Refresh bypasses the automatic interval. HTTP 429 pauses requests for at
+least five minutes and honors a later Retry-After, including during Manual
+Refresh. The schedule and cooldown survive app restart for the same credential.
+HTTP 401 requires sign-in. HTTP 403, 429 and server or network errors keep signed-in status only
 when userinfo already confirmed the identity in that request. A failure never
 produces measurements.
 

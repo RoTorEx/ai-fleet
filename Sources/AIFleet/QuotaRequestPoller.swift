@@ -37,7 +37,7 @@ actor QuotaRequestPoller {
     private struct Entry: Codable {
         let status: ProviderStatus
         let lastGood: ProviderStatus?
-        let automaticAt: Date
+        var automaticAt: Date
         let retryAt: Date?
         let rateLimitFailures: Int
         var cautionUntil: Date? = nil
@@ -58,6 +58,14 @@ actor QuotaRequestPoller {
         storageKey = key
         entries = defaults?.data(forKey: key)
             .flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+        // Older builds stored a twenty-minute deadline when any Antigravity group ran out.
+        if provider.id == ProviderCatalog.antigravity.id {
+            for (key, entry) in entries where entry.status.quotaState == .exhausted && entry.retryAt == nil {
+                guard !entry.status.isAccountQuotaExhausted, let measuredAt = entry.status.lastUpdated else { continue }
+                let deadline = Self.automaticDate(from: measuredAt, interval: reuseInterval, cautionUntil: entry.cautionUntil)
+                entries[key]?.automaticAt = min(entry.automaticAt, deadline)
+            }
+        }
     }
 
     func status(key: String, now: Date = Date(), manualRequestID: UUID? = nil,
@@ -105,13 +113,9 @@ actor QuotaRequestPoller {
         else { good = previous?.lastGood }
         let caution = result.rateLimited ? startedAt.addingTimeInterval(Self.cautionPeriod)
             : previous?.cautionUntil.flatMap { $0 > startedAt ? $0 : nil }
-        var interval = good?.quotaState == .exhausted ? Self.exhaustedInterval : reuseInterval
-        // The 429 itself retries on its backoff deadline; the slower pace starts with the next success.
-        // The slower pace never reaches past the end of the period, nor below the normal interval.
-        if let caution, !result.rateLimited {
-            interval = max(interval, min(Self.cautionInterval, caution.timeIntervalSince(startedAt)))
-        }
-        var automaticAt = startedAt.addingTimeInterval(interval)
+        let interval = good?.isAccountQuotaExhausted == true ? Self.exhaustedInterval : reuseInterval
+        // The 429 itself retries on its backoff deadline. Slower polling starts with the next success.
+        var automaticAt = Self.automaticDate(from: startedAt, interval: interval, cautionUntil: result.rateLimited ? nil : caution)
         if caution == nil, let expiry = result.status.codexResetCredits?.earliestExpiry, expiry > startedAt {
             automaticAt = min(automaticAt, expiry)
         }
@@ -132,6 +136,12 @@ actor QuotaRequestPoller {
         defaults?.removeObject(forKey: prefix + ".at")
         defaults?.removeObject(forKey: prefix + ".failures")
         return entry.status
+    }
+
+    private static func automaticDate(from start: Date, interval: TimeInterval, cautionUntil: Date?) -> Date {
+        let next = start.addingTimeInterval(interval)
+        guard let cautionUntil else { return next }
+        return max(next, min(start.addingTimeInterval(cautionInterval), cautionUntil))
     }
 
     private func persist(at now: Date) {

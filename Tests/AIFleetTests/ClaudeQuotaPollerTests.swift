@@ -2,6 +2,64 @@ import XCTest
 @testable import AIFleet
 
 final class ClaudeQuotaPollerTests: XCTestCase {
+    func testAntigravityKeepsPollingUntilEveryGroupHasAnExhaustedWindow() async throws {
+        let suite = TestDefaults.suite("antigravity-group-schedule")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let start = Date(timeIntervalSince1970: 1000)
+        func reading(at date: Date, geminiShort: Double, claudeShort: Double, claudeWeek: Double) -> ProviderStatus {
+            let windows = [
+                ProviderLimitWindow(id: "gemini-5h", label: "5h", remainingPercent: geminiShort, resetAt: nil, quotaGroup: "Gemini"),
+                ProviderLimitWindow(id: "gemini-week", label: "7d", remainingPercent: 80, resetAt: nil, quotaGroup: "Gemini"),
+                ProviderLimitWindow(id: "claude-5h", label: "5h (Claude)", remainingPercent: claudeShort, resetAt: nil, quotaGroup: "Claude"),
+                ProviderLimitWindow(id: "claude-week", label: "7d (Claude)", remainingPercent: claudeWeek, resetAt: nil, quotaGroup: "Claude")
+            ]
+            return ProviderStatus(id: "antigravity", name: "Antigravity", state: .limited, detail: "", lastUpdated: date,
+                                  remainingPercent: windows.map(\.remainingPercent).min(), limitWindows: windows)
+        }
+        let partial = reading(at: start, geminiShort: 0.545, claudeShort: 0, claudeWeek: 65)
+        let next = start.addingTimeInterval(300)
+        let depleted = reading(at: next, geminiShort: 0, claudeShort: 90, claudeWeek: 0)
+        XCTAssertEqual(partial.quotaState, .exhausted)
+        let poller = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.antigravity)
+        _ = await poller.status(key: "native", now: start) { .init(status: partial) }
+
+        let key = "antigravity.quota.schedule"
+        let stored = try XCTUnwrap(defaults.data(forKey: key))
+        let schedule = try XCTUnwrap(JSONSerialization.jsonObject(with: stored) as? [String: [String: Any]])
+        var old = try XCTUnwrap(schedule["native"])
+        XCTAssertEqual(old["automaticAt"] as? Double, next.timeIntervalSinceReferenceDate)
+        // Earlier versions stored a twenty-minute deadline as soon as either group hit zero.
+        old["automaticAt"] = start.addingTimeInterval(1200).timeIntervalSinceReferenceDate
+        var cautious = old
+        cautious["cautionUntil"] = start.addingTimeInterval(7200).timeIntervalSinceReferenceDate
+        defaults.set(try JSONSerialization.data(withJSONObject: ["native": old, "cautious": cautious]), forKey: key)
+
+        let restarted = QuotaRequestPoller(defaults: defaults, provider: ProviderCatalog.antigravity)
+        let cached = await restarted.status(key: "native", now: next.addingTimeInterval(-1)) {
+            XCTFail("The five-minute floor still applies")
+            return .init(status: depleted)
+        }
+        XCTAssertEqual(cached, partial)
+        let fresh = await restarted.status(key: "native", now: next) { .init(status: depleted) }
+        XCTAssertEqual(fresh, depleted)
+        let stillDepleted = await restarted.status(key: "native", now: next.addingTimeInterval(1199)) {
+            XCTFail("A spent short or weekly window in every group blocks the whole account")
+            return .init(status: partial)
+        }
+        XCTAssertEqual(stillDepleted, depleted)
+        let recovered = await restarted.status(key: "native", now: next.addingTimeInterval(1200)) { .init(status: partial) }
+        XCTAssertEqual(recovered, partial)
+
+        let duringCaution = await restarted.status(key: "cautious", now: start.addingTimeInterval(899)) {
+            XCTFail("An upgrade must honor the slower cadence after a 429")
+            return .init(status: depleted)
+        }
+        XCTAssertEqual(duringCaution, partial)
+        let afterCautionInterval = await restarted.status(key: "cautious", now: start.addingTimeInterval(900)) { .init(status: depleted) }
+        XCTAssertEqual(afterCautionInterval, depleted)
+    }
+
     func testExhaustedAccountsKeepTwentyMinuteScheduleAfterRestartAndResetTime() async throws {
         let suite = TestDefaults.suite("quota-schedule-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

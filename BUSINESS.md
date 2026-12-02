@@ -176,9 +176,12 @@ bill users.
   have a five-minute floor. [Saved Codex logins](business/codex-profiles.md) keep
   their minimum interval. All enabled accounts with a verified zero balance
   have a 20-minute interval between automatic quota requests. This applies to
-  account limits and Kimi's pay-as-you-go balance. A model-only cap such as Fable
-  does not set the account's interval. Passing the reported reset time does not
-  shorten the interval. A verified positive balance restores normal polling.
+  account limits and Kimi's pay-as-you-go balance. Antigravity uses the
+  20-minute interval only when every measured model group has an exhausted
+  window. While a group can still run, its five-minute polling floor applies.
+  A model-only cap such as Fable does not set the account's interval.
+  Passing the reported reset time does not shorten the interval.
+  A verified positive balance restores normal polling.
   Manual Refresh requests current limits for all enabled accounts, including
   saved logins, and bypasses the automatic interval. Concurrent requests and
   repeated checks of the same login during the same Refresh share one result.

@@ -164,6 +164,15 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
             (quotaState == .available || quotaState == .exhausted)
     }
 
+    var isAccountQuotaExhausted: Bool {
+        guard quotaState == .exhausted else { return false }
+        guard providerID == ProviderCatalog.antigravity.id, !limitWindows.isEmpty else { return true }
+        // Antigravity summarizes the account by its lowest window across independent groups.
+        // Older Antigravity versions report one independent window per model.
+        let groups = Dictionary(grouping: limitWindows) { $0.quotaGroup ?? $0.id }
+        return groups.values.allSatisfy { windows in windows.contains { $0.remainingPercent <= 0 } }
+    }
+
     var isInstalled: Bool {
         state != .notInstalled
     }
