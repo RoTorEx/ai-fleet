@@ -65,11 +65,11 @@ bill users.
   Only successful server identity verification confirms auth; explicit credential
   rejection uses ×. Token renewal stays with the native CLI. [Gemini](business/gemini.md) owns its auth, endpoint, model-bucket,
   request-gating and error rules.
-- Antigravity CLI, the successor of Gemini CLI, is a separate provider. Its Google
-  sign-in is read from the login Keychain and its quota per model from the same
-  endpoints the CLI calls. Fleet can start Google's browser sign-in through the
-  CLI's Agent Client Protocol. Only the CLI renews its hourly token, so with `agy`
-  closed the row reads `Open agy to renew sign-in` and shows no quota. It has one
+- Antigravity CLI, the successor of Gemini CLI, is a separate provider. Fleet
+  verifies the native Google login and reads the CLI's built-in `/usage` report
+  for five-hour and weekly quotas. Parentheses identify the models that share
+  each window. Fleet can start Google's browser sign-in through the
+  CLI's Agent Client Protocol. The CLI owns renewal of its hourly token. It has one
   native login: no private profiles, no Switch and no local sign-out.
   [Antigravity](business/antigravity.md) owns these rules.
 - GLM shows Z.ai Coding Plan quota for each explicitly linked API key. Its

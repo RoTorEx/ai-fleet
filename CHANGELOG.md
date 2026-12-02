@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show Antigravity's five-hour and weekly quotas from the native `agy /usage` report. The menu labels each period with its model families, such as `5h (Opus, Sonnet)`, and shows the reset time reported for that group.
+
 ## [2.0.0] - 2026-12-01
 
 - Breaking: Fleet is now a session manager for this Mac and keeps no usage statistics. The Statistics window, the chart button beside each provider, quota history, token and cost reports, the daily statistics refresh setting and the Codex account token reports are gone; the menu keeps each account's current quota.

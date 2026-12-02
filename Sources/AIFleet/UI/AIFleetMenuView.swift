@@ -666,7 +666,7 @@ struct ProviderLimitRow: View {
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in
-                        if ["gemini", "antigravity"].contains(status.providerID) {
+                        if ["gemini", "antigravity"].contains(status.providerID), window.quotaGroup == nil {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(window.label).font(.system(size: 10, weight: .medium, design: .monospaced))
                                     .foregroundColor(color).lineLimit(1)
@@ -968,14 +968,16 @@ struct LimitWindowLine: View {
     var isActive = true
     var showsLabel = true
     @State private var valueHovered = false
+    private var grouped: Bool { window.quotaGroup != nil }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: grouped ? 4 : 7) {
             // Fixed columns keep periods, values and reset dates aligned across providers.
             labelText
                 .foregroundColor(windowColor)
-                .lineLimit(1)
-                .frame(width: 66, alignment: .leading)
+                .lineLimit(grouped ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: grouped ? nil : 66, maxWidth: grouped ? .infinity : 66, alignment: .leading)
 
             // Hovering swaps the percentage for the estimated tokens left in place, like the reset
             // countdown: the estimate is an overlay, so the columns never move.
@@ -986,7 +988,7 @@ struct LimitWindowLine: View {
                 .foregroundColor(windowColor)
                 .lineLimit(1)
                 .opacity(showsEstimate ? 0 : 1)
-                .frame(width: 46, alignment: .trailing)
+                .frame(width: grouped ? 32 : 46, alignment: .trailing)
                 .overlay(alignment: .trailing) {
                     if showsEstimate, let estimate {
                         Text(estimate)
@@ -1002,9 +1004,9 @@ struct LimitWindowLine: View {
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)
-                .padding(.leading, 4)
+                .padding(.leading, grouped ? 0 : 4)
 
-            Spacer(minLength: 0)
+            if !grouped { Spacer(minLength: 0) }
         }
     }
 
@@ -1021,24 +1023,7 @@ struct LimitWindowLine: View {
     }
 
     private var blockingWindow: ProviderLimitWindow? {
-        guard let windowDuration = window.durationSeconds else {
-            return nil
-        }
-
-        return status.limitWindows
-            .filter { candidate in
-                guard candidate.id != window.id,
-                      candidate.remainingPercent <= 0,
-                      let candidateDuration = candidate.durationSeconds else {
-                    return false
-                }
-                return candidateDuration > windowDuration
-            }
-            .min {
-                let lhs = $0.durationSeconds ?? .greatestFiniteMagnitude
-                let rhs = $1.durationSeconds ?? .greatestFiniteMagnitude
-                return lhs < rhs
-            }
+        status.blockingWindow(for: window)
     }
 
     private var windowValueText: String {
