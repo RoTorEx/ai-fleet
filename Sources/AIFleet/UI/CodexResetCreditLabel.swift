@@ -84,6 +84,64 @@ struct CodexResetCreditHeader: ViewModifier {
             }
         }
         .contentShape(Rectangle())
-        .help(text.detail)
+        .background(CodexResetHoverArea(detail: text.detail))
+    }
+}
+
+private struct CodexResetHoverArea: NSViewRepresentable {
+    let detail: String
+
+    func makeNSView(context: Context) -> CodexResetHoverView { CodexResetHoverView(frame: .zero) }
+
+    func updateNSView(_ view: CodexResetHoverView, context: Context) { view.update(detail) }
+}
+
+final class CodexResetHoverView: NSView {
+    private let popover = NSPopover()
+    private let controller = NSViewController()
+    private let label = NSTextField(wrappingLabelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // The menu is a nonactivating panel. Track its visible header even when another window is key.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways],
+                                       owner: self, userInfo: nil))
+        label.font = .systemFont(ofSize: 12)
+        label.setAccessibilityIdentifier("codex-reset-expiries")
+        controller.view = NSView()
+        controller.view.addSubview(label)
+        popover.contentViewController = controller
+        popover.animates = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    // The account button and the surrounding scroll view keep their mouse events.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(_ detail: String) {
+        guard label.stringValue != detail, let cell = label.cell else { return }
+        label.stringValue = detail
+        // A wrapping label in an unopened popover can report zero layout width.
+        // Measure the text cell before presentation, including its native insets.
+        let width = min(300, ceil(cell.cellSize.width))
+        let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
+        let height = ceil(cell.cellSize(forBounds: bounds).height)
+        label.frame = NSRect(x: 10, y: 8, width: width, height: height)
+        let size = NSSize(width: width + 20, height: height + 16)
+        controller.preferredContentSize = size
+        popover.contentSize = size
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard window != nil, !visibleRect.isEmpty, !popover.isShown else { return }
+        popover.show(relativeTo: visibleRect, of: self, preferredEdge: .minY)
+    }
+
+    override func mouseExited(with event: NSEvent) { popover.close() }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { popover.close() }
+        super.viewWillMove(toWindow: newWindow)
     }
 }

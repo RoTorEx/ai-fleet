@@ -39,9 +39,11 @@ a later Retry-After. [Codex details timeout and fallback](https://github.com/ope
 In Providers, the signed-in account's header aligns an hourglass and the
 available count with the quota time column. A reported zero displays as `0`.
 An unknown balance displays as `—`, including after a reported expiry passes
-while Fleet waits for a new reading. Hover and VoiceOver list each upcoming
-reset in expiry order with its local date and time, and give the number of
-unreported expiries. The account header turns yellow when any known future
+while Fleet waits for a new reading. Moving the pointer onto the hourglass,
+count or account header immediately opens an expiry card. It stays open while
+the pointer is on the header and closes on exit. The card and VoiceOver list
+each upcoming reset in expiry order with its local date and time, and give
+the number of unreported expiries. The account header turns yellow when any known future
 expiry is less than five days away. The account menu groups resets with the
 same expiry. Quota percentages, Lowest and threshold notifications use the
 main quota windows.
