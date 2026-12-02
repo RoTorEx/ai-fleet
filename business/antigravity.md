@@ -57,8 +57,12 @@ unspecified reset. Disabled buckets are omitted. Groups keep their reported
 order, with the short window first. An exhausted week blocks only that group's
 short window.
 
-The period and its model families share one menu line in the same style as
-`7d (Fable)`. Families come from the group's membership description. For example,
+The period, model families, remaining percentage and reset date share one menu
+line. The percentage keeps both fractional digits when present. The qualifier
+uses the same style as `7d (Fable)`. A pool shared by Gemini and Orchestrator
+is labelled `Gemini`, including when the menu restores an earlier reading.
+Other families in that pool keep their names. Hovering a long qualifier shows
+its full label. Families come from the group's membership description. For example,
 the group headed `Claude and GPT models` may list only Claude Opus and Sonnet.
 In that case both periods say `(Opus, Sonnet)`. GPT appears when the provider
 lists a GPT model. If the CLI supplies no membership list, the group name

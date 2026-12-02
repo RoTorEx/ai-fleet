@@ -4,7 +4,7 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
-- Show Antigravity's five-hour and weekly quotas from the native `agy /usage` report. The menu labels each period with its model families, such as `5h (Opus, Sonnet)`, and shows the reset time reported for that group.
+- Show Antigravity's five-hour and weekly quotas from the native `agy /usage` report. Each row keeps the period, model names, full remaining percentage and reset time on one line. The Gemini and Orchestrator pool appears as `Gemini`. The Claude pool shows its listed families, such as `5h (Opus, Sonnet)`.
 
 ## [2.0.0] - 2026-12-01
 
