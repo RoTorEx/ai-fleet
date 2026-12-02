@@ -14,6 +14,12 @@ Setup and internal fallback rows are excluded. A current zero quota counts as
 measured; stale/unavailable measurements do not. Last checked is the newest
 saved-connection observation.
 
+Each quota window uses the same three columns across providers. The period is
+left-aligned, the remaining percentage is right-aligned in the same monospaced
+font, and reset dates start at a shared position. The menu rounds the displayed
+percentage to the nearest whole number, with halves rounded up. Availability,
+blocking, and thresholds use the original measurement.
+
 ProviderStatus carries an optional typed quotaFailure with conservative typed
 fallbacks from authentication/quota state. Display text never determines the
 failure kind. Account and profile adapters preserve the explicit reason. Native

@@ -57,15 +57,14 @@ unspecified reset. Disabled buckets are omitted. Groups keep their reported
 order, with the short window first. An exhausted week blocks only that group's
 short window.
 
-The period, model families, remaining percentage and reset date share one menu
-line. The percentage keeps both fractional digits when present. The qualifier
-uses the same style as `7d (Fable)`. A pool shared by Gemini and Orchestrator
-is labelled `Gemini`, including when the menu restores an earlier reading.
-Other families in that pool keep their names. Hovering a long qualifier shows
-its full label. Families come from the group's membership description. For example,
-the group headed `Claude and GPT models` may list only Claude Opus and Sonnet.
-In that case both periods say `(Opus, Sonnet)`. GPT appears when the provider
-lists a GPT model. If the CLI supplies no membership list, the group name
+The default Gemini pool, including its Orchestrator variants, shows `5h` and
+`7d`. Opus and Sonnet share the qualifier `(Claude)`. These labels also apply
+to previously saved readings. Families come from the group's membership
+description. A group that reports Claude and GPT members shows `(Claude, GPT)`.
+The qualifier uses the same style as `7d (Fable)`. Hovering a long qualifier
+shows its full label. Rows follow the [Providers menu layout](../docs/contracts/menu-monitoring.md#menu-data).
+
+If the CLI supplies no membership list, the group name
 identifies the quota pool. A failed optional plan lookup leaves valid native
 quota visible. [Google's usage panel](https://antigravity.google/docs/cli/commands/usage)
 

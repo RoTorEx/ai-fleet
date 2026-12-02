@@ -4,7 +4,7 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
-- Show Antigravity's five-hour and weekly quotas from the native `agy /usage` report. Each row keeps the period, model names, full remaining percentage and reset time on one line. The Gemini and Orchestrator pool appears as `Gemini`. The Claude pool shows its listed families, such as `5h (Opus, Sonnet)`.
+- Show Antigravity's native `agy /usage` quotas as `5h` and `7d` for Gemini and `5h (Claude)` and `7d (Claude)` for a shared Opus and Sonnet quota. All provider rows align whole percentages and reset dates in the same columns.
 
 ## [2.0.0] - 2026-12-01
 

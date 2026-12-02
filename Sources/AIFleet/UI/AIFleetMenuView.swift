@@ -521,6 +521,9 @@ enum FleetRowMetrics {
     static let nameFontSize: CGFloat = 12
     static let markWidth: CGFloat = 14
     static let markSpacing: CGFloat = 5
+    static let quotaFont = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let quotaLabelWidth: CGFloat = 80
+    static let quotaValueWidth: CGFloat = 32
     /// Wide enough for `↻ 12 Nov 10:58` and the `6d 23h 59m 59s` countdown.
     static let resetWidth: CGFloat = 112
     static let quotaLineSpacing: CGFloat = 3
@@ -914,8 +917,6 @@ final class ActionMenu: NSObject {
 }
 
 struct QuotaResetLabel: View {
-    static let font = Font.system(size: 11, weight: .medium, design: .monospaced)
-
     let resetAt: Date?
     var now: Date = .now
     var calendar: Calendar = .autoupdatingCurrent
@@ -942,7 +943,7 @@ struct QuotaResetLabel: View {
                 }
             }
         }
-        .font(Self.font)
+        .font(FleetRowMetrics.quotaFont)
         .lineLimit(1)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
@@ -972,14 +973,14 @@ struct LimitWindowLine: View {
     private var menuLabel: String { grouped ? AntigravityUsage.compactMenuLabel(window.label) : window.label }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: grouped ? 4 : 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
             // Fixed columns keep periods, values and reset dates aligned across providers.
             labelText
                 .foregroundColor(windowColor)
                 .lineLimit(1)
                 .minimumScaleFactor(grouped ? 0.85 : 1)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minWidth: grouped ? nil : 66, maxWidth: grouped ? .infinity : 66, alignment: .leading)
+                .frame(width: FleetRowMetrics.quotaLabelWidth, alignment: .leading)
                 .help(grouped ? menuLabel : "")
 
             // Hovering swaps the percentage for the estimated tokens left in place, like the reset
@@ -987,16 +988,16 @@ struct LimitWindowLine: View {
             let estimate = blockingWindow == nil ? window.estimatedTokensLeft.map(estimatedTokensText) : nil
             let showsEstimate = valueHovered && estimate != nil
             Text(windowValueText)
-                .font(limitWindowFont)
+                .font(FleetRowMetrics.quotaFont)
                 .foregroundColor(windowColor)
                 .lineLimit(1)
-                .fixedSize(horizontal: grouped, vertical: false)
+                .fixedSize()
                 .opacity(showsEstimate ? 0 : 1)
-                .frame(width: grouped ? 50 : 46, alignment: .trailing)
+                .frame(width: FleetRowMetrics.quotaValueWidth, alignment: .trailing)
                 .overlay(alignment: .trailing) {
                     if showsEstimate, let estimate {
                         Text(estimate)
-                            .font(limitWindowFont)
+                            .font(FleetRowMetrics.quotaFont)
                             .foregroundColor(windowColor)
                             .fixedSize()
                     }
@@ -1008,9 +1009,9 @@ struct LimitWindowLine: View {
 
             QuotaResetLabel(resetAt: window.resetAt, blocked: blockingWindow != nil, fixedWidth: FleetRowMetrics.resetWidth)
                 .foregroundColor(resetColor)
-                .padding(.leading, grouped ? 0 : 4)
+                .padding(.leading, 4)
 
-            if !grouped { Spacer(minLength: 0) }
+            Spacer(minLength: 0)
         }
     }
 
@@ -1018,13 +1019,9 @@ struct LimitWindowLine: View {
     private var labelText: Text {
         guard showsLabel else { return Text("") }
         let label = menuLabel
-        guard let split = label.range(of: " (") else { return Text(label).font(limitWindowFont) }
-        return Text(label[..<split.lowerBound]).font(limitWindowFont)
+        guard let split = label.range(of: " (") else { return Text(label).font(FleetRowMetrics.quotaFont) }
+        return Text(label[..<split.lowerBound]).font(FleetRowMetrics.quotaFont)
             + Text(label[split.lowerBound...]).font(.system(size: 9, weight: .medium, design: .monospaced))
-    }
-
-    private var limitWindowFont: Font {
-        QuotaResetLabel.font
     }
 
     private var blockingWindow: ProviderLimitWindow? {
@@ -1035,7 +1032,7 @@ struct LimitWindowLine: View {
         if blockingWindow != nil {
             return "-"
         }
-        return quotaPercent(window.remainingPercent)
+        return formattedNumber(window.remainingPercent.rounded(.toNearestOrAwayFromZero), fractionDigits: 0) + "%"
     }
 
     private var resetColor: Color {

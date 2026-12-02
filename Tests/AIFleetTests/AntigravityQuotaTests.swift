@@ -181,7 +181,7 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertEqual(status.remainingPercent, 0)
         let windows = status.limitWindows
         guard windows.count == 4 else { return XCTFail("Expected both windows for both groups") }
-        XCTAssertEqual(windows.map(\.label), ["5h (Gemini)", "7d (Gemini)", "5h (Opus, Sonnet)", "7d (Opus, Sonnet)"])
+        XCTAssertEqual(windows.map(\.label), ["5h", "7d", "5h (Claude)", "7d (Claude)"])
         XCTAssertEqual(windows.map(\.remainingPercent), [84, 0, 62, 100])
         XCTAssertEqual(windows[1].resetAt, AntigravityLoginSnapshot.date("2026-12-09T09:00:00Z"))
         XCTAssertNil(windows[3].resetAt, "The CLI uses the Unix epoch for an unreported reset")
@@ -196,7 +196,7 @@ final class AntigravityQuotaTests: XCTestCase {
         let standalone = nativeUsage.replacingOccurrences(of: "Gemini 4 Neon, Gemini 4 Carbon, ", with: "")
         XCTAssertEqual(try AntigravityUsage.windows(from: Data(standalone.utf8)).first?.label, "5h (Orchestrator)")
         let withGPT = nativeUsage.replacingOccurrences(of: "Claude Sonnet 5.5", with: "Claude Sonnet 5.5, GPT-5, Claude Opus 5.6")
-        XCTAssertEqual(try AntigravityUsage.windows(from: Data(withGPT.utf8)).last?.label, "7d (Opus, Sonnet, GPT)")
+        XCTAssertEqual(try AntigravityUsage.windows(from: Data(withGPT.utf8)).last?.label, "7d (Claude, GPT)")
         for invalid in [nativeUsage.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#),
                         nativeUsage.replacingOccurrences(of: #""name":"usage""#, with: #""name":"model""#),
                         #"{"status":"SUCCESS","response":"100%"}"#] {

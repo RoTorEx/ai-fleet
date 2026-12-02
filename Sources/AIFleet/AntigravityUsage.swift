@@ -91,11 +91,16 @@ enum AntigravityUsage {
 
     /// Also used when the menu restores a quota saved with the older family names.
     static func compactMenuLabel(_ label: String) -> String {
-        guard label.contains("Orchestrator"), let opening = label.range(of: " ("), label.hasSuffix(")") else { return label }
+        guard let opening = label.range(of: " ("), label.hasSuffix(")") else { return label }
         let families = label[opening.upperBound...].dropLast().components(separatedBy: ", ")
-        guard families.contains("Gemini"), families.contains("Orchestrator") else { return label }
-        let visible = families.filter { $0 != "Orchestrator" }.joined(separator: ", ")
-        return String(label[..<opening.upperBound]) + visible + ")"
+        let period = String(label[..<opening.lowerBound])
+        var visible: [String] = []
+        for family in families where family != "Orchestrator" || !families.contains("Gemini") {
+            let name = ["Opus", "Sonnet", "Haiku"].contains(family) ? "Claude" : family
+            if !visible.contains(name) { visible.append(name) }
+        }
+        if visible == ["Gemini"] || visible == ["Gemini Models"] { return period }
+        return "\(period) (\(visible.joined(separator: ", ")))"
     }
 
     private static func modelScope(group: String, description: String?) -> String {
@@ -106,8 +111,8 @@ enum AntigravityUsage {
             let model = item.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !model.isEmpty else { continue }
             let family: String
-            if model.hasPrefix("Claude "), let name = model.dropFirst("Claude ".count).split(separator: " ").first {
-                family = String(name)
+            if model.hasPrefix("Claude ") {
+                family = "Claude"
             } else if model.hasPrefix("Gemini ") {
                 family = "Gemini"
             } else if model.hasPrefix("Orchestrator (") {

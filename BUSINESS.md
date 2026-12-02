@@ -67,9 +67,10 @@ bill users.
   request-gating and error rules.
 - Antigravity CLI, the successor of Gemini CLI, is a separate provider. Fleet
   verifies the native Google login and reads the CLI's built-in `/usage` report
-  for five-hour and weekly quotas. Parentheses identify the models that share
-  each window. Fleet can start Google's browser sign-in through the
-  CLI's Agent Client Protocol. The CLI owns renewal of its hourly token. It has one
+  for five-hour and weekly quotas. The default Gemini pool shows the period
+  alone. Other pools show their model family in parentheses. Fleet can start
+  Google's browser sign-in through the CLI's Agent Client Protocol. The CLI
+  owns renewal of its hourly token. It has one
   native login: no private profiles, no Switch and no local sign-out.
   [Antigravity](business/antigravity.md) owns these rules.
 - GLM shows Z.ai Coding Plan quota for each explicitly linked API key. Its
