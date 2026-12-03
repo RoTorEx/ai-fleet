@@ -106,8 +106,12 @@ For example, `5h (Claude)` is the five-hour quota shared by Opus and Sonnet.
 Inside `agy`, open `/usage` to see the same groups. Automatic reads are spaced
 at least five minutes apart.
 
-The CLI owns token renewal and sign-out. If Fleet shows **Open agy to renew sign-in**,
-open `agy` and refresh. See [Antigravity integration](business/antigravity.md).
+**Launch in Terminal** opens the linked native login. **Sign out** opens the
+CLI's `/logout` flow. **Remove** disconnects the account from AI Fleet and keeps
+its native login and sessions. Use **Import Antigravity** in Accounts to link it
+again. The CLI has one shared native login on macOS. If Fleet shows
+**Open agy to renew sign-in**, open `agy` and refresh.
+See [Antigravity integration](business/antigravity.md).
 
 ### Qwen
 

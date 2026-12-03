@@ -12,6 +12,7 @@ enum AntigravityUsage {
         // Foundation passes an empty environment when Process.environment is explicitly nil.
         // agy needs the login home to locate its settings, even when /usage runs without a TTY.
         var environment = ProcessInfo.processInfo.environment
+        for key in ProviderConnection.global("antigravity").overrideKeys { environment.removeValue(forKey: key) }
         if environment["HOME"]?.isEmpty != false {
             environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
         }

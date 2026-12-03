@@ -764,7 +764,11 @@ struct ProviderLimitRow: View {
             let signOutFailed = service.signOutFailedProvider == status.providerID
                 && service.globalAccountIDs[status.providerID] == entry.account.id
             if status.providerID == "antigravity" {
-                if status.authentication != .signedIn {
+                if status.authentication == .signedIn {
+                    items.append(.init(title: "Sign out", enabled: !busy) {
+                        providerLaunch.signOut(entry.account, providerID: status.providerID)
+                    })
+                } else {
                     items.append(.init(title: "Sign in with Google", enabled: !busy) {
                         providerLaunch.signIn(entry.account, providerID: status.providerID)
                     })

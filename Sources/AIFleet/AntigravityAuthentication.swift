@@ -36,6 +36,9 @@ final class AntigravityAuthentication: @unchecked Sendable {
         process.executableURL = executable
         process.arguments = ["acp"]
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        var environment = ProcessInfo.processInfo.environment
+        for key in ProviderConnection.global("antigravity").overrideKeys { environment.removeValue(forKey: key) }
+        process.environment = environment
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

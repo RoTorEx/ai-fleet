@@ -29,7 +29,8 @@ enum ProviderTerminalLaunch {
     static let defaultsKey = "terminal.providerProfiles"
 
     static func directory(_ profile: ProviderLaunchProfile, home: URL) throws -> URL {
-        guard providers.contains(profile.providerID), FleetAccount.isValidID(profile.accountID) else {
+        guard providers.contains(profile.providerID) || profile.providerID == "antigravity" && profile.native,
+              FleetAccount.isValidID(profile.accountID) else {
             throw Failure.invalidProfile
         }
         guard profile.credentialHomeID == nil || UUID(uuidString: profile.credentialHomeID!) != nil else { throw Failure.invalidProfile }
@@ -46,7 +47,8 @@ enum ProviderTerminalLaunch {
     }
 
     static func nativeName(_ providerID: String) -> String {
-        ["claude": ".claude", "kimi": ".kimi-code", "qwen": ".qwen", "gemini": ".gemini"][providerID] ?? ""
+        ["claude": ".claude", "kimi": ".kimi-code", "qwen": ".qwen", "gemini": ".gemini",
+         "antigravity": ".gemini/antigravity-cli"][providerID] ?? ""
     }
 
     static func selectionURL(_ providerID: String, home: URL) throws -> URL {
@@ -87,8 +89,8 @@ enum ProviderTerminalLaunch {
         let connection = ProviderConnection.global(profile.providerID)
         var result = source
         for key in connection.overrideKeys { result.removeValue(forKey: key) }
-        // Even spelling the default directory explicitly selects a different Claude Keychain item.
-        if profile.native && profile.providerID == "claude" { return result }
+        // Native Claude and Antigravity launches let the CLI select its own Keychain item.
+        if profile.native && ["claude", "antigravity"].contains(profile.providerID) { return result }
         let directory = try directory(profile, home: home)
         // Gemini's selector is a parent home, unlike the direct config homes of other CLIs.
         result[connection.selector] = profile.providerID == "gemini" ? directory.deletingLastPathComponent().path : directory.path
@@ -133,6 +135,7 @@ enum ProviderTerminalLaunch {
         case "kimi": names = ["credentials", "credentials/kimi-code.json", "config.toml"]
         case "qwen": names = QwenAuthReader.credentialFiles
         case "gemini": names = ["oauth_creds.json", "google_accounts.json"]
+        case "antigravity": names = ["antigravity-oauth-token", "settings.json"]
         default: throw Failure.invalidProfile
         }
         for name in names { try CodexTerminalLaunch.checkPath(root.appendingPathComponent(name)) }
@@ -199,6 +202,13 @@ enum ProviderTerminalLaunch {
                   profile.email.isEmpty || login.email.map(ConnectionIdentity.normalize) == ConnectionIdentity.normalize(profile.email) else {
                 throw Failure.invalidProfile
             }
+        case "antigravity":
+            let login = AntigravityLoginSnapshot.read()
+            guard login.auth == .signedIn || login.expired && login.credentialKey != nil,
+                  let email = login.email, !email.isEmpty,
+                  ConnectionIdentity.normalize(email) == ConnectionIdentity.normalize(profile.email) else {
+                throw Failure.invalidProfile
+            }
         default: break
         }
     }
@@ -210,6 +220,8 @@ enum ProviderTerminalLaunch {
             let home = FileManager.default.homeDirectoryForCurrentUser, source = ProcessInfo.processInfo.environment
             let info = arguments == ["--fleet-launch-info"]
             let scoped = explicitProfile != nil
+            let antigravitySignOut = scoped && providerID == "antigravity" &&
+                arguments == AccountTerminalLaunch.antigravitySignOutArguments
             let transition = !info && providerID == "claude" && scoped
                 ? try ProviderTransitionLock(provider: providerID, home: home, exclusive: false) : nil
             defer { withExtendedLifetime(transition) {} }
@@ -227,7 +239,8 @@ enum ProviderTerminalLaunch {
                 if providerID == "claude", !arguments.prefix(1).elementsEqual(["auth"]) {
                     try validateClaudeLogin(plan, expected: expectedIdentity)
                 }
-                if arguments.first == "logout" || arguments.first == "login" || arguments.prefix(2).elementsEqual(["auth", "logout"]) || arguments.prefix(2).elementsEqual(["auth", "login"]) {
+                if antigravitySignOut || arguments.first == "logout" || arguments.first == "login" ||
+                    arguments.prefix(2).elementsEqual(["auth", "logout"]) || arguments.prefix(2).elementsEqual(["auth", "login"]) {
                     try CodexCredentialSwitch.checkLegacyConsumers(directory)
                 } else { marker = try CodexTerminalLaunch.registerSession(directory: directory, owner: (providerID, profile.accountID, profile.accountID)) }
             }
@@ -237,7 +250,9 @@ enum ProviderTerminalLaunch {
             case "kimi": logoutCommand = arguments.first
             default: logoutCommand = nil
             }
-            if TerminalSignOutIntent.isLogout(arguments, command: logoutCommand) {
+            if antigravitySignOut {
+                TerminalSignOutIntent.record(for: AccountLoginScope(provider: providerID), home: home)
+            } else if TerminalSignOutIntent.isLogout(arguments, command: logoutCommand) {
                 let selector = ProviderConnection.global(providerID).selector
                 TerminalSignOutIntent.record(for: AccountLoginScope(provider: providerID, directory: plan.environment[selector]), home: home)
             }
@@ -290,11 +305,12 @@ final class ProviderLaunchStore: ObservableObject {
     }
 
     func terminalProfile(for account: FleetAccount, providerID: String) throws -> ProviderLaunchProfile {
-        guard ProviderTerminalLaunch.providers.contains(providerID), let connection = account.connection(for: providerID) else {
+        guard ProviderTerminalLaunch.providers.contains(providerID) || providerID == "antigravity",
+              let connection = account.connection(for: providerID) else {
             throw ProviderTerminalLaunch.Failure.invalidProfile
         }
         let email = ConnectionIdentity.normalize(account.email)
-        let canUseNative = ["claude", "gemini"].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
+        let canUseNative = ["claude", "gemini", "antigravity"].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
         if var saved = profile(providerID, accountID: account.id) {
             let savedEmail = ConnectionIdentity.normalize(saved.email)
             guard (!saved.native || canUseNative), savedEmail.isEmpty || savedEmail == email else {
@@ -307,7 +323,7 @@ final class ProviderLaunchStore: ObservableObject {
         return ProviderLaunchProfile(providerID: providerID, accountID: account.id, email: email, native: true)
     }
 
-    func launchInTerminal(accountID: String, connection: ProviderConnection) async {
+    func launchInTerminal(accountID: String, connection: ProviderConnection, signOut: Bool = false) async {
         let providerID = connection.providerID
         do {
             guard let account = AccountStore.shared.accounts.first(where: { $0.id == accountID }),
@@ -318,10 +334,16 @@ final class ProviderLaunchStore: ObservableObject {
             } else {
                 _ = try terminalProfile(for: account, providerID: providerID)
             }
+            let action = signOut ? [AccountTerminalLaunch.signOutOption] : []
+            _ = try AccountTerminalLaunch.nativeArguments(for: providerID, action: action)
             try await AppSettings.shared.terminalApplication.open(executable,
-                arguments: [AccountTerminalLaunch.option, providerID, accountID],
+                arguments: [AccountTerminalLaunch.option, providerID, accountID] + action,
                 name: ProviderCatalog.definition(for: providerID)?.name ?? providerID)
-            if messageAccountID == accountID && messageProviderID == providerID && messageIsError { message = nil }
+            if signOut {
+                messageAccountID = accountID
+                messageProviderID = providerID
+                message = "Antigravity's sign-out flow opened in Terminal."
+            } else if messageAccountID == accountID && messageProviderID == providerID && messageIsError { message = nil }
         } catch {
             messageAccountID = accountID
             messageProviderID = providerID
@@ -502,6 +524,10 @@ final class ProviderLaunchStore: ObservableObject {
                 message = error.localizedDescription
                 messageIsError = true
             }
+            return
+        }
+        if providerID == "antigravity", let connection = account.connection(for: providerID) {
+            Task { await launchInTerminal(accountID: account.id, connection: connection, signOut: true) }
             return
         }
         guard let profile = profile(providerID, accountID: account.id), !profile.native else {

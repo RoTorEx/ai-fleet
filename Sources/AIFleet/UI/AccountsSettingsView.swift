@@ -307,7 +307,9 @@ private struct ConnectionRow: View {
                         Button("Remove API key") { providerLaunch.signOut(account, providerID: connection.providerID) }
                     }
                 } else if connection.providerID == "antigravity" {
-                    if !signedIn {
+                    if signedIn {
+                        Button("Sign out") { providerLaunch.signOut(account, providerID: connection.providerID) }
+                    } else {
                         Button("Sign in with Google") { providerLaunch.signIn(account, providerID: connection.providerID) }
                     }
                 } else if signedIn {
@@ -436,7 +438,7 @@ private struct AddAccountSheet: View {
     }
     private var canSubmit: Bool { selection.canSubmit(provider: provider) }
     private var importable: [ProviderStatus] {
-        [service.codex, service.claude].filter { status in
+        [service.codex, service.claude, service.antigravity].filter { status in
             guard let identity = ConnectionIdentity(status: status) else { return false }
             return !store.visibleAccounts.contains {
                 ConnectionIdentity.normalize($0.email) == identity.email && $0.connection(for: status.providerID) != nil

@@ -74,8 +74,9 @@ bill users.
   for five-hour and weekly quotas. The default Gemini pool shows the period
   alone. Other pools show their model family in parentheses. Fleet can start
   Google's browser sign-in through the CLI's Agent Client Protocol. The CLI
-  owns renewal of its hourly token. It has one
-  native login: no private profiles, no Switch and no local sign-out.
+  owns renewal and interactive sign-out of its native login. Launch in
+  Terminal checks that the current native login belongs to the account.
+  Remove disconnects the link until the next explicit import or sign-in.
   [Antigravity](business/antigravity.md) owns these rules.
 - GLM shows Z.ai Coding Plan quota for each explicitly linked API key. Its
   [monitoring contract](business/glm.md) owns credential storage, account

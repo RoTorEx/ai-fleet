@@ -34,9 +34,17 @@ module owns sign-in state and quota.
   Codex, then stops its own authentication process. Cancel closes that process.
   Fleet verifies the resulting Google email before presenting sign-in as
   complete. Older CLIs can sign in interactively with `agy`.
-- The Keychain item belongs to the CLI. Local sign-out stays in the CLI.
-- There is no verified home selector, so Antigravity has one native login, no
-  private profiles and no Switch.
+- **Launch in Terminal** opens the native CLI after matching the current
+  login to the account email. **Sign out** opens Antigravity's interactive
+  `/logout` flow in the configured terminal. The Keychain item belongs to
+  the CLI.
+- **Remove** disconnects the provider from the account. Refresh and restart
+  respect the removal. **Import Antigravity** or an explicit successful sign-in
+  restores the link. The CLI keeps its credentials and session history when a
+  link is removed.
+- Ordinary `agy` commands and Fleet's Antigravity actions use the same native
+  login. Changing that shared login uses the CLI's sign-out and Google's
+  browser sign-in.
 
 ## Quota contract
 
@@ -56,6 +64,10 @@ is unmeasured, an explicit zero is exhausted, and the Unix epoch is an
 unspecified reset. Disabled buckets are omitted. Groups keep their reported
 order, with the short window first. An exhausted week blocks only that group's
 short window.
+
+The current report gives dates for individual quota windows. Antigravity
+shows a dash in the menu's one-time resets column while the CLI supplies no
+one-time reset count.
 
 The default Gemini pool, including its Orchestrator variants, shows `5h` and
 `7d`. Opus and Sonnet share the qualifier `(Claude)`. These labels also apply
@@ -123,5 +135,6 @@ measurements, reset sentinels, account verification, cooldown and an optional
 plan lookup failing with HTTP 403. It also covers the ACP sign-in exchange and the Keychain record (live, expired, empty,
 malformed, plain JSON), the renew hint, model decoding (joined thinking levels,
 zero by omitted fraction, skipped models), the request flow with and without a
-plan, a rejected token, and the provider's place in the catalog, the Processes
-tab and sign-out.
+plan, a rejected token, the provider's place in the catalog and Processes,
+and the native session and sign-out launch arguments. The menu and account
+tests cover the available actions and removal through restart and import.
