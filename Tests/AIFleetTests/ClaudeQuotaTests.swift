@@ -141,6 +141,90 @@ final class ClaudeQuotaTests: XCTestCase {
         XCTAssertNil(offline.remainingPercent)
     }
 
+    func testOneTimeResetsUseTheGrantBalanceAndKeepModelScope() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let data = Data(#"""
+        {"five_hour":{"utilization":10},"cedar_ember":{"eligible":true,"grants":[
+          {"id":"a","resets_left":2,"type":"full","ends_at":"2099-12-10T22:00:00Z"},
+          {"id":"a","resets_left":2,"type":"full","ends_at":"2099-12-10T22:00:00Z"},
+          {"id":"b","resets_left":1,"type":"full","gives_back_weekly":true,"usable_now":false},
+          {"id":"expired","resets_left":1,"ends_at":"2025-01-01T12:00:00Z"},
+          {"id":"paused","resets_left":1,"paused":true},
+          {"id":"future","resets_left":1,"starts_at":"2099-01-01T12:00:00Z"},
+          {"id":"spent","resets_left":0}
+        ]}}
+        """#.utf8)
+        let status = try ClaudeQuota.decode(data, now: now)
+        let profileStatus = ClaudeProfile.current.status(from: status, account: nil)
+        let credits = try XCTUnwrap(ProviderConnection.global("claude").status(from: profileStatus).resetCredits)
+        XCTAssertEqual(credits.availableCount, 3)
+        XCTAssertEqual(credits.grants.map(\.kind), [.full, .fable])
+        XCTAssertEqual(credits.expirations, [ISO8601DateFormatter().date(from: "2099-12-10T22:00:00Z")!])
+        XCTAssertEqual(status.remainingPercent, 90)
+        XCTAssertFalse(credits.hasAllExpirations)
+        XCTAssertEqual(ResetCreditText(credits, now: now).count, "3")
+        XCTAssertTrue(ResetCreditText(credits, now: now).hint.contains("Fable reset"))
+        XCTAssertTrue(ResetCreditText(credits, now: now).hint.contains("2 × Full reset"))
+        XCTAssertNil(status.withAuthentication(.signInRequired).resetCredits)
+        XCTAssertNil(status.withQuotaNotice("Last known").resetCredits)
+
+        for inventory in [#"null"#, #"{"eligible":false,"grants":[]}"#, #"{"eligible":true,"grants":null}"#, #"{"eligible":true,"grants":[{"id":"bad","resets_left":-1}]}"#] {
+            let result = try ClaudeQuota.decode(Data("{\"five_hour\":{\"utilization\":10},\"cedar_ember\":\(inventory)}".utf8), now: now)
+            XCTAssertNil(result.resetCredits)
+            XCTAssertEqual(result.remainingPercent, 90)
+        }
+        let empty = try ClaudeQuota.decode(Data(#"{"cedar_ember":{"eligible":true,"grants":[]}}"#.utf8), now: now)
+        XCTAssertEqual(empty.resetCredits?.availableCount, 0)
+    }
+
+    func testResetRequestFallsBackForUnsupportedClientsButHonorsRateLimits() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ClaudeQuotaURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); ClaudeQuotaURLProtocol.handler = nil }
+        let credential = ClaudeQuotaCredential(accessToken: "fixture-token", expiresAt: nil)
+        ClaudeQuotaURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token")
+            if request.url?.query == "cedar_ember=1" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "claude-cli/2.1.335 (external, cli)")
+                return (403, Data())
+            }
+            XCTAssertNil(request.url?.query)
+            return (200, Data(#"{"five_hour":{"utilization":23}}"#.utf8))
+        }
+        let fallback = await ClaudeQuota.request(credential: credential, cliVersion: "2.1.335", session: session)
+        XCTAssertEqual(fallback.status.remainingPercent, 77)
+        XCTAssertNil(fallback.status.resetCredits)
+
+        ClaudeQuotaURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.query, "cedar_ember=1", "HTTP 429 must not retry the quota request")
+            return (429, Data())
+        }
+        let limited = await ClaudeQuota.request(credential: credential, cliVersion: "2.1.335", session: session)
+        XCTAssertTrue(limited.rateLimited)
+    }
+
+    func testLiveClaudeResetInventoryForSpecifiedOrganization() async throws {
+        guard let expected = ProcessInfo.processInfo.environment["FLEET_TEST_LIVE_CLAUDE_RESET_ORG"], !expected.isEmpty else {
+            throw XCTSkip("Set FLEET_TEST_LIVE_CLAUDE_RESET_ORG to opt in.")
+        }
+        let profile = ClaudeProfile.current
+        let executable = ProviderCatalog.executableURL(for: ProviderCatalog.claude)
+        let snapshot = ClaudeAuthReader(executableURL: executable, environment: profile.environment()).readSnapshot()
+        guard snapshot.auth == .signedIn,
+              snapshot.account?.organizationName?.localizedCaseInsensitiveContains(expected) == true else {
+            XCTFail("The native CLI login did not match the specified organization. No usage request was made.")
+            return
+        }
+        let credential = try XCTUnwrap(ClaudeQuotaCredential.read(snapshot: snapshot, profile: profile))
+        let version = await ClaudeQuota.installedVersion(executable)
+        let response = await ClaudeQuota.request(credential: credential, cliVersion: try XCTUnwrap(version))
+        try XCTSkipIf(response.rateLimited, "Claude paused usage requests.")
+        let inventory = try XCTUnwrap(response.status.resetCredits, "Claude did not report reset inventory for this client.")
+        print("Claude reported \(inventory.availableCount) one-time resets with \(inventory.grants.count) grants.")
+    }
+
     func testRetryAfterAcceptsDelayOrHTTPDateAndRejectsInvalidValues() throws {
         let now = Date(timeIntervalSince1970: 100)
         XCTAssertEqual(QuotaFetchResult.retryDate("600", now: now), now.addingTimeInterval(600))

@@ -180,8 +180,9 @@ enum ClaudeQuota {
         let parseDate = { (value: String?) in value.flatMap { fractional.date(from: $0) ?? plain.date(from: $0) } }
         let windows = accountWindows + ((try? JSONDecoder().decode(ScopedLimits.self, from: data))?.limits ?? [])
             .compactMap { $0.window(date: parseDate) }
+        let credits = (try? JSONDecoder().decode(ResetReport.self, from: data))?.balance(at: now, parseDate: parseDate)
         guard !windows.isEmpty else {
-            return unavailable("Signed in · no quota data", state: .ok)
+            return unavailable("Signed in · no quota data", state: .ok).withResetCredits(credits)
         }
         let selected = accountWindows.min(by: { $0.remainingPercent < $1.remainingPercent })
         let remaining = selected?.remainingPercent
@@ -189,8 +190,45 @@ enum ClaudeQuota {
                               state: remaining.map { $0 <= 10 ? .limited : .ok } ?? .ok,
                               detail: remaining.map { "\(quotaPercent($0)) left" } ?? "Signed in · no account quota data",
                               lastUpdated: now, remainingPercent: remaining, windowLabel: selected?.label,
-                              resetAt: selected?.resetAt, limitWindows: windows,
+                              resetAt: selected?.resetAt, limitWindows: windows, resetCredits: credits,
                               quotaState: remaining == 0 ? .exhausted : .available)
+    }
+
+    private struct ResetReport: Decodable {
+        struct Inventory: Decodable {
+            struct Grant: Decodable {
+                let id: String
+                let resets_left: Int
+                let starts_at: String?
+                let ends_at: String?
+                let paused: Bool?
+                let type: String?
+                let gives_back_weekly: Bool?
+            }
+            let eligible: Bool
+            let grants: [Grant]?
+        }
+        let cedar_ember: Inventory?
+
+        func balance(at now: Date, parseDate: (String?) -> Date?) -> ResetCredits? {
+            guard let inventory = cedar_ember, inventory.eligible, let reported = inventory.grants else { return nil }
+            var seen = Set<String>()
+            var grants: [ResetCredits.Grant] = []
+            for grant in reported {
+                guard grant.resets_left >= 0, !grant.id.isEmpty else { return nil }
+                guard grant.resets_left > 0, grant.paused != true else { continue }
+                if let startsAt = grant.starts_at {
+                    guard let start = parseDate(startsAt) else { return nil }
+                    if start > now { continue }
+                }
+                let expiry = parseDate(grant.ends_at)
+                if let expiry, expiry <= now { continue }
+                guard seen.insert(grant.id).inserted else { continue }
+                let kind = grant.gives_back_weekly == true ? .fable : grant.type.flatMap(ResetCredits.Kind.init(rawValue:))
+                grants.append(.init(count: grant.resets_left, kind: kind, expiresAt: expiry))
+            }
+            return ResetCredits(grants: grants)
+        }
     }
 
     private struct ScopedLimits: Decodable {
@@ -223,11 +261,25 @@ enum ClaudeQuota {
         return SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func installedVersion(_ executableURL: URL?) async -> String? {
+        guard let executableURL else { return nil }
+        return await Task.detached(priority: .utility) {
+            let result = NativeQuotaWork.run {
+                LocalCommandReader.read(executableURL: executableURL, arguments: ["--version"], timeout: 2)
+            }
+            guard let result, result.exitCode == 0,
+                  let output = String(data: result.data, encoding: .utf8),
+                  let version = output.split(whereSeparator: \.isWhitespace).first,
+                  version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else { return nil }
+            return String(version)
+        }.value
+    }
+
     static func fetch(credential: ClaudeQuotaCredential, session: URLSession = liveSession) async -> ProviderStatus {
         await request(credential: credential, session: session).status
     }
 
-    static func request(credential: ClaudeQuotaCredential, session: URLSession = liveSession) async -> Result {
+    static func request(credential: ClaudeQuotaCredential, cliVersion: String? = nil, session: URLSession = liveSession) async -> Result {
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -235,7 +287,22 @@ enum ClaudeQuota {
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
-            let (data, response) = try await session.data(for: request)
+            let data: Data
+            let response: URLResponse
+            if let cliVersion {
+                var inventory = request
+                inventory.url = URL(string: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")!
+                inventory.setValue("claude-cli/\(cliVersion) (external, cli)", forHTTPHeaderField: "User-Agent")
+                let result = try await session.data(for: inventory)
+                if let code = (result.1 as? HTTPURLResponse)?.statusCode, code == 400 || code == 403 {
+                    // Some deployments reject the optional reset query. Retain the normal quota read.
+                    (data, response) = try await session.data(for: request)
+                } else {
+                    (data, response) = result
+                }
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
             guard let http = response as? HTTPURLResponse else { return Result(status: unavailable("Quota unavailable")) }
             switch http.statusCode {
             case 200: return Result(status: try decode(data))

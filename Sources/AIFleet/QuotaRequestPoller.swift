@@ -24,6 +24,7 @@ actor QuotaRequestPoller {
     static let antigravity = QuotaRequestPoller(provider: ProviderCatalog.antigravity)
     static let glm = QuotaRequestPoller(provider: ProviderCatalog.glm)
     static let qwen = QuotaRequestPoller(provider: ProviderCatalog.qwen)
+    static let grok = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.grok)
     static let codexReuseInterval: TimeInterval = 10
     private static let exhaustedInterval: TimeInterval = 20 * 60
     /// After a 429 the provider is busy with this credential (its own CLI polls the same
@@ -116,7 +117,8 @@ actor QuotaRequestPoller {
         let interval = good?.isAccountQuotaExhausted == true ? Self.exhaustedInterval : reuseInterval
         // The 429 itself retries on its backoff deadline. Slower polling starts with the next success.
         var automaticAt = Self.automaticDate(from: startedAt, interval: interval, cautionUntil: result.rateLimited ? nil : caution)
-        if caution == nil, let expiry = result.status.codexResetCredits?.earliestExpiry, expiry > startedAt {
+        if provider.id == ProviderCatalog.codex.id, caution == nil,
+           let expiry = result.status.resetCredits?.earliestExpiry, expiry > startedAt {
             automaticAt = min(automaticAt, expiry)
         }
         let entry: Entry

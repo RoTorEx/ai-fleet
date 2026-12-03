@@ -158,17 +158,17 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         let deadline = start.addingTimeInterval(60)
         let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.codex)
         let before = ProviderStatus(id: "codex", name: "Codex", state: .limited, detail: "", lastUpdated: start,
-            remainingPercent: 0, codexResetCredits: .init(availableCount: 1, expirations: [deadline]))
+            remainingPercent: 0, resetCredits: .init(availableCount: 1, expirations: [deadline]))
         let after = ProviderStatus(id: "codex", name: "Codex", state: .limited, detail: "", lastUpdated: deadline,
-            remainingPercent: 0, codexResetCredits: .init(availableCount: 0, expirations: []))
+            remainingPercent: 0, resetCredits: .init(availableCount: 0, expirations: []))
         _ = await poller.status(key: "saved", now: start) { .init(status: before) }
         let cached = await poller.status(key: "saved", now: deadline.addingTimeInterval(-1)) {
             XCTFail("The confirmed balance is still current.")
             return .init(status: after)
         }
-        XCTAssertEqual(cached.codexResetCredits?.availableCount, 1)
+        XCTAssertEqual(cached.resetCredits?.availableCount, 1)
         let fresh = await poller.status(key: "saved", now: deadline) { .init(status: after) }
-        XCTAssertEqual(fresh.codexResetCredits?.availableCount, 0)
+        XCTAssertEqual(fresh.resetCredits?.availableCount, 0)
     }
 
     func testRepeatedMenuRefreshesUseCacheAndCooldownKeepsLastGoodMeasurement() async throws {

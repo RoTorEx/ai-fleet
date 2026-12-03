@@ -5,7 +5,9 @@ import Security
 enum GLMCodingPlan {
     static let providerID = "glm"
     static let endpoint = URL(string: "https://api.z.ai/api/monitor/usage/quota/limit")!
+    static let resetEndpoint = URL(string: "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL")!
     private static let liveSession = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private static let resetPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.glm)
 
     enum KeychainFailure: LocalizedError {
         case invalidKey, unavailable
@@ -60,7 +62,10 @@ enum GLMCodingPlan {
         do {
             guard let key = try await Task.detached(priority: .utility, operation: { try readKey(for: connection) }).value else { return setup }
             let digest = SHA256.hash(data: Data(key.utf8)).description
-            return await QuotaRequestPoller.glm.status(key: digest, manualRequestID: manualRequestID) { await fetch(key: key) }
+            let quota = await QuotaRequestPoller.glm.status(key: digest, manualRequestID: manualRequestID) { await fetch(key: key) }
+            guard quota.authentication == .signedIn else { return quota }
+            let resets = await resetPoller.status(key: digest, manualRequestID: manualRequestID) { await fetchResets(key: key) }
+            return quota.withResetCredits(resets.resetCredits)
         } catch {
             return unavailable("GLM API key unavailable", reason: .credentialsUnavailable)
         }
@@ -159,6 +164,73 @@ enum GLMCodingPlan {
             detail: "\(quotaPercent(lowest.remainingPercent)) left",
             lastUpdated: now, remainingPercent: lowest.remainingPercent,
             windowLabel: lowest.label, resetAt: lowest.resetAt, limitWindows: ordered, account: account)
+    }
+
+    static func fetchResets(key: String, session: URLSession = liveSession) async -> QuotaFetchResult {
+        var request = URLRequest(url: resetEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let unknown = unavailable("Reset cards unavailable", auth: .signedIn)
+        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else {
+            return QuotaFetchResult(status: unknown)
+        }
+        if http.statusCode == 429 {
+            return QuotaFetchResult(status: unknown, rateLimited: true,
+                                    retryAt: QuotaFetchResult.retryDate(http.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+        }
+        guard http.statusCode == 200 else { return QuotaFetchResult(status: unknown) }
+        return QuotaFetchResult(status: unknown.withResetCredits(decodeResets(data)))
+    }
+
+    static func decodeResets(_ data: Data, now: Date = Date()) -> ResetCredits? {
+        struct Card: Decodable {
+            let available: Bool
+            let expireTime: Expiry?
+        }
+        struct Cards: Decodable {
+            let fiveHourResets: [Card]
+            let weekResets: [Card]
+        }
+        struct Response: Decodable {
+            let code: Int
+            let success: Bool?
+            let data: Cards?
+        }
+        guard let result = try? JSONDecoder().decode(Response.self, from: data),
+              result.code == 200, result.success != false, let cards = result.data else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let iso = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let groups: [(ResetCredits.Kind, [Card])] = [(.session, cards.fiveHourResets), (.weekly, cards.weekResets)]
+        let grants = groups.flatMap { kind, cards in
+            cards.filter(\.available).compactMap { card -> ResetCredits.Grant? in
+                let expiry: Date?
+                switch card.expireTime {
+                case .timestamp(let value):
+                    expiry = value > 0 ? Date(timeIntervalSince1970: value > 10_000_000_000 ? value / 1000 : value) : nil
+                case .text(let value):
+                    expiry = fractional.date(from: value) ?? iso.date(from: value) ?? formatter.date(from: value)
+                case nil: expiry = nil
+                }
+                if let expiry, expiry <= now { return nil }
+                return .init(kind: kind, expiresAt: expiry)
+            }
+        }
+        return ResetCredits(grants: grants)
+    }
+
+    private enum Expiry: Decodable {
+        case timestamp(Double), text(String)
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let seconds = try? value.decode(Double.self) { self = .timestamp(seconds) }
+            else { self = .text(try value.decode(String.self)) }
+        }
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {

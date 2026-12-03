@@ -7,9 +7,10 @@ final class MenuLayoutTests: XCTestCase {
     @MainActor
     func testOnlyTheResetCountShowsExpiriesAndProviderNamesOpenTheirMenusOnFirstClick() async throws {
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
-        let credits = CodexResetCredits(availableCount: 2, expirations: [
+        let credits = ResetCredits(availableCount: 2, expirations: [
             Date(timeIntervalSinceNow: 86_400), Date(timeIntervalSinceNow: 172_800)
         ])
+        let fable = try XCTUnwrap(ResetCredits(grants: [.init(kind: .fable, expiresAt: Date(timeIntervalSinceNow: 172_800))]))
         func row(_ name: String) -> some View {
             let id = name.lowercased()
             let connection = ProviderConnection.global(id)
@@ -18,7 +19,7 @@ final class MenuLayoutTests: XCTestCase {
             let status = ProviderStatus(id: id, name: name, state: .ok, detail: "", lastUpdated: .now,
                 remainingPercent: 42, limitWindows: [.init(id: "7d", label: "7d", remainingPercent: 42,
                                                           resetAt: Date(timeIntervalSinceNow: 3600))],
-                codexResetCredits: id == "codex" ? credits : nil, authentication: .signedIn)
+                resetCredits: id == "codex" ? credits : fable, authentication: .signedIn)
             let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
             return ProviderLimitRow(entry: entry, mark: "→", openSettings: {})
                 .frame(height: 50, alignment: .topLeading)
@@ -42,7 +43,7 @@ final class MenuLayoutTests: XCTestCase {
             }
             return nil
         }
-        let target = try XCTUnwrap(descendant(of: host.view, matching: CodexResetHoverView.self) { _ in true })
+        let target = try XCTUnwrap(descendant(of: host.view, matching: ResetCreditHoverView.self) { _ in true })
         let area = try XCTUnwrap(target.trackingAreas.first { $0.options.contains(.mouseEnteredAndExited) })
         let owner = try XCTUnwrap(area.owner as? NSResponder)
         XCTAssertTrue(area.options.contains([.activeAlways, .inVisibleRect]))
@@ -64,15 +65,20 @@ final class MenuLayoutTests: XCTestCase {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
                 eventNumber: 1, trackingNumber: 0, userData: nil))
         }
-        func visibleDetail() -> NSHostingView<CodexResetExpiryCard>? {
+        func visibleDetail() -> NSHostingView<ResetCreditExpiryCard>? {
             guard panel.isVisible, let surface = panel.contentView else { return nil }
-            return descendant(of: surface, matching: NSHostingView<CodexResetExpiryCard>.self) { _ in true }
+            return descendant(of: surface, matching: NSHostingView<ResetCreditExpiryCard>.self) { _ in true }
         }
         owner.mouseExited(with: try event(.mouseExited))
         XCTAssertNil(visibleDetail())
+        let claudeCount = try XCTUnwrap(descendant(of: host.view, matching: ResetCreditHoverView.self) { $0 !== target })
+        claudeCount.mouseEntered(with: try event(.mouseEntered))
+        XCTAssertEqual(visibleDetail()?.rootView.text, ResetCreditText(fable, now: .now).hint)
+        claudeCount.mouseExited(with: try event(.mouseExited))
+        XCTAssertNil(visibleDetail())
         owner.mouseEntered(with: try event(.mouseEntered))
         let card = try XCTUnwrap(visibleDetail(), "The card must already be visible when mouseEntered returns")
-        XCTAssertEqual(card.rootView.text, CodexResetCreditText(credits, now: .now).hint)
+        XCTAssertEqual(card.rootView.text, ResetCreditText(credits, now: .now).hint)
         XCTAssertIdentical(card.window, panel)
         let viewport = try XCTUnwrap(card.enclosingScrollView)
         XCTAssertNil(viewport.hitTest(NSPoint(x: viewport.bounds.midX, y: viewport.bounds.midY)))
@@ -128,7 +134,7 @@ final class MenuLayoutTests: XCTestCase {
         panel.orderFront(nil)
         defer { panel.orderOut(nil) }
         let surface = try XCTUnwrap(panel.contentView)
-        let count = CodexResetHoverView(frame: NSRect(x: 255, y: 9, width: 20, height: 13))
+        let count = ResetCreditHoverView(frame: NSRect(x: 255, y: 9, width: 20, height: 13))
         host.addSubview(count)
         let lines = (1...18).map { "#\($0)  12 Dec 20:05" }.joined(separator: "\n")
         count.update(lines)
@@ -138,7 +144,7 @@ final class MenuLayoutTests: XCTestCase {
             count.setFrameOrigin(NSPoint(x: 255, y: y))
             count.mouseEntered(with: enter)
             let scroll = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSScrollView }.last)
-            let rows = try XCTUnwrap(scroll.documentView as? NSHostingView<CodexResetExpiryCard>)
+            let rows = try XCTUnwrap(scroll.documentView as? NSHostingView<ResetCreditExpiryCard>)
             let counter = count.convert(count.bounds, to: surface)
             XCTAssertTrue(surface.bounds.insetBy(dx: 5, dy: 5).contains(scroll.frame))
             XCTAssertFalse(scroll.frame.intersects(counter))
@@ -191,11 +197,11 @@ final class MenuLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testCodexResetCreditsFitTheHeader() throws {
+    func testResetCreditsFitTheHeader() throws {
         let now = Date()
         let first = now.addingTimeInterval(3 * QuotaPace.daySeconds)
         let second = now.addingTimeInterval(7 * QuotaPace.daySeconds)
-        let balances: [CodexResetCredits?] = [
+        let balances: [ResetCredits?] = [
             .init(availableCount: 3, expirations: [second, first, second]),
             .init(availableCount: 3, expirations: [first]),
             .init(availableCount: 1, expirations: [now.addingTimeInterval(3600)]),
@@ -211,7 +217,7 @@ final class MenuLayoutTests: XCTestCase {
                 remainingPercent: 42, limitWindows: [
                     .init(id: "5h", label: "5h", remainingPercent: 42, resetAt: now.addingTimeInterval(3600)),
                     .init(id: "7d", label: "7d", remainingPercent: 67, resetAt: second)
-                ], codexResetCredits: balance)
+                ], resetCredits: balance)
             let entry = MenuAccountConnection(account: account, connection: connection, status: status, isSelected: true)
             return ProviderLimitRow(entry: entry, mark: index == 0 ? "→" : "", openSettings: {})
         }

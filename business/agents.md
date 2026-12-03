@@ -149,6 +149,9 @@ agent set, and sounds from the user's and system sound directories. Fleet hands
 the chosen sound to macOS with its notification. Qwen, Gemini, Grok and GLM lack
 Fleet session alerts. Separately installed client audio hooks retain their own
 lifecycle signals until sound ownership is coordinated with those hooks.
+macOS Focus can silence a banner after Notification Center has accepted it.
+The separate audio hook can still sound. The active Focus can allow notices
+from AI Fleet under System Settings → Focus.
 
 For Codex the reader also takes the status Codex writes into its terminal title,
 read with the screen: a spinner means the turn is still running, `Action

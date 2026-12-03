@@ -627,7 +627,7 @@ struct ProviderLimitRow: View {
     private var status: ProviderStatus { entry.status }
     private var presentation: MenuConnectionState { MenuConnectionState(status: status) }
     private var showsResetCredits: Bool {
-        status.providerID == "codex" && !entry.isSetup && !entry.account.badge.isEmpty && status.authentication == .signedIn
+        !entry.isSetup && !entry.account.badge.isEmpty && status.authentication == .signedIn
     }
     private var color: Color { presentation.available ? rowColor(for: status) : FleetPalette.muted }
     private var markAccessibility: String {
@@ -676,7 +676,7 @@ struct ProviderLimitRow: View {
                 .accessibilityHint(Text(subscription))
                 Spacer(minLength: 0)
             }
-            .modifier(CodexResetCreditHeader(credits: status.codexResetCredits, showsCredits: showsResetCredits))
+            .modifier(ResetCreditHeader(credits: status.resetCredits, showsCredits: showsResetCredits))
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in

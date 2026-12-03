@@ -258,7 +258,7 @@ final class MenuContractTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 0)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        func balance(_ json: String) throws -> CodexResetCredits? {
+        func balance(_ json: String) throws -> ResetCredits? {
             let report = try decoder.decode(CodexResetCreditReport.self, from: Data(json.utf8))
             let formatter = ISO8601DateFormatter()
             return report.balance(at: now) { $0.flatMap(formatter.date(from:)) }
@@ -274,22 +274,22 @@ final class MenuContractTests: XCTestCase {
         """#))
         let first = try XCTUnwrap(partial.earliestExpiry)
         XCTAssertEqual(partial.expirations, [now.addingTimeInterval(2 * QuotaPace.daySeconds)])
-        let text = CodexResetCreditText(partial, now: now)
+        let text = ResetCreditText(partial, now: now)
         XCTAssertEqual(text.count, "4")
         XCTAssertTrue(text.detail.contains("Reset 1 · "))
         XCTAssertTrue(text.detail.contains("3 expiries unknown"))
         XCTAssertEqual(text.hint.components(separatedBy: "\n").last, "3 expiries unknown")
         XCTAssertTrue(text.urgent)
-        XCTAssertEqual(CodexResetCreditText(partial, now: first).count, "—")
-        XCTAssertFalse(CodexResetCreditText(partial, now: first).urgent)
-        XCTAssertTrue(CodexResetCreditText(partial, now: first.addingTimeInterval(-3600)).urgent)
-        XCTAssertEqual(CodexResetCreditText(try balance(#"{"available_count":0}"#), now: now).count, "0")
-        let countOnly = CodexResetCreditText(try balance(#"{"available_count":1,"credits":"invalid"}"#), now: now)
+        XCTAssertEqual(ResetCreditText(partial, now: first).count, "—")
+        XCTAssertFalse(ResetCreditText(partial, now: first).urgent)
+        XCTAssertTrue(ResetCreditText(partial, now: first.addingTimeInterval(-3600)).urgent)
+        XCTAssertEqual(ResetCreditText(try balance(#"{"available_count":0}"#), now: now).count, "0")
+        let countOnly = ResetCreditText(try balance(#"{"available_count":1,"credits":"invalid"}"#), now: now)
         XCTAssertEqual(countOnly.count, "1")
         XCTAssertTrue(countOnly.detail.contains("1 expiry unknown"))
         XCTAssertFalse(countOnly.urgent)
-        XCTAssertEqual(CodexResetCreditText(nil, now: now).count, "—")
-        XCTAssertEqual(CodexResetCreditText(nil, now: now).hint, "Balance unknown")
+        XCTAssertEqual(ResetCreditText(nil, now: now).count, "—")
+        XCTAssertEqual(ResetCreditText(nil, now: now).hint, "Balance unknown")
         XCTAssertNil(try balance(#"{"available_count":-1}"#))
         let oldPayload = #"{"rate_limit":{"primary_window":{"used_percent":55}},"rate_limit_reset_credits":"invalid"}"#
         let usage = try decoder.decode(CodexUsageResponse.self, from: Data(oldPayload.utf8))
@@ -301,13 +301,13 @@ final class MenuContractTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 0)
         let first = now.addingTimeInterval(5 * 24 * 3600)
         let later = first.addingTimeInterval(3600)
-        let balance = CodexResetCredits(availableCount: 3, expirations: [later, first, later])
+        let balance = ResetCredits(availableCount: 3, expirations: [later, first, later])
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 3600)!
         var format = Date.FormatStyle(date: .long, time: .shortened)
         format.calendar = calendar
         format.timeZone = calendar.timeZone
-        let text = CodexResetCreditText(balance, now: now, calendar: calendar)
+        let text = ResetCreditText(balance, now: now, calendar: calendar)
         XCTAssertEqual(text.count, "3")
         XCTAssertEqual(text.detail.components(separatedBy: "\n"), [
             "3 resets available.", "Reset 1 · \(first.formatted(format))",
@@ -318,18 +318,31 @@ final class MenuContractTests: XCTestCase {
             "#\($0.offset + 1)  \(formatResetTime($0.element, now: now, calendar: calendar, includeDate: true))"
         })
         let nextYear = try XCTUnwrap(calendar.date(byAdding: .year, value: 1, to: later))
-        let nextYearText = CodexResetCreditText(.init(availableCount: 1, expirations: [nextYear]), now: now, calendar: calendar)
+        let nextYearText = ResetCreditText(.init(availableCount: 1, expirations: [nextYear]), now: now, calendar: calendar)
         var year = Date.FormatStyle.dateTime.year()
         year.calendar = calendar
         year.timeZone = calendar.timeZone
         XCTAssertTrue(nextYearText.hint.contains(nextYear.formatted(year)))
-        XCTAssertTrue(CodexResetCreditText(balance, now: now.addingTimeInterval(1)).urgent)
-        let afterFirst = CodexResetCreditText(balance, now: first, calendar: calendar)
+        XCTAssertTrue(ResetCreditText(balance, now: now.addingTimeInterval(1)).urgent)
+        let afterFirst = ResetCreditText(balance, now: first, calendar: calendar)
         XCTAssertTrue(afterFirst.urgent)
         XCTAssertEqual(afterFirst.count, "—")
         XCTAssertFalse(afterFirst.detail.contains("Reset 1 · "))
         XCTAssertTrue(afterFirst.detail.contains("Reset 2 · "))
-        XCTAssertFalse(CodexResetCreditText(balance, now: later).urgent)
+        XCTAssertFalse(ResetCreditText(balance, now: later).urgent)
+    }
+
+    func testReadsResetBalanceFromAnExistingCodexQuotaCache() throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let credits = ResetCredits(availableCount: 3, expirations: [date])
+        let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "", lastUpdated: date, resetCredits: credits)
+        let encoded = try JSONEncoder().encode(status)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var balance = try XCTUnwrap(old["codexResetCredits"] as? [String: Any])
+        balance.removeValue(forKey: "grants")
+        old["codexResetCredits"] = balance
+        let restored = try JSONDecoder().decode(ProviderStatus.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertEqual(restored.resetCredits, credits)
     }
 }
 
