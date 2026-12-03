@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Fix Switch for Codex accounts migrated from the original default login. New terminal launches use the selected account while running sessions keep their existing login.
+
 ## [2.0.5] - 2026-12-02
 
 - Show numbered Codex reset deadlines inside the menu, using the same material and compact time format as other menu details.
