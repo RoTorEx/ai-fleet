@@ -15,10 +15,11 @@ Qwen's `settings.json` is not per account. Qwen keeps Sign in and Launch in
 Terminal, and a stored Qwen selection never exports `QWEN_HOME` to the shell.
 
 Launch in Terminal is a separate, one-off action. It starts the native CLI for a signed-in Codex, Claude, Kimi,
-Qwen or Gemini row with a bound credential home. It uses the General setting
+Qwen, Gemini or Antigravity row with a bound login. It uses the General setting
 for the terminal and leaves the default account and running sessions in place.
 The launcher rechecks Codex and Claude identity and keeps Kimi, Qwen and Gemini
-inside the chosen credential home.
+inside the chosen credential home. Antigravity rechecks the native login email
+and uses that shared native login for one-off launches.
 
 The default selection and lowest-quota recommendation are independent. Neither
 quota measurement nor account sign-in changes the selection automatically.

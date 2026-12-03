@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show one-time quota resets and expiries for Codex, Claude, GLM and Grok when the provider reports them.
+- Launch the linked Antigravity account in Terminal, open its native sign-out flow, and keep removed connections detached until an explicit import or sign-in.
+
 ## [2.0.6] - 2026-12-03
 
 - Fix Switch for Codex accounts migrated from the original default login. New terminal launches use the selected account while running sessions keep their existing login.

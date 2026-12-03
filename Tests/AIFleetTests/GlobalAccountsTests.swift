@@ -65,6 +65,23 @@ final class GlobalAccountsTests: XCTestCase {
     }
 
     @MainActor
+    func testRemovedAntigravityLoginStaysDetachedUntilExplicitImport() throws {
+        let suite = TestDefaults.suite("antigravity-import")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let store = AccountStore(defaults: defaults)
+        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Signed in", lastUpdated: .now,
+            account: ProviderAccountIdentity(email: "agent@example.test", organizationID: nil, organizationName: nil, subscriptionType: nil))
+        let owner = try XCTUnwrap(store.globalAccount(for: status))
+        store.detach("antigravity", from: owner)
+        XCTAssertNil(store.globalAccount(for: status))
+        let restarted = AccountStore(defaults: defaults)
+        XCTAssertNil(restarted.globalAccount(for: status))
+        restarted.importNative(status)
+        XCTAssertEqual(restarted.globalAccount(for: status), owner)
+    }
+
+    @MainActor
     func testGlobalStatusDoesNotReadOrRemoveLegacyIsolatedFiles() throws {
         let suite = TestDefaults.suite("global-legacy")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -94,7 +111,8 @@ final class GlobalAccountsTests: XCTestCase {
             let command = AccountLaunch.command(connection: connection, executable: URL(fileURLWithPath: "/tool/cli"),
                 directory: URL(fileURLWithPath: "/native/home"), login: true)
             if provider.id == "antigravity" {
-                XCTAssertTrue(command.hasSuffix("/usr/bin/env  '/tool/cli'"), "It signs in inside its own CLI and has no home selector")
+                XCTAssertTrue(command.contains("-u 'AGY_ADC_AUTH'"))
+                XCTAssertTrue(command.hasSuffix("'/tool/cli'"), "It signs in inside its own CLI")
                 continue
             }
             XCTAssertTrue(command.contains("-u '\(connection.selector)'"))

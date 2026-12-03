@@ -34,6 +34,25 @@ final class MenuContractTests: XCTestCase {
     }
 
     @MainActor
+    func testAntigravityMenuOffersActionsForTheObservedLoginState() {
+        let connection = ProviderConnection.global("antigravity")
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Personal", email: "saved@example.test",
+                                   connections: [connection])
+        for signedIn in [false, true] {
+            let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: signedIn ? .ok : .noKey,
+                                        detail: "Fixture", lastUpdated: nil,
+                                        authentication: signedIn ? .signedIn : .signInRequired)
+            let entry = MenuAccountConnection(account: account, connection: connection, status: status,
+                                              isSelected: signedIn, isCurrentCLI: signedIn)
+            let items = ProviderLimitRow(entry: entry, mark: "", openSettings: {}).accountActions().makeMenu().items
+            XCTAssertEqual(items.first { $0.title == "Sign out" }?.isEnabled, signedIn ? true : nil)
+            XCTAssertEqual(items.first { $0.title == "Sign in with Google" }?.isEnabled, signedIn ? nil : true)
+            XCTAssertEqual(items.first { $0.title == "Launch in Terminal" }?.isEnabled, signedIn)
+            XCTAssertEqual(items.first { $0.title == "Remove…" }?.isEnabled, true)
+        }
+    }
+
+    @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
         let suite = TestDefaults.suite("stage5")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

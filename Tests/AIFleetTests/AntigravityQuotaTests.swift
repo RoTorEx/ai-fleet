@@ -141,7 +141,7 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertNil(rejected.remainingPercent, "A failure never becomes a full quota")
     }
 
-    func testAntigravityIsAProviderWithItsOwnSwitchAndNoLocalSignOut() {
+    func testAntigravityHasItsOwnNativeLoginAndProcessIdentity() {
         XCTAssertEqual(ProviderCatalog.definition(for: "antigravity")?.name, "Antigravity")
         XCTAssertEqual(CodexProcessControl.provider(executable: "/opt/homebrew/Caskroom/antigravity-cli/1.5.15/antigravity", script: nil),
                        "antigravity")
@@ -150,6 +150,29 @@ final class AntigravityQuotaTests: XCTestCase {
         let command = AccountLaunch.command(connection: profile, executable: URL(fileURLWithPath: "/tool/agy"),
                                             directory: URL(fileURLWithPath: "/home"), login: true)
         XCTAssertFalse(command.contains("/accounts/p"), "There is no home selector to pass a directory through")
+    }
+
+    @MainActor
+    func testNativeTerminalLaunchKeepsTheAntigravityExecutableAndLoginScope() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bin = home.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+        let executable = bin.appendingPathComponent("agy")
+        try Data("#!/bin/sh\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let profile = ProviderLaunchProfile(providerID: "antigravity", accountID: "default", email: "agent@example.test", native: true)
+        let plan = try ProviderTerminalLaunch.plan("antigravity", arguments: [], home: home,
+            environment: ["PATH": bin.path, "AGY_ADC_AUTH": "true", "GEMINI_API_KEY": "fixture"], explicitProfile: profile)
+        XCTAssertTrue(AccountTerminalLaunch.supports("antigravity"))
+        XCTAssertEqual(plan.executable, executable)
+        XCTAssertEqual(plan.directory, home.appendingPathComponent(".gemini/antigravity-cli"))
+        XCTAssertEqual(plan.arguments, [])
+        XCTAssertEqual(plan.environment, ["PATH": bin.path])
+        XCTAssertEqual(try AccountTerminalLaunch.nativeArguments(for: "antigravity", action: [AccountTerminalLaunch.signOutOption]),
+                       ["--prompt-interactive", "/logout"])
+        XCTAssertThrowsError(try AccountTerminalLaunch.nativeArguments(for: "gemini", action: [AccountTerminalLaunch.signOutOption]))
     }
 
     private let nativeUsage = #"""
@@ -264,6 +287,8 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertFalse(status.account?.email?.isEmpty ?? true)
         XCTAssertFalse(status.limitWindows.isEmpty)
         XCTAssertTrue(status.limitWindows.allSatisfy { $0.quotaGroup != nil })
+        XCTAssertNil(status.resetCredits, "Quota window reset dates do not supply a one-time reset balance")
+        print("Antigravity supplied \(status.limitWindows.filter { $0.resetAt != nil }.count) reset dates across \(status.limitWindows.count) windows.")
     }
 
     func testNativeRenewalMayRotateTokensButMayNotSwitchAccountsDuringTheRead() async {

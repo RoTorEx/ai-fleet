@@ -75,6 +75,8 @@ struct ProviderConnection: Codable, Identifiable, Equatable {
         case "grok": return [selector, "XAI_API_KEY"]
         case "gemini": return [selector, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
                                "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_GCA", "GEMINI_DEFAULT_AUTH_TYPE"]
+        case "antigravity": return ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS",
+                                   "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]
         default: return []
         }
     }
@@ -169,7 +171,7 @@ final class AccountStore: ObservableObject {
         provider + ":" + ConnectionIdentity.normalize(email)
     }
     private func suppressImport(_ provider: String, email: String) {
-        guard ["codex", "claude"].contains(provider) else { return }
+        guard ["codex", "claude", "antigravity"].contains(provider) else { return }
         var keys = dismissedImports; keys.insert(importKey(provider, email)); dismissedImports = keys
     }
     func importNative(_ status: ProviderStatus) {
@@ -329,7 +331,7 @@ final class AccountStore: ObservableObject {
     // Duplicate email labels are ambiguous; do not attribute quota to either badge.
     func globalAccount(for status: ProviderStatus, restoringNative: Bool = false) -> String? {
         guard restoringNative || !dismissedNativeProviders.contains(status.providerID) else { return nil }
-        if ["codex", "claude"].contains(status.providerID) {
+        if ["codex", "claude", "antigravity"].contains(status.providerID) {
             guard let identity = ConnectionIdentity(status: status),
                   !dismissedImports.contains(importKey(status.providerID, identity.email)) else { return nil }
             let matches = accounts.filter { ConnectionIdentity.normalize($0.email) == identity.email }
@@ -413,27 +415,28 @@ final class AccountStore: ObservableObject {
         antigravityLogin = operation
         signingInProviderID = "antigravity"
         Task {
-            let error = await Task.detached(priority: .userInitiated) { () -> String? in
+            let result = await Task.detached(priority: .userInitiated) { () -> (error: String?, status: ProviderStatus?) in
                 do {
                     try operation.run(executable: executable)
                     let status = await AntigravityQuota.check()
                     guard status.authentication == .signedIn else {
-                        return "Antigravity sign-in could not be verified. Check the CLI login and refresh."
+                        return ("Antigravity sign-in could not be verified. Check the CLI login and refresh.", nil)
                     }
                     if let expectedEmail, !expectedEmail.isEmpty,
                        status.account?.email?.caseInsensitiveCompare(expectedEmail) != .orderedSame {
-                        return "Antigravity signed in with a different Google account."
+                        return ("Antigravity signed in with a different Google account.", nil)
                     }
-                    return nil
+                    return (nil, status)
                 } catch AntigravityAuthentication.Failure.cancelled {
-                    return nil
+                    return (nil, nil)
                 } catch {
-                    return error.localizedDescription
+                    return (error.localizedDescription, nil)
                 }
             }.value
             antigravityLogin = nil
             signingInProviderID = nil
-            launchError = error
+            launchError = result.error
+            if let status = result.status { importNative(status) }
             StatusService.shared.refresh()
         }
     }
