@@ -20,6 +20,8 @@ final class AntigravityAuthentication: @unchecked Sendable {
     private var cancelled = false
     private var child: Process?
 
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
     func cancel() {
         lock.lock()
         defer { lock.unlock() }
@@ -27,17 +29,21 @@ final class AntigravityAuthentication: @unchecked Sendable {
         if let child, child.isRunning { child.terminate() }
     }
 
-    func run(executable: URL, timeout: TimeInterval = 600) throws {
+    func run(executable: URL, directory: URL? = nil, timeout: TimeInterval = 600) throws {
+        let environment = AntigravityProfile.environment(inheriting: ProcessInfo.processInfo.environment, isolated: directory != nil)
+        if let directory {
+            try checkCancellation()
+            try AntigravityProfile.validate(directory: directory)
+            try AntigravityProfile.requireIsolation(executable: executable, environment: environment)
+        }
         let process = Process()
         let input = Pipe()
         let output = Pipe()
         let outgoing = input.fileHandleForWriting
         let incoming = output.fileHandleForReading
         process.executableURL = executable
-        process.arguments = ["acp"]
+        process.arguments = ["acp"] + (directory.map { AntigravityProfile.arguments(directory: $0, acp: true) } ?? [])
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-        var environment = ProcessInfo.processInfo.environment
-        for key in ProviderConnection.global("antigravity").overrideKeys { environment.removeValue(forKey: key) }
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output

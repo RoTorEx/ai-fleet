@@ -75,8 +75,8 @@ struct ProviderConnection: Codable, Identifiable, Equatable {
         case "grok": return [selector, "XAI_API_KEY"]
         case "gemini": return [selector, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
                                "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_GCA", "GEMINI_DEFAULT_AUTH_TYPE"]
-        case "antigravity": return ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS",
-                                   "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]
+        case AntigravityProfile.providerID:
+            return ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS", AntigravityProfile.fileStorageKey]
         default: return []
         }
     }

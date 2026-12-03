@@ -8,11 +8,18 @@ enum AntigravityUsage {
         case failed(ProviderStatus.QuotaFailure)
     }
 
-    static func read(executable: URL? = ProviderCatalog.executableURL(for: ProviderCatalog.antigravity)) -> Reading {
+    static func read(executable: URL? = ProviderCatalog.executableURL(for: ProviderCatalog.antigravity),
+                     directory: URL? = nil) -> Reading {
+        if let directory {
+            guard let executable else { return .failed(.cliMissing) }
+            guard let result = try? AntigravityProfile.scopedUsage(executable: executable, directory: directory) else {
+                return .failed(.unsupported)
+            }
+            return reading(stdout: result.data, stderr: result.error, exitCode: result.exitCode)
+        }
         // Foundation passes an empty environment when Process.environment is explicitly nil.
         // agy needs the login home to locate its settings, even when /usage runs without a TTY.
-        var environment = ProcessInfo.processInfo.environment
-        for key in ProviderConnection.global("antigravity").overrideKeys { environment.removeValue(forKey: key) }
+        var environment = AntigravityProfile.environment(inheriting: ProcessInfo.processInfo.environment, isolated: false)
         if environment["HOME"]?.isEmpty != false {
             environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
         }

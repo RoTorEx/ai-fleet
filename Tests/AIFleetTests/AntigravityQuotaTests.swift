@@ -175,6 +175,144 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertThrowsError(try AccountTerminalLaunch.nativeArguments(for: "gemini", action: [AccountTerminalLaunch.signOutOption]))
     }
 
+    @MainActor
+    func testSwitchKeepsTwoAntigravityProfilesAndOnlySetsFleetDefault() throws {
+        let suite = TestDefaults.suite("antigravity-launch")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let home = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let executable = try fixtureExecutable(in: home)
+        let connection = ProviderConnection.global("antigravity")
+        let accounts = ["first@example.test", "second@example.test"].enumerated().map { index, email in
+            FleetAccount(id: UUID().uuidString, badgeIndex: index, name: email, email: email, connections: [connection])
+        }
+        let profiles = accounts.map {
+            ProviderLaunchProfile(providerID: "antigravity", accountID: $0.id, email: $0.email,
+                                  native: false, credentialHomeID: UUID().uuidString)
+        }
+        defaults.set(try JSONEncoder().encode(profiles), forKey: ProviderTerminalLaunch.defaultsKey)
+        let store = ProviderLaunchStore(defaults: defaults, home: home)
+        let environment = ["PATH": home.path, "GEMINI_API_KEY": "fixture"]
+        var directories: [URL] = []
+        for (account, profile) in zip(accounts, profiles) {
+            let identity = ProviderAccountIdentity(email: account.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
+            let observed = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
+                                          lastUpdated: .now, account: identity, authentication: .signedIn)
+            store.switchAccount(account, providerID: "antigravity", global: observed, observed: observed,
+                                environment: environment, confirmTerminalSetup: { XCTFail("Fleet uses its own launch action"); return false })
+            XCTAssertEqual(store.selected["antigravity"], account.id)
+            let plan = try ProviderTerminalLaunch.plan("antigravity", arguments: [], home: home,
+                environment: environment, explicitProfile: try store.terminalProfile(for: account, providerID: "antigravity"))
+            let directory = try XCTUnwrap(plan.directory)
+            XCTAssertEqual(plan.executable, executable)
+            XCTAssertEqual(plan.environment, ["PATH": home.path, AntigravityProfile.fileStorageKey: "1"])
+            XCTAssertEqual(plan.arguments, ["--gemini_dir", directory.deletingLastPathComponent().path, "--app_data_dir", "antigravity-cli"])
+            XCTAssertEqual(directory, try ProviderTerminalLaunch.directory(profile, home: home))
+            directories.append(directory)
+        }
+        XCTAssertEqual(Set(directories).count, 2)
+        let restored = ProviderLaunchStore(defaults: defaults, home: home)
+        XCTAssertEqual(restored.selected["antigravity"], accounts.last?.id)
+        XCTAssertEqual(restored.profiles, profiles)
+        XCTAssertTrue(ShellLaunchEnvironment.values(home: home).isEmpty)
+        let ordinary = try ProviderTerminalLaunch.plan("antigravity", arguments: [], home: home, environment: environment)
+        XCTAssertEqual(ordinary.environment, environment)
+        XCTAssertTrue(ordinary.arguments.isEmpty)
+        try restored.forgetProvider("antigravity", accountID: accounts[1].id)
+        XCTAssertNil(restored.selected["antigravity"])
+        XCTAssertEqual(restored.profiles, [profiles[0]])
+    }
+
+    func testFileBackedProfilesAuthenticateMeasureResetsAndSignOutIndependently() async throws {
+        let home = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let executable = try fixtureExecutable(in: home)
+        let names = ["first", "second"]
+        let directories = try names.map { name -> URL in
+            let profile = ProviderLaunchProfile(providerID: "antigravity", accountID: UUID().uuidString, email: "\(name)@example.test",
+                                                native: false, credentialHomeID: UUID().uuidString)
+            try ProviderTerminalLaunch.prepare(profile, home: home)
+            let directory = try ProviderTerminalLaunch.directory(profile, home: home)
+            try name.write(to: directory.appendingPathComponent("fixture-account"), atomically: true, encoding: .utf8)
+            try AntigravityAuthentication().run(executable: executable, directory: directory, timeout: 3)
+            return directory
+        }
+        let reset = "2026-12-09T09:00:00Z"
+        let session = mockSession()
+        AntigravityProtocol.handler = { request in
+            if request.url?.path == "/oauth2/v2/userinfo",
+               let name = request.value(forHTTPHeaderField: "Authorization")?.components(separatedBy: " ").last,
+               names.contains(name) { return (200, #"{"email":"\#(name)@example.test"}"#) }
+            return (403, "{}")
+        }
+        defer { AntigravityProtocol.handler = nil }
+        let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.antigravity)
+        for (index, directory) in directories.enumerated() {
+            let status = await AntigravityQuota.check(directory: directory, poller: poller, session: session, executable: executable)
+            XCTAssertEqual(status.authentication, .signedIn)
+            XCTAssertEqual(status.account?.email, "\(names[index])@example.test")
+            XCTAssertEqual(status.limitWindows.first?.remainingPercent, index == 0 ? 80 : 20)
+            XCTAssertEqual(status.limitWindows.first?.resetAt, AntigravityLoginSnapshot.date(reset))
+            XCTAssertNil(status.resetCredits)
+        }
+        let native = home.appendingPathComponent(".gemini/antigravity-cli")
+        try FileManager.default.createDirectory(at: native, withIntermediateDirectories: true)
+        let token = native.appendingPathComponent(AntigravityProfile.tokenFile)
+        try "native fixture".write(to: token, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try AntigravityProfile.clearLogin(directory: native, home: home))
+        let sessionMarker = try CodexTerminalLaunch.registerSession(directory: directories[1])
+        XCTAssertThrowsError(try AntigravityProfile.clearLogin(directory: directories[1], home: home))
+        try FileManager.default.removeItem(at: sessionMarker)
+        try AntigravityProfile.clearLogin(directory: directories[1], home: home)
+        let signedOut = await AntigravityQuota.check(directory: directories[1], poller: poller, session: session, executable: executable)
+        XCTAssertEqual(signedOut.authentication, .signInRequired)
+        XCTAssertTrue(signedOut.limitWindows.isEmpty)
+        XCTAssertEqual(AntigravityLoginSnapshot.read(directory: directories[0]).email, "first@example.test")
+        XCTAssertEqual(try String(contentsOf: token, encoding: .utf8), "native fixture")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directories[1].appendingPathComponent("fixture-account").path))
+    }
+
+    private func scratchDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Fleet Profiles \(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    private func fixtureExecutable(in home: URL) throws -> URL {
+        let executable = home.appendingPathComponent("agy")
+        let script = #"""
+        #!/bin/sh
+        set -eu
+        [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ]
+        [ -z "${GEMINI_API_KEY:-}" ]
+        if [ "$1" = acp ]; then
+            [ "$2" = --gemini-dir ] && [ "$4" = --app-data-dir ]
+            folder="$3/$5"
+            IFS= read -r request
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}]}}'
+            IFS= read -r request
+            case "$request" in *'"methodId":"oauth-personal"'*) ;; *) exit 2 ;; esac
+            name="$(cat "$folder/fixture-account")"
+            umask 077
+            printf '{"token":{"access_token":"%s","expiry":"2099-12-03T08:00:00Z"},"id_token_email":"%s@example.test"}\n' "$name" "$name" > "$folder/antigravity-oauth-token"
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+            exit 0
+        fi
+        [ "$1" = --gemini_dir ] && [ "$3" = --app_data_dir ] && [ "$5" = --log-file ]
+        [ "$7" = usage ] && [ "$8" = --json ]
+        folder="$2/$4"
+        printf 'fixture appDataDir=%s scope\nUsing file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\n' "$folder" > "$6"
+        [ -f "$folder/antigravity-oauth-token" ] || exit 1
+        case "$(cat "$folder/fixture-account")" in first) remaining=0.8 ;; second) remaining=0.2 ;; *) exit 3 ;; esac
+        printf '{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"Gemini-weekly","window":"weekly","remaining_fraction":%s,"reset_time":"2026-12-09T09:00:00Z"}]}]}}}\n' "$remaining"
+        """# + "\n"
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        return executable
+    }
+
     private let nativeUsage = #"""
     {"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
       {"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)","buckets":[
@@ -289,6 +427,15 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertTrue(status.limitWindows.allSatisfy { $0.quotaGroup != nil })
         XCTAssertNil(status.resetCredits, "Quota window reset dates do not supply a one-time reset balance")
         print("Antigravity supplied \(status.limitWindows.filter { $0.resetAt != nil }.count) reset dates across \(status.limitWindows.count) windows.")
+        let home = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let executable = try XCTUnwrap(ProviderCatalog.executableURL(for: ProviderCatalog.antigravity))
+        for name in ["Test Profile A", "Test Profile B"] {
+            let directory = home.appendingPathComponent(name).appendingPathComponent(AntigravityProfile.dataDirectory)
+            let report = try AntigravityProfile.scopedUsage(executable: executable, directory: directory)
+            XCTAssertNotEqual(report.exitCode, 0)
+            XCTAssertEqual(AntigravityLoginSnapshot.read(directory: directory).auth, .signedOut)
+        }
     }
 
     func testNativeRenewalMayRotateTokensButMayNotSwitchAccountsDuringTheRead() async {

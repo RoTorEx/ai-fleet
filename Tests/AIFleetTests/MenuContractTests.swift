@@ -53,6 +53,26 @@ final class MenuContractTests: XCTestCase {
     }
 
     @MainActor
+    func testAntigravitySwitchAndTheFleetDefaultLaunchAreAvailableSeparately() {
+        let connection = ProviderConnection.global("antigravity")
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 1, name: "Work", email: "work@example.test",
+                                   connections: [connection])
+        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
+                                    lastUpdated: .now, authentication: .signedIn)
+        let entry = MenuAccountConnection(account: account, connection: connection, status: status,
+                                          isSelected: true, isCurrentCLI: false)
+        let actions = ProviderLimitRow(entry: entry, mark: "", openSettings: {}).accountActions().makeMenu().items
+        XCTAssertTrue(actions.contains { $0.title == "Switch to Antigravity (β)" })
+        XCTAssertTrue(actions.contains { $0.title == "Launch in Terminal" })
+        let view = AIFleetMenuView(openSettings: {}, openLogs: {},
+                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
+        var current = entry
+        current.isCurrentCLI = true
+        XCTAssertEqual(view.optionsActions(antigravity: current).makeMenu().items.first?.title,
+                       "Launch Antigravity (β) in Terminal")
+    }
+
+    @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
         let suite = TestDefaults.suite("stage5")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

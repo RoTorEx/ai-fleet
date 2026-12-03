@@ -10,7 +10,21 @@ struct AntigravityLoginSnapshot: Equatable {
     var expired = false
     var credentialKey: String? = nil
 
-    static func read(now: Date = Date()) -> Self {
+    static func read(directory: URL? = nil, now: Date = Date()) -> Self {
+        if let directory {
+            guard (try? AntigravityProfile.validate(directory: directory)) != nil else { return Self(auth: .unknown) }
+            let file = directory.appendingPathComponent(AntigravityProfile.tokenFile)
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+                guard attributes[.type] as? FileAttributeType == .typeRegular,
+                      let size = attributes[.size] as? NSNumber, size.intValue <= 1_048_576 else { return Self(auth: .unknown) }
+                return decode(try Data(contentsOf: file), now: now)
+            }
+            catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
+                return Self(auth: .signedOut)
+            }
+            catch { return Self(auth: .unknown) }
+        }
         guard let result = LocalCommandReader.read(
             executableURL: URL(fileURLWithPath: "/usr/bin/security"),
             arguments: ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]) else {
@@ -67,24 +81,34 @@ enum AntigravityQuota {
                        quotaState: auth == .signedIn ? .unavailable : .unknown, quotaFailure: reason)
     }
 
+    static func check(directory: URL, manualRequestID: UUID? = nil, poller: QuotaRequestPoller = .antigravity,
+                      session: URLSession = liveSession,
+                      executable: URL? = ProviderCatalog.executableURL(for: ProviderCatalog.antigravity)) async -> ProviderStatus {
+        await check(manualRequestID: manualRequestID, poller: poller, session: session,
+                    scope: AccountLoginScope(provider: AntigravityProfile.providerID, directory: directory.path),
+                    usage: { AntigravityUsage.read(executable: executable, directory: directory) },
+                    read: { .read(directory: directory) })
+    }
+
     static func check(manualRequestID: UUID? = nil, poller: QuotaRequestPoller = .antigravity,
                       session: URLSession = liveSession,
+                      scope: AccountLoginScope? = nil,
                       usage: @escaping @Sendable () -> AntigravityUsage.Reading = { AntigravityUsage.read() },
                       read: @escaping @Sendable () -> AntigravityLoginSnapshot = { .read() }) async -> ProviderStatus {
         let initial = await Task.detached(priority: .utility) { read() }.value
         guard let key = initial.credentialKey, initial.auth == .signedIn || initial.auth == .unknown && initial.expired else {
-            return loginStatus(initial)
+            return loginStatus(initial, scoped: scope != nil)
         }
-        return await poller.status(key: key, manualRequestID: manualRequestID) {
+        return await poller.status(key: scope.map { "\($0.key).\(key)" } ?? key, manualRequestID: manualRequestID) {
             let reading = await Task.detached(priority: .utility) { usage() }.value
-            // /usage reads the global login and can renew it. Bind its output only if the
+            // Usage reads this credential source and can renew it. Bind its output only if the
             // credential stayed the same or rotated for the same, subsequently verified email.
             let current: AntigravityLoginSnapshot
             if case .legacy = reading { current = initial }
             else { current = await Task.detached(priority: .utility) { read() }.value }
             guard let token = current.accessToken else {
-                if case .failed(.rateLimited) = reading { return .init(status: loginStatus(current), rateLimited: true) }
-                return .init(status: loginStatus(current))
+                if case .failed(.rateLimited) = reading { return .init(status: loginStatus(current, scoped: scope != nil), rateLimited: true) }
+                return .init(status: loginStatus(current, scoped: scope != nil))
             }
             if current.credentialKey != key {
                 guard let before = initial.email, let after = current.email, !before.isEmpty,
@@ -96,12 +120,13 @@ enum AntigravityQuota {
         }
     }
 
-    private static func loginStatus(_ snapshot: AntigravityLoginSnapshot) -> ProviderStatus {
+    private static func loginStatus(_ snapshot: AntigravityLoginSnapshot, scoped: Bool) -> ProviderStatus {
         let account = ProviderAccountIdentity(email: snapshot.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
         if snapshot.auth == .signedOut {
             return status("Sign in required", auth: .signInRequired, account: account)
         }
-        return status(snapshot.expired ? "Open agy to renew sign-in" : "Auth status unknown", account: account,
+        let renewal = scoped ? "Sign in with Google to renew this profile" : "Open agy to renew sign-in"
+        return status(snapshot.expired ? renewal : "Auth status unknown", account: account,
                       reason: snapshot.expired ? .credentialsExpired : .identityUnverified)
     }
 

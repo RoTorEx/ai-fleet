@@ -293,13 +293,17 @@ private struct ConnectionRow: View {
                     Button("Sign in") { codex.signIn(codex.ensureProfile(for: account)) }
                 }
             } else {
-                if ProviderTerminalLaunch.switchProviders.contains(connection.providerID) && canSwitch {
+                if ProviderTerminalLaunch.switchProviders.contains(connection.providerID) && canSwitch
+                    && (connection.providerID != AntigravityProfile.providerID || signedIn) {
                     Button(switchActionTitle(provider: name, badge: account.badge)) {
                         providerLaunch.switchAccount(account, providerID: connection.providerID,
                                                      global: service.status(for: connection.providerID),
+                                                     observed: status,
                                                      confirmTerminalSetup: confirmTerminalSwitchSetup)
                     }
-                    .help("Select the default account for ordinary \(name) commands.")
+                    .help(connection.providerID == AntigravityProfile.providerID
+                          ? "Select the default account for Antigravity launches from AI Fleet."
+                          : "Select the default account for ordinary \(name) commands.")
                 }
                 if connection.providerID == GLMCodingPlan.providerID {
                     Button("Set API key…") { providerLaunch.signIn(account, providerID: connection.providerID) }

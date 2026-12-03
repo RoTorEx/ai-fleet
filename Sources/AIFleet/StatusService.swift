@@ -466,7 +466,12 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             result = await GeminiQuota.check(home: connection.configDirectory.map {
                 URL(fileURLWithPath: $0).deletingLastPathComponent()
             } ?? FileManager.default.homeDirectoryForCurrentUser, manualRequestID: manualRequestID)
-        case "antigravity": result = await AntigravityQuota.check(manualRequestID: manualRequestID)
+        case "antigravity":
+            if let directory = connection.configDirectory {
+                result = await AntigravityQuota.check(directory: URL(fileURLWithPath: directory), manualRequestID: manualRequestID)
+            } else {
+                result = await AntigravityQuota.check(manualRequestID: manualRequestID)
+            }
         case "claude":
             result = await Self.checkClaudeProfile(connection.claudeProfile, executableURL: ProviderCatalog.executableURL(for: provider),
                                                    manualRequestID: manualRequestID)

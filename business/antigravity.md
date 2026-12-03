@@ -12,43 +12,62 @@ module owns sign-in state and quota.
 
 ## Sign-in and identity
 
-- Antigravity keeps its Google sign-in in the login Keychain: service `gemini`,
+- Antigravity keeps its native Google sign-in in the login Keychain, service `gemini`,
   account `antigravity`. go-keyring writes it as `go-keyring-base64:` followed
   by Base64 of a JSON record with `token.access_token`, `token.refresh_token`,
   `token.expiry` and `id_token_email`. Fleet reads it through
   `/usr/bin/security`, the way it reads Claude's Keychain login. The item was
   written through that tool, so reading it raises no Keychain prompt.
-- The access token lives for one hour. The native CLI can renew it when reading
+- The access token lives for one hour. The CLI can renew it when reading
   usage. Fleet reads the login again after this command and verifies the account
   with Google before publishing the result. A changed account discards the
   observation. If renewal leaves an expired login, the row reads
-  `Open agy to renew sign-in`. Fleet never writes the Keychain item.
+  `Open agy to renew sign-in` for the native login or a scoped sign-in hint
+  for a saved profile.
 - No item (exit code 44) is signed out. Malformed data is unknown.
 - `id_token_email` is a local display hint. Google OAuth userinfo verifies the
   actual email before quota is attributed, as for Gemini.
 - Tokens stay in memory and are never logged or stored in preferences.
   Redirects are rejected, so a bearer token cannot follow another host.
 - **Sign in with Google** starts `agy acp` and asks for its advertised
-  `oauth-personal` method. The CLI owns the browser flow and writes the native
-  Keychain item. Fleet waits up to **600 seconds**, the same browser window as
-  Codex, then stops its own authentication process. Cancel closes that process.
-  Fleet verifies the resulting Google email before presenting sign-in as
-  complete. Older CLIs can sign in interactively with `agy`.
-- **Launch in Terminal** opens the native CLI after matching the current
-  login to the account email. **Sign out** opens Antigravity's interactive
-  `/logout` flow in the configured terminal. The Keychain item belongs to
-  the CLI.
+  `oauth-personal` method. The CLI writes a file in a fresh Fleet profile. Fleet
+  waits up to **600 seconds**, then stops its own authentication process. Cancel
+  closes that process. Fleet adopts the profile after Google verifies the
+  expected email. A failed, cancelled or wrong-account sign-in keeps the
+  preceding connection. Older CLIs can sign in interactively with `agy` and
+  import their native login.
+- **Switch** selects the account for the next **Launch Antigravity in Terminal**
+  in Fleet's options menu. **Launch in Terminal** on a row opens that account
+  without changing the selection. Both check the login before starting the
+  installed CLI. Running sessions retain their credentials. Direct `agy`
+  commands use the native login in Keychain.
+- **Sign out** clears only the selected Fleet file login after earlier quota
+  reads finish and the profile has no live Fleet session. For an imported
+  native login it opens Antigravity's `/logout` flow in the configured terminal.
+  The Keychain item belongs to the CLI.
 - **Remove** disconnects the provider from the account. Refresh and restart
   respect the removal. **Import Antigravity** or an explicit successful sign-in
   restores the link. The CLI keeps its credentials and session history when a
   link is removed.
-- Ordinary `agy` commands and Fleet's Antigravity actions use the same native
-  login. Changing that shared login uses the CLI's sign-out and Google's
-  browser sign-in.
+
+### File-backed profiles
+
+The app data directory is `ProviderProfiles/antigravity/<uuid>/antigravity-cli`
+under Fleet's Application Support directory. The CLI owns its owner-only
+`antigravity-oauth-token` file, settings and conversations. Fleet passes
+`--gemini_dir` and `--app_data_dir` to TUI and usage commands and their hyphenated
+forms to ACP. It supplies `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` only to these
+scoped invocations and clears inherited authentication overrides.
+
+The file storage option is a CLI implementation detail. Fleet verified it
+with version 1.5.22. It requires the CLI's reported app data directory and
+storage mode to match before starting separate login or accepting scoped
+usage. Fleet checks the imported native account through Keychain separately.
 
 ## Quota contract
 
-Fleet reads `agy -p /usage --output-format json` using the detected native
+For saved profiles Fleet reads `agy usage --json` using the selected app data
+directory. For the native login it reads `agy -p /usage --output-format json` using the detected native
 executable. Version 1.5.20 is the first version verified here to return a
 structured built-in report with zero model turns. Fleet enables slash commands
 for this invocation so a user's print-mode preference cannot turn the command
@@ -116,7 +135,7 @@ Rules:
 
 ### Polling
 
-Automatic requests for the same hashed access token share a result. While any
+Automatic requests for the same profile and hashed access token share a result. While any
 measured group has quota in all its windows, the next automatic request is
 eligible after five minutes. Fleet waits 20 minutes only when every group has
 an exhausted five-hour or weekly window. On older CLIs each reported model has

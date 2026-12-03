@@ -37,7 +37,8 @@ name shared by two live conversations, or with a title Codex shortened stays
 unbound. A transcript held by the session's own PID still takes precedence.
 
 Antigravity CLI holds `presence/<conversation>.lock` under
-`~/.gemini/antigravity-cli` open for writing while it shows that conversation.
+`~/.gemini/antigravity-cli` or the current Fleet profile's `antigravity-cli`
+directory open for writing while it shows that conversation.
 That lock, held by the session's own PID, binds
 `brain/<conversation>/.system_generated/logs/transcript.jsonl`, where the CLI
 appends each finished step as it happens. Two locks under one PID bind nothing.

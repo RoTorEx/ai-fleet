@@ -84,7 +84,7 @@ enum ShellLaunchEnvironment {
         }
         // Only providers with Switch export a selection: a stale choice for a provider without
         // Switch (Qwen) could otherwise never be undone from the UI.
-        for provider in ProviderTerminalLaunch.switchProviders {
+        for provider in ProviderTerminalLaunch.shellSwitchProviders {
             guard let profile = try? ProviderTerminalLaunch.read(provider, home: home), !profile.native,
                   let scoped = try? ProviderTerminalLaunch.environment(profile, home: home, inheriting: [:]) else { continue }
             let selector = ProviderConnection.global(provider).selector
@@ -150,7 +150,7 @@ enum ShellLaunchEnvironment {
     /// Native commands, other tools' files and other startup lines stay untouched.
     static func removeLegacyCommandIntegration(home: URL) {
         let manager = FileManager.default
-        let names = Set(["codex"] + ProviderTerminalLaunch.providers.flatMap {
+        let names = Set(["codex"] + ProviderTerminalLaunch.shellProviders.flatMap {
             ProviderCatalog.definition(for: $0)?.executableNames ?? [$0]
         })
         for folder in legacyCommandDirectories(home: home) {
