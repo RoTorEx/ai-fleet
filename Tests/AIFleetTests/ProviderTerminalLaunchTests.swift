@@ -152,7 +152,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
                 let directory = try ProviderTerminalLaunch.directory(profile, home: root)
                 XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path))
                 let environment = try ProviderTerminalLaunch.environment(profile, home: root, inheriting: [:])
-                if !(native && provider == "claude") {
+                if provider == AntigravityProfile.providerID {
+                    XCTAssertEqual(environment[AntigravityProfile.fileStorageKey], native ? nil : "1")
+                } else if !(native && provider == "claude") {
                     XCTAssertNotNil(environment[ProviderConnection.global(provider).selector])
                 }
             }
@@ -262,12 +264,12 @@ final class ProviderTerminalLaunchTests: XCTestCase {
         XCTAssertEqual(try ProviderTerminalLaunch.read("claude", home: home), native)
     }
 
-    func testSwitchForEveryProviderAffectsOnlyNextInvocationAndPreservesExistingProcess() throws {
+    func testShellSwitchAffectsOnlyNextInvocationAndPreservesExistingProcess() throws {
         let root = try root()
         let bin = root.appendingPathComponent("native-bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let environment = ["PATH": bin.path + ":/usr/bin:/bin"]
-        for provider in ProviderTerminalLaunch.switchProviders {
+        for provider in ProviderTerminalLaunch.shellSwitchProviders {
             let selector = ProviderConnection.global(provider).selector
             let executable = bin.appendingPathComponent(provider)
             try "#!/bin/sh\nprintf '%s\\n' \"$\(selector)\"\nIFS= read -r next\nprintf '%s\\n' \"$\(selector)\"\n"

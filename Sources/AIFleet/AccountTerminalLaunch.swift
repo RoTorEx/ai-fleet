@@ -4,10 +4,9 @@ import Foundation
 enum AccountTerminalLaunch {
     static let option = "--fleet-launch-account"
     static let signOutOption = "--sign-out"
-    static let antigravitySignOutArguments = ["--prompt-interactive", "/logout"]
 
     static func supports(_ providerID: String) -> Bool {
-        ["codex", "antigravity"].contains(providerID) || ProviderTerminalLaunch.providers.contains(providerID)
+        providerID == "codex" || ProviderTerminalLaunch.providers.contains(providerID)
     }
 
     static func run(_ arguments: [String]) -> Never {
@@ -22,6 +21,7 @@ enum AccountTerminalLaunch {
                 CodexTerminalLaunch.run(arguments: [], explicitSelection: selection)
             }
             let profile = try ProviderLaunchStore.shared.terminalProfile(for: account, providerID: providerID)
+            guard launchArguments.isEmpty || profile.native else { throw ProviderTerminalLaunch.Failure.invalidProfile }
             ProviderTerminalLaunch.run(providerID, arguments: launchArguments, explicitProfile: profile,
                                        expectedIdentity: connection.verifiedIdentity)
         } catch {
@@ -32,7 +32,7 @@ enum AccountTerminalLaunch {
 
     static func nativeArguments(for providerID: String, action: [String]) throws -> [String] {
         if action.isEmpty { return [] }
-        if providerID == "antigravity" && action == [signOutOption] { return antigravitySignOutArguments }
+        if providerID == AntigravityProfile.providerID && action == [signOutOption] { return AntigravityProfile.nativeSignOutArguments }
         throw ProviderTerminalLaunch.Failure.invalidProfile
     }
 }

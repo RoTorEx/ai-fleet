@@ -7,8 +7,9 @@ terminals that load Fleet's shell hook. Codex and
 Claude additionally support explicit wait, graceful-stop and force-quit policies;
 [Switch recovery](switch-recovery.md) owns their scope, defaults and deadlines.
 Next-launch-only mode retains existing sessions and credential homes. Other
-providers retain next-launch-only behavior. Sign in connects a login and
-Sign out remains separate.
+providers retain next-launch-only behavior. For Antigravity the selection
+applies to the launch command in Fleet's options menu. Sign in connects a
+login and Sign out remains separate.
 
 Qwen has no Switch: a single Qwen login is expected, and an API-key setup in
 Qwen's `settings.json` is not per account. Qwen keeps Sign in and Launch in
@@ -18,8 +19,8 @@ Launch in Terminal is a separate, one-off action. It starts the native CLI for a
 Qwen, Gemini or Antigravity row with a bound login. It uses the General setting
 for the terminal and leaves the default account and running sessions in place.
 The launcher rechecks Codex and Claude identity and keeps Kimi, Qwen and Gemini
-inside the chosen credential home. Antigravity rechecks the native login email
-and uses that shared native login for one-off launches.
+inside the chosen credential home. Antigravity rechecks the linked login's
+email and opens the corresponding saved or native profile.
 
 The default selection and lowest-quota recommendation are independent. Neither
 quota measurement nor account sign-in changes the selection automatically.
@@ -29,12 +30,13 @@ quota measurement nor account sign-in changes the selection automatically.
 **Invariant: switching never changes how or from where a provider executable
 runs.** Fleet adds no `PATH` entries, command shims or wrappers and edits no
 shell startup file. `which codex` and `which claude` always resolve to the
-vendor installation, which keeps its own updates. Accounts are selected only
-through each CLI's documented home variable. Reason: 1.7.11 put Fleet shims
+vendor installation, which keeps its own updates. Shell selections use the
+CLI's documented home variable. Antigravity uses the installed CLI's per-launch
+profile options through Fleet. In 1.7.11 Fleet shims went
 first in `PATH`; together with another `codex` launcher each skipped only
 itself, so they exec'd each other forever and `codex` never started.
 
-Every selection change rewrites
+Every shell selection change rewrites
 `~/Library/Application Support/AI Fleet/Shell/launch.env` (mode 0600) with one
 `KEY=absolute-path` line per non-native selection. A native default writes no
 line. App launch also writes the hook `Shell/ai-fleet.zsh`. The user sources it

@@ -21,9 +21,14 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, session_data::Metadata> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return HashMap::new();
     };
-    let Ok(root) = std::fs::canonicalize(home.join(".gemini/antigravity-cli")) else {
+    let native = std::fs::canonicalize(home.join(".gemini/antigravity-cli")).ok();
+    let profiles = std::fs::canonicalize(
+        home.join("Library/Application Support/AI Fleet/ProviderProfiles/antigravity"),
+    )
+    .ok();
+    if native.is_none() && profiles.is_none() {
         return HashMap::new();
-    };
+    }
     let mut cmd = Command::new("/usr/sbin/lsof");
     cmd.args([
         "-a",
@@ -38,11 +43,11 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, session_data::Metadata> {
     let Ok(output) = command::output(cmd, Duration::from_secs(2)) else {
         return HashMap::new();
     };
-    let shown = conversations(&output, &root);
+    let shown = conversations(&output, native.as_deref(), profiles.as_deref());
     targets
         .into_iter()
         .filter_map(|s| {
-            let [conversation] = shown.get(&s.pid)?.as_slice() else {
+            let [(root, conversation)] = shown.get(&s.pid)?.as_slice() else {
                 return None;
             };
             let transcript = root
@@ -59,9 +64,12 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, session_data::Metadata> {
 /// The conversations each PID holds a writable presence lock for, from `lsof -Fpfan` output.
 /// Two locks under one PID do not say which conversation is on screen, so the caller binds
 /// only a single one.
-fn conversations(output: &str, root: &Path) -> HashMap<u32, Vec<String>> {
-    let presence = root.join("presence");
-    let mut shown: HashMap<u32, Vec<String>> = HashMap::new();
+fn conversations(
+    output: &str,
+    native: Option<&Path>,
+    profiles: Option<&Path>,
+) -> HashMap<u32, Vec<(PathBuf, String)>> {
+    let mut shown: HashMap<u32, Vec<(PathBuf, String)>> = HashMap::new();
     let mut pid = None;
     let mut writable = false;
     for line in output.lines() {
@@ -72,22 +80,47 @@ fn conversations(output: &str, root: &Path) -> HashMap<u32, Vec<String>> {
             writable = false;
         } else if let Some(value) = line.strip_prefix('a') {
             writable = value == "w" || value == "u";
-        } else if let (Some(pid), Some(value), true) = (pid, line.strip_prefix('n'), writable) {
-            let id = Path::new(value)
-                .strip_prefix(&presence)
-                .ok()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".lock"))
-                .filter(|id| uuid(id));
-            if let Some(id) = id {
-                let ids = shown.entry(pid).or_default();
-                if !ids.iter().any(|known| known == id) {
-                    ids.push(id.to_owned());
-                }
+        } else if let (Some(pid), Some(value), true) = (pid, line.strip_prefix('n'), writable)
+            && let Some(conversation) = presence_lock(Path::new(value), native, profiles)
+        {
+            let ids = shown.entry(pid).or_default();
+            if !ids.contains(&conversation) {
+                ids.push(conversation);
             }
         }
     }
     shown
+}
+
+fn presence_lock(
+    file: &Path,
+    native: Option<&Path>,
+    profiles: Option<&Path>,
+) -> Option<(PathBuf, String)> {
+    let presence = file
+        .parent()
+        .filter(|dir| dir.file_name().is_some_and(|name| name == "presence"))?;
+    let root = presence.parent()?;
+    let private = profiles
+        .and_then(|profiles| {
+            let profile = root.parent()?;
+            profile.strip_prefix(profiles).ok()?.to_str()
+        })
+        .is_some_and(|id| {
+            (uuid(id) || id == "default")
+                && root
+                    .file_name()
+                    .is_some_and(|name| name == "antigravity-cli")
+        });
+    if Some(root) != native && !private {
+        return None;
+    }
+    let id = file
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".lock")
+        .filter(|id| uuid(id))?;
+    Some((root.to_owned(), id.to_owned()))
 }
 
 /// The id becomes a path component, so it must be nothing but a UUID.
@@ -117,8 +150,8 @@ mod tests {
              p300\nf4\nau\nn{root}/presence/{id}.lock\nf5\nau\nn{root}/presence/{other}.lock\n",
             root = root.display()
         );
-        let shown = conversations(&output, root);
-        assert_eq!(shown[&100], [id]);
+        let shown = conversations(&output, Some(root), None);
+        assert_eq!(shown[&100], [(root.to_owned(), id.to_owned())]);
         assert!(
             !shown.contains_key(&200),
             "A read-only lock and a non-UUID name bind nothing"
@@ -128,5 +161,23 @@ mod tests {
             2,
             "Two locks are left for the caller to refuse"
         );
+    }
+
+    #[test]
+    fn a_private_presence_lock_points_to_its_own_transcript_root() {
+        let profiles = Path::new(
+            "/Users/me/Library/Application Support/AI Fleet/ProviderProfiles/antigravity",
+        );
+        let root = profiles.join("61c12e25-0a39-48f9-be84-33f837dce041/antigravity-cli");
+        let id = "e939662f-e855-4dac-bc94-0b884c2c97a6";
+        let file = root.join("presence").join(format!("{id}.lock"));
+        assert_eq!(
+            presence_lock(&file, None, Some(profiles)),
+            Some((root, id.to_owned()))
+        );
+        let outside = profiles
+            .join("not-a-profile/antigravity-cli/presence")
+            .join(format!("{id}.lock"));
+        assert!(presence_lock(&outside, None, Some(profiles)).is_none());
     }
 }

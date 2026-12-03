@@ -97,20 +97,23 @@ to renew access; AI Fleet does not rewrite Google tokens. See [Gemini integratio
 
 ### Antigravity
 
-Install the CLI with `brew install --cask antigravity-cli`, then choose
-**Antigravity → Sign in with Google** and complete Google's browser flow. AI
-Fleet verifies the Google email and reads the native `agy -p /usage --output-format json`
-report with CLI 1.5.20 or newer. The Providers tab shows each group's five-hour
+Install the CLI with `brew install --cask antigravity-cli`. With **agy 1.5.22** or a
+compatible newer release, connect an account in **Settings → Accounts** and use
+**Sign in with Google** to create its own Antigravity login. **Switch** sets the
+account for **Launch Antigravity in Terminal** in the Fleet options menu. Use
+**Launch in Terminal** on an account row to open that specific account.
+Ordinary `agy` commands still use the native login, which Fleet can import.
+
+The Providers tab shows each account's five-hour
 and weekly percentages and reset times. The Gemini pool uses `5h` and `7d`.
 For example, `5h (Claude)` is the five-hour quota shared by Opus and Sonnet.
 Inside `agy`, open `/usage` to see the same groups. Automatic reads are spaced
 at least five minutes apart.
 
-**Launch in Terminal** opens the linked native login. **Sign out** opens the
-CLI's `/logout` flow. **Remove** disconnects the account from AI Fleet and keeps
-its native login and sessions. Use **Import Antigravity** in Accounts to link it
-again. The CLI has one shared native login on macOS. If Fleet shows
-**Open agy to renew sign-in**, open `agy` and refresh.
+**Sign out** clears the selected saved login or opens the CLI's `/logout` flow
+for an imported native login. **Remove** disconnects the account from AI Fleet
+and keeps its login and sessions. Use **Import Antigravity** in Accounts to link
+the native login again.
 See [Antigravity integration](business/antigravity.md).
 
 ### Qwen
@@ -145,7 +148,7 @@ sessions keep their current authorization. **Sign out** clears only the selected
 account's saved Codex login, and is refused while its Fleet sessions are running.
 
 Use **Save current login** to retain an already authenticated Codex account.
-**Switch** changes the provider's default for new ordinary commands, including
+For providers with shell integration, **Switch** changes the default for new ordinary commands, including
 `codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal**
 opens one session with that account and preserves the default. Codex and Claude use the policy selected in Settings → General: Next launch
 only (default), Wait for exit, Stop gracefully, or Force quit. Stopping policies

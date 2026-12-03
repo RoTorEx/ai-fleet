@@ -70,12 +70,13 @@ bill users.
   rejection uses ×. Token renewal stays with the native CLI. [Gemini](business/gemini.md) owns its auth, endpoint, model-bucket,
   request-gating and error rules.
 - Antigravity CLI, the successor of Gemini CLI, is a separate provider. Fleet
-  verifies the native Google login and reads the CLI's built-in `/usage` report
+  verifies each saved or native Google login and reads the CLI's built-in usage report
   for five-hour and weekly quotas. The default Gemini pool shows the period
   alone. Other pools show their model family in parentheses. Fleet can start
-  Google's browser sign-in through the CLI's Agent Client Protocol. The CLI
-  owns renewal and interactive sign-out of its native login. Launch in
-  Terminal checks that the current native login belongs to the account.
+  Google's browser sign-in through the CLI's Agent Client Protocol. Fleet checks
+  the CLI's file-backed storage before using an isolated login. Switch chooses
+  the default for Antigravity launches from Fleet. Ordinary `agy` commands use
+  the native login. Launch in Terminal opens the chosen account's verified login.
   Remove disconnects the link until the next explicit import or sign-in.
   [Antigravity](business/antigravity.md) owns these rules.
 - GLM shows Z.ai Coding Plan quota for each explicitly linked API key. Its
@@ -85,7 +86,8 @@ bill users.
   outside AI Fleet is picked up without waiting for the next periodic poll.
 - Accounts are provider-independent labelled identities with stable α, β, γ
   badges. Menu rows sort by tool name, then strictly by Greek badge within each tool.
-  Switch changes the provider-wide default account used by ordinary CLI launches.
+  Switch changes the provider-wide default account used by ordinary CLI launches
+  or, for Antigravity, by new launches from Fleet.
   The → marker identifies the default account for the next provider command after
   terminal integration, or the standard credential account before setup. Selection changes the launch preference; next-launch-only mode retains running
   sessions. Codex and Claude additionally support explicit stopping policies

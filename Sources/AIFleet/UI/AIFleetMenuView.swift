@@ -194,22 +194,30 @@ struct AIFleetMenuView: View {
     }
 
     private func showOptions() {
-        let menu = optionsActions()
+        let antigravity = connections.first { $0.status.providerID == AntigravityProfile.providerID && $0.isCurrentCLI == true }
+        let menu = optionsActions(antigravity: antigravity)
         withExtendedLifetime(menu) { menu.popUp(below: optionsFrame) }
     }
 
-    func optionsActions() -> ActionMenu {
+    func optionsActions(antigravity: MenuAccountConnection? = nil) -> ActionMenu {
         let integrations = FleetIntegrations.Integration.allCases.map { integration in
             ActionMenu.Item(title: integration.rawValue, enabled: integration.executable != nil) {
                 openIntegration(integration)
             }
         }
-        return ActionMenu(items: [
+        var items: [ActionMenu.Item?] = [
             .init(title: "Integrations", enabled: !openingIntegration, children: integrations) {},
             .init(title: "Logs", action: openLogs),
             .init(title: "Settings…", shortcut: ",", action: openSettings),
             .init(title: "Quit", shortcut: "q") { NSApplication.shared.terminate(nil) }
-        ])
+        ]
+        if let antigravity, !antigravity.account.badge.isEmpty {
+            items.insert(.init(title: "Launch Antigravity (\(antigravity.account.badge)) in Terminal",
+                enabled: antigravity.status.authentication == .signedIn && !providerLaunch.busy) {
+                    Task { await providerLaunch.launchInTerminal(accountID: antigravity.account.id, connection: antigravity.connection) }
+                }, at: 0)
+        }
+        return ActionMenu(items: items)
     }
 
     private func openIntegration(_ integration: FleetIntegrations.Integration) {
@@ -763,14 +771,16 @@ struct ProviderLimitRow: View {
         } else {
             let signOutFailed = service.signOutFailedProvider == status.providerID
                 && service.globalAccountIDs[status.providerID] == entry.account.id
-            if status.providerID == "antigravity" {
+            if status.providerID == AntigravityProfile.providerID {
                 if status.authentication == .signedIn {
                     items.append(.init(title: "Sign out", enabled: !busy) {
                         providerLaunch.signOut(entry.account, providerID: status.providerID)
                     })
                 } else {
                     items.append(.init(title: "Sign in with Google", enabled: !busy) {
-                        providerLaunch.signIn(entry.account, providerID: status.providerID)
+                        if entry.account.badge.isEmpty {
+                            SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
+                        } else { providerLaunch.signIn(entry.account, providerID: status.providerID) }
                     })
                 }
             } else if entry.isSelected || signOutFailed {
@@ -782,13 +792,14 @@ struct ProviderLimitRow: View {
                     providerLaunch.signIn(entry.account, providerID: status.providerID)
                 })
             }
-            if ProviderTerminalLaunch.switchProviders.contains(status.providerID) && entry.canSwitch {
+            if ProviderTerminalLaunch.switchProviders.contains(status.providerID) && entry.canSwitch
+                && (status.providerID != AntigravityProfile.providerID || status.authentication == .signedIn) {
                 items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy) {
                     if entry.account.badge.isEmpty {
                         SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
                     } else {
                         providerLaunch.switchAccount(entry.account, providerID: status.providerID,
-                            global: service.status(for: status.providerID), confirmTerminalSetup: confirmTerminalSwitchSetup)
+                            global: service.status(for: status.providerID), observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup)
                     }
                 })
             }

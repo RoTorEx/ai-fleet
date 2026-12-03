@@ -150,6 +150,7 @@ fn classify(executable: &str, args: &[String]) -> Option<Provider> {
             "plugins",
             "remote-control",
             "update",
+            "usage",
         ],
         _ => &[
             "login",
@@ -218,8 +219,10 @@ fn classify(executable: &str, args: &[String]) -> Option<Provider> {
                 &[
                     "--add-dir",
                     "--agent",
+                    "--app_data_dir",
                     "--conversation",
                     "--effort",
+                    "--gemini_dir",
                     "--input-format",
                     "--json-schema",
                     "--log-file",
@@ -615,6 +618,12 @@ mod tests {
         for tail in [
             &[][..],
             &["--mode", "plan"],
+            &[
+                "--gemini_dir",
+                "/tmp/Account A",
+                "--app_data_dir",
+                "antigravity-cli",
+            ],
             &["-i", "mcp"],
             &["--continue"],
         ] {
@@ -623,6 +632,7 @@ mod tests {
         for tail in [
             &["mcp"][..],
             &["models"],
+            &["usage", "--json"],
             &["--print", "x"],
             &["-p", "x"],
             &["--help"],

@@ -5,7 +5,7 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Show one-time quota resets and expiries for Codex, Claude, GLM and Grok when the provider reports them.
-- Launch the linked Antigravity account in Terminal, open its native sign-out flow, and keep removed connections detached until an explicit import or sign-in.
+- Sign in to separate Antigravity profiles, switch the next launch from AI Fleet, and see each linked account's quota and reset times. Launch, sign out and remove work on the chosen account.
 
 ## [2.0.6] - 2026-12-03
 
