@@ -237,15 +237,19 @@ it off to keep session text out of macOS notifications.
 In **Settings → General → Notifications**, choose or preview a shared sound
 for Reply ready, Needs you and Quota warning. Silent keeps that event's banner
 quiet. The picker includes local agent sounds and macOS sounds.
+If the active macOS Focus silences Fleet, add AI Fleet under its Allowed Apps
+to receive banners during that Focus.
 
 The menu shows the remaining quota and reset time for each limit window.
-An hourglass in the time column shows each signed-in Codex account's available
-one-use resets. Hover over the hourglass or count to see a numbered list of
-local expiry dates inside the menu.
+An hourglass in the time column shows a signed-in account's available one-time
+resets. Fleet reads them from Codex, Claude, GLM and Grok when the account's
+source returns them. `—` means the balance is unknown. Hover over the hourglass
+or count to see expiry dates and reported reset types inside the menu.
 Click the provider name to open its account actions.
 The row turns yellow when a reset has less than five days left.
 For Codex it intentionally shows only the main account limits; separate
 model-specific limits such as Spark are omitted.
+[Reset sources and eligibility](business/provider-quota.md#one-time-quota-resets)
 
 ## Menu View
 
@@ -313,8 +317,8 @@ pushes `main` and the tag; CI builds, verifies, and attaches the release assets.
 
 ## Security and privacy
 
-AI Fleet reads credentials only from the local paths documented above and sends
-them only over HTTPS to the corresponding Kimi, Moonshot, or ChatGPT endpoint.
+AI Fleet reads credentials from the configured provider's local login or
+Keychain. It sends them over HTTPS only to that provider's endpoints.
 It does not log tokens or include them in status messages. The Kimi fallback
 configuration is restricted to the current macOS user when the app loads it.
 

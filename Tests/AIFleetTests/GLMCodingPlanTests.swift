@@ -32,6 +32,28 @@ final class GLMCodingPlanTests: XCTestCase {
         XCTAssertFalse(empty.hasCurrentQuota)
     }
 
+    func testResetCardsUseBeijingWallTimeAndOnlyCountAvailableCards() throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-03T00:00:00Z")!
+        let cards = Data(#"""
+        {"code":200,"success":true,"data":{
+            "fiveHourResets":[
+              {"available":true,"expireTime":"2026-12-10 09:00:00"},
+              {"available":false,"expireTime":"2099-12-10 09:00:00"},
+              {"available":true,"expireTime":"2026-12-02 09:00:00"}],
+            "weekResets":[{"available":true,"expireTime":1796940000000}]
+        }}
+        """#.utf8)
+        let credits = try XCTUnwrap(GLMCodingPlan.decodeResets(cards, now: now))
+        XCTAssertEqual(credits.availableCount, 2)
+        XCTAssertEqual(credits.grants.map(\.kind), [.session, .weekly])
+        XCTAssertEqual(credits.grants.first?.expiresAt, ISO8601DateFormatter().date(from: "2026-12-10T01:00:00Z"))
+        XCTAssertEqual(credits.grants.last?.expiresAt, Date(timeIntervalSince1970: 1_796_940_000))
+        XCTAssertTrue(credits.hasAllExpirations)
+        XCTAssertEqual(GLMCodingPlan.decodeResets(Data(#"{"code":200,"data":{"fiveHourResets":[],"weekResets":[]}}"#.utf8))?.availableCount, 0)
+        XCTAssertNil(GLMCodingPlan.decodeResets(Data(#"{"code":200,"data":{"fiveHourResets":[]}}"#.utf8)))
+        XCTAssertNil(GLMCodingPlan.decodeResets(Data(#"{"code":403,"data":{"fiveHourResets":[],"weekResets":[]}}"#.utf8)))
+    }
+
     @MainActor func testAccountScopedQuotaNeverBecomesAnotherAccountsQuota() throws {
         let suite = TestDefaults.suite("GLMCodingPlanTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

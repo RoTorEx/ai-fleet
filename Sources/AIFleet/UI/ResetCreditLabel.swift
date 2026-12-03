@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct CodexResetCreditText {
+struct ResetCreditText {
     static let warningInterval = 5 * QuotaPace.daySeconds
 
     let count: String
@@ -8,35 +8,49 @@ struct CodexResetCreditText {
     let hint: String
     var urgent = false
 
-    init(_ credits: CodexResetCredits?, now: Date, calendar: Calendar = .autoupdatingCurrent) {
+    init(_ credits: ResetCredits?, now: Date, calendar: Calendar = .autoupdatingCurrent) {
         guard let credits else {
             count = "—"
-            detail = "The available Codex reset count is unknown."
+            detail = "The available one-time reset count is unknown."
             hint = "Balance unknown"
             return
         }
         let total = credits.availableCount
         guard total > 0 else {
             count = "0"
-            detail = "No Codex resets available."
+            detail = "No one-time resets available."
             hint = "No resets available"
             return
         }
 
-        let expirations = credits.expirations.sorted()
-        let stale = expirations.first.map { $0 <= now } ?? false
+        let grants = credits.grants.sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
+        let stale = credits.earliestExpiry.map { $0 <= now } ?? false
         count = stale ? "—" : String(total)
         var lines = [stale ? "Reset balance awaiting refresh." : "\(total) \(total == 1 ? "reset" : "resets") available."]
         var shortLines = stale ? ["Awaiting refresh"] : []
         var exact = Date.FormatStyle(date: .long, time: .shortened)
         exact.calendar = calendar
         exact.timeZone = calendar.timeZone
-        for (index, date) in expirations.enumerated() where date > now {
+        var missing = total
+        for (index, grant) in grants.enumerated() {
+            guard let date = grant.expiresAt else {
+                if let kind = grant.kind {
+                    let label = grant.count == 1 ? kind.title : "\(grant.count) × \(kind.title)"
+                    lines.append("\(label) · Expiry unknown")
+                    shortLines.append("\(label)  ·  Expiry unknown")
+                    missing -= grant.count
+                }
+                continue
+            }
+            missing -= grant.count
+            guard date > now else { continue }
             if date.timeIntervalSince(now) < Self.warningInterval { urgent = true }
-            lines.append("Reset \(index + 1) · \(date.formatted(exact))")
-            shortLines.append("#\(index + 1)  \(formatResetTime(date, now: now, calendar: calendar, includeDate: true))")
+            let name = grant.kind?.title ?? "Reset \(index + 1)"
+            let label = grant.count == 1 ? name : "\(grant.count) × \(name)"
+            let compactLabel = grant.kind == nil && grant.count == 1 ? "#\(index + 1)" : label
+            lines.append("\(label) · \(date.formatted(exact))")
+            shortLines.append("\(compactLabel)  \(formatResetTime(date, now: now, calendar: calendar, includeDate: true))")
         }
-        let missing = total - expirations.count
         if missing > 0 {
             let note = "\(missing) \(missing == 1 ? "expiry" : "expiries") unknown"
             lines.append(note + ".")
@@ -47,8 +61,8 @@ struct CodexResetCreditText {
     }
 }
 
-struct CodexResetCreditHeader: ViewModifier {
-    let credits: CodexResetCredits?
+struct ResetCreditHeader: ViewModifier {
+    let credits: ResetCredits?
     let showsCredits: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -57,17 +71,17 @@ struct CodexResetCreditHeader: ViewModifier {
         if showsCredits {
             // Warnings start after the five-day boundary and end when the credit expires.
             let changes = (credits?.expirations ?? []).flatMap { date in
-                [date.addingTimeInterval(1 - CodexResetCreditText.warningInterval), date]
+                [date.addingTimeInterval(1 - ResetCreditText.warningInterval), date]
             }
             TimelineView(.explicit([Date.distantPast] + changes.sorted())) { _ in
-                header(content, text: CodexResetCreditText(credits, now: .now))
+                header(content, text: ResetCreditText(credits, now: .now))
             }
         } else {
             content
         }
     }
 
-    private func header(_ content: Content, text: CodexResetCreditText) -> some View {
+    private func header(_ content: Content, text: ResetCreditText) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             content.frame(width: FleetRowMetrics.resetColumnLeading, alignment: .leading)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -81,7 +95,7 @@ struct CodexResetCreditHeader: ViewModifier {
             .font(FleetRowMetrics.quotaFont)
             .foregroundStyle(FleetPalette.muted)
             .fixedSize()
-            .overlay(CodexResetHoverArea(detail: text.hint))
+            .overlay(ResetCreditHoverArea(detail: text.hint))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text.detail))
             Spacer(minLength: 0)
@@ -95,15 +109,15 @@ struct CodexResetCreditHeader: ViewModifier {
     }
 }
 
-private struct CodexResetHoverArea: NSViewRepresentable {
+private struct ResetCreditHoverArea: NSViewRepresentable {
     let detail: String
 
-    func makeNSView(context: Context) -> CodexResetHoverView { CodexResetHoverView(frame: .zero) }
+    func makeNSView(context: Context) -> ResetCreditHoverView { ResetCreditHoverView(frame: .zero) }
 
-    func updateNSView(_ view: CodexResetHoverView, context: Context) { view.update(detail) }
+    func updateNSView(_ view: ResetCreditHoverView, context: Context) { view.update(detail) }
 }
 
-struct CodexResetExpiryCard: View {
+struct ResetCreditExpiryCard: View {
     let text: String
 
     var body: some View {
@@ -121,10 +135,10 @@ struct CodexResetExpiryCard: View {
 }
 
 private final class ResetExpiryScrollView: NSScrollView {
-    let rows: NSHostingView<CodexResetExpiryCard>
+    let rows: NSHostingView<ResetCreditExpiryCard>
 
     init(text: String) {
-        rows = NSHostingView(rootView: CodexResetExpiryCard(text: text))
+        rows = NSHostingView(rootView: ResetCreditExpiryCard(text: text))
         super.init(frame: .zero)
         drawsBackground = false
         scrollerStyle = .overlay
@@ -140,7 +154,7 @@ private final class ResetExpiryScrollView: NSScrollView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-final class CodexResetHoverView: NSView {
+final class ResetCreditHoverView: NSView {
     private var detail = ""
     private var card: ResetExpiryScrollView?
 
@@ -173,7 +187,7 @@ final class CodexResetHoverView: NSView {
         guard self.detail != detail else { return }
         self.detail = detail
         if let card {
-            card.rows.rootView = CodexResetExpiryCard(text: detail)
+            card.rows.rootView = ResetCreditExpiryCard(text: detail)
             positionCard()
         }
     }

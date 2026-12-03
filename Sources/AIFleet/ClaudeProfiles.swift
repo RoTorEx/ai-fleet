@@ -38,7 +38,7 @@ struct ClaudeProfile: Codable, Identifiable, Equatable {
         ProviderStatus(id: statusID, name: name, state: status.state, detail: status.detail,
                        lastUpdated: status.lastUpdated, remainingPercent: status.remainingPercent,
                        windowLabel: status.windowLabel, resetAt: status.resetAt, limitWindows: status.limitWindows,
-                       providerID: "claude", account: account,
+                       resetCredits: status.resetCredits, providerID: "claude", account: account,
                        notificationScope: "claude.\(id).\(account?.scope ?? "unidentified")",
                        quotaNotice: status.quotaNotice, authentication: status.authentication, quotaState: status.quotaState, quotaFailure: status.quotaFailure)
     }

@@ -48,13 +48,20 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     let windowLabel: String?
     let resetAt: Date?
     let limitWindows: [ProviderLimitWindow]
-    let codexResetCredits: CodexResetCredits?
+    private(set) var resetCredits: ResetCredits?
     let account: ProviderAccountIdentity?
     let notificationScope: String
     let quotaNotice: String?
     let authentication: Authentication
     let quotaState: QuotaState
     let quotaFailure: QuotaFailure?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, providerID, name, state, detail, lastUpdated, remainingPercent, windowLabel, resetAt, limitWindows
+        // Keep reading cooldown and quota snapshots written by earlier versions.
+        case resetCredits = "codexResetCredits"
+        case account, notificationScope, quotaNotice, authentication, quotaState, quotaFailure
+    }
 
     init(
         id: String,
@@ -66,7 +73,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         windowLabel: String? = nil,
         resetAt: Date? = nil,
         limitWindows: [ProviderLimitWindow] = [],
-        codexResetCredits: CodexResetCredits? = nil,
+        resetCredits: ResetCredits? = nil,
         providerID: String? = nil,
         account: ProviderAccountIdentity? = nil,
         notificationScope: String? = nil,
@@ -85,7 +92,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
         self.windowLabel = windowLabel
         self.resetAt = resetAt
         self.limitWindows = limitWindows
-        self.codexResetCredits = codexResetCredits
+        self.resetCredits = resetCredits
         self.account = account
         self.notificationScope = notificationScope ?? id
         self.quotaNotice = quotaNotice
@@ -188,7 +195,7 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     func withAccount(_ identity: ProviderAccountIdentity?) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, codexResetCredits: codexResetCredits, providerID: providerID, account: identity,
+                       limitWindows: limitWindows, resetCredits: resetCredits, providerID: providerID, account: identity,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
@@ -204,12 +211,17 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     func withAuthentication(_ authentication: Authentication) -> ProviderStatus {
         ProviderStatus(id: id, name: name, state: state, detail: detail, lastUpdated: lastUpdated,
                        remainingPercent: remainingPercent, windowLabel: windowLabel, resetAt: resetAt,
-                       limitWindows: limitWindows, codexResetCredits: authentication == .signedIn ? codexResetCredits : nil,
+                       limitWindows: limitWindows, resetCredits: authentication == .signedIn ? resetCredits : nil,
                        providerID: providerID, account: account,
                        notificationScope: notificationScope, quotaNotice: quotaNotice,
                        authentication: authentication, quotaState: quotaState, quotaFailure: quotaFailure)
     }
 
+    func withResetCredits(_ credits: ResetCredits?) -> ProviderStatus {
+        var status = self
+        status.resetCredits = credits
+        return status
+    }
 }
 
 extension ProviderLimitWindow {

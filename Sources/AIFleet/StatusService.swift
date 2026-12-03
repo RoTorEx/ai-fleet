@@ -345,7 +345,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         let presented = presentation ?? connection
         let displayed: ProviderStatus
         // A cached reading shown during a brief 429 must pass the same identity check as a fresh one.
-        let identityMismatch = (result.remainingPercent != nil || !result.limitWindows.isEmpty) && presented.verifiedIdentity.map { expected in
+        let identityMismatch = (result.remainingPercent != nil || !result.limitWindows.isEmpty || result.resetCredits != nil) && presented.verifiedIdentity.map { expected in
             ConnectionIdentity(status: result).map { !expected.matches($0) } ?? true
         } == true
         if identityMismatch {
@@ -472,7 +472,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                                                    manualRequestID: manualRequestID)
         case "codex": result = await checkCodex(connection: connection, manualRequestID: manualRequestID)
         case "kimi": result = await checkKimi(connection: connection, manualRequestID: manualRequestID)
-        case "grok": result = GrokAuthReader.read(connection.credentialURL()!).status(for: provider)
+        case "grok": result = await GrokResetCredits.check(connection, manualRequestID: manualRequestID)
         case "qwen":
             if let directory = connection.configDirectory {
                 result = QwenAuthReader.read(directory: URL(fileURLWithPath: directory)).status(for: provider)
@@ -516,7 +516,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             } else {
                 let key = ClaudeQuota.requestKey(profile: profile, identity: snapshot.account, credential: credential)
                 status = await QuotaRequestPoller.claude.status(key: key, manualRequestID: manualRequestID) {
-                    await ClaudeQuota.request(credential: credential)
+                    let version = await ClaudeQuota.installedVersion(executableURL)
+                    return await ClaudeQuota.request(credential: credential, cliVersion: version)
                 }
             }
         } else if renewal == .rejected {
@@ -1112,7 +1113,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 }
             guard let selected = candidates.min(by: { $0.remaining < $1.remaining }) else {
                 return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .ok,
-                                         detail: "No limit data", lastUpdated: Date(), codexResetCredits: credits))
+                                         detail: "No limit data", lastUpdated: Date(), resetCredits: credits))
             }
 
             let state: ProviderStatus.State = selected.remaining <= 10 ? .limited : .ok
@@ -1126,7 +1127,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 windowLabel: selected.label,
                 resetAt: selected.resetAt,
                 limitWindows: candidates.map(\.providerWindow),
-                codexResetCredits: credits
+                resetCredits: credits
             ))
         } catch {
             return QuotaFetchResult(status: ProviderStatus(id: "codex", name: "Codex", state: .offline,
@@ -1135,7 +1136,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     private func codexResetCredits(for usageRequest: URLRequest, key: String,
-                                   summary: CodexResetCreditReport?) async -> CodexResetCredits? {
+                                   summary: CodexResetCreditReport?) async -> ResetCredits? {
         let fallback = summary?.balance(at: Date(), parseDate: parseISO8601)
         if fallback?.availableCount == 0 { return fallback }
         if let retryAt = codexCreditDetailsRetryAt[key], retryAt > Date() { return fallback }
@@ -1314,7 +1315,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 }
 
-private final class QuotaRedirectGuard: NSObject, URLSessionTaskDelegate {
+final class QuotaRedirectGuard: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

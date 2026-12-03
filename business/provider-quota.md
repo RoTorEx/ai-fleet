@@ -21,20 +21,10 @@ visible. A window is weekly when the provider reports a seven-day duration or
 explicitly identifies a model-specific weekly cap; Kimi also reports a monthly
 cap. Kimi and Qwen token prices are unconfigured, and Fleet never shows a cost.
 
-## Codex reset credits
+## One-time quota resets
 
-A banked reset is a one-use allowance attached to a Codex account. Its expiry is
-the deadline to use it. The account's regular quota windows have their own refresh dates.
-Fleet reads the available count from the account's `wham/usage` response. For
-a positive or missing count it reads `wham/rate-limit-reset-credits` with the same
-bearer and workspace. The details endpoint's count takes precedence, even when
-the list is capped. Fleet uses each available credit's ID once and reads future
-expiry timestamps. A failed details request leaves the usage count and quota
-windows available. [Codex backend client](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/backend-client/src/client/rate_limit_resets.rs)
-
-The optional details request has the same five-second timeout as the Codex app server.
-A 429 pauses detail reads for that credential for at least five minutes and honors
-a later Retry-After. [Codex details timeout and fallback](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/request_processors/account_processor/rate_limit_resets.rs)
+A provider can grant an account one or more one-time resets. An expiry is the
+deadline to use a grant. Regular quota windows have their own refresh dates.
 
 In Providers, the signed-in account's header aligns an hourglass and the
 available count with the quota time column. A reported zero displays as `0`.
@@ -48,17 +38,32 @@ expiry is less than five days away. Quota percentages, Lowest and threshold
 notifications use the main quota windows.
 
 The card sits inside the menu and uses the same material as the status legend.
-It shows one compact local timestamp per numbered reset, soonest first. It
+It shows each grant's expiry in local time, soonest first, with its kind and
+remaining uses when the provider reports them. It
 opens above the count when space below is limited. Long lists scroll with
 the pointer on the count. VoiceOver reads the full dates.
 
-Codex is the only integration that reads one-use reset credits. Each fresh
-quota response supplies the balance. Fleet requests the expiry details when
-that balance is positive or missing. Hovering reads the cached result. The
-standard login follows General → Monitoring → Quota checks (1–10 minutes).
+| Provider | Source for one-time resets |
+| --- | --- |
+| Codex | `wham/usage` and optional `wham/rate-limit-reset-credits` for the same login and workspace. [Codex backend client](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/backend-client/src/client/rate_limit_resets.rs) |
+| Claude | `cedar_ember.grants` in the OAuth usage response for the existing verified CLI profile. Fleet requests the optional inventory with the installed Claude Code version. The server controls eligibility. `gives_back_weekly` identifies Fable grants when their reported type is `full`. [Claude reset evidence](https://github.com/tddworks/ClaudeBar/blob/main/docs/providers/claude/design.md#limit-resets) |
+| GLM | Z.ai's personal Coding Plan reset list with the linked API key. It reports five-hour and weekly cards. Card dates without a zone use UTC+08:00. [Vendor card behavior](https://zcode.z.ai/en/docs/usage-stats) · [Reset list schema](https://github.com/cogine-ai/OpenUsageCN/blob/main/docs/providers/zai.md) |
+| Grok | Consumer `GetRemainingResets` gRPC-Web read with the native Grok account's bearer. The account must have one usable native consumer credential. [Grok reset protocol](https://github.com/steipete/CodexBar/blob/main/docs/grok.md#mapping-to-usagesnapshot) |
+| Kimi, Gemini, Antigravity, Qwen | The current sources report ordinary quota windows or balances. Fleet has no verified source for an account's one-time reset inventory. |
+
+The Codex details count takes precedence when the service caps the list. The
+five-second optional request has its own cooldown and honors `Retry-After`.
+[Codex timeout and fallback](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/request_processors/account_processor/rate_limit_resets.rs)
+The standard login follows General → Monitoring → Quota checks (1–10 minutes).
 Saved logins use the longer of that interval or five minutes after the last
-sweep completes. Manual Refresh can check both immediately, subject to server
-cooldowns. [Saved login polling](codex-profiles.md#measurement-and-accounting)
+sweep completes. [Saved login polling](codex-profiles.md#measurement-and-accounting)
+
+Fleet reads the Claude inventory on the normal quota check. If the optional
+query is rejected, the ordinary quota request still works. GLM and Grok's
+optional reads use separate per-credential polling and honor their own 429
+cooldowns. Missing data, disallowed clients and failed reads display `—`.
+An explicit empty inventory displays `0`. Hovering uses the most recent
+confirmed response. Applying a one-time reset takes place in the provider's UI.
 
 ## Qwen Token Plan quota
 

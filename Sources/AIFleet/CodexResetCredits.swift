@@ -1,14 +1,5 @@
 import Foundation
 
-/// The service can cap the credit list. Only its available count describes the whole balance.
-struct CodexResetCredits: Codable, Equatable {
-    let availableCount: Int
-    let expirations: [Date]
-
-    var earliestExpiry: Date? { expirations.min() }
-    var hasAllExpirations: Bool { expirations.count == availableCount }
-}
-
 /// Both the usage summary and the credit details endpoint supply available_count.
 struct CodexResetCreditReport: Decodable {
     private let availableCount: Int
@@ -37,7 +28,7 @@ struct CodexResetCreditReport: Decodable {
         }
     }
 
-    func balance(at now: Date, parseDate: (String?) -> Date?) -> CodexResetCredits? {
+    func balance(at now: Date, parseDate: (String?) -> Date?) -> ResetCredits? {
         guard availableCount >= 0 else { return nil }
         var seen = Set<String>()
         let dates = (credits ?? []).compactMap { credit -> Date? in
@@ -46,6 +37,6 @@ struct CodexResetCreditReport: Decodable {
                   seen.insert(id).inserted else { return nil }
             return date
         }
-        return CodexResetCredits(availableCount: availableCount, expirations: dates.count <= availableCount ? dates : [])
+        return ResetCredits(availableCount: availableCount, expirations: dates.count <= availableCount ? dates : [])
     }
 }

@@ -196,10 +196,14 @@ enum LocalCommandReader {
 enum GrokAuthReader {
     // The CLI's cache format is private, so any non-empty object counts as a local login.
     static func read(_ url: URL) -> LocalProviderAuth {
-        guard FileManager.default.fileExists(atPath: url.path) else { return .signedOut }
+        snapshot(url).auth
+    }
+
+    static func snapshot(_ url: URL) -> (auth: LocalProviderAuth, entries: [String: Any]) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (.signedOut, [:]) }
         guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .unknown }
-        return object.isEmpty ? .signedOut : .signedIn
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (.unknown, [:]) }
+        return (object.isEmpty ? .signedOut : .signedIn, object)
     }
 }
 

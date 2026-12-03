@@ -41,6 +41,11 @@ components (`2h 0m 5s`, `1d 0h 0m 0s`). The menu shows Not reported as `—` and
 Reset due as `due`; a reset today shows its time (`10:58`), other days add the
 date (`9 Nov 10:58`). Hovering a date swaps the same fixed-width cell to a
 live countdown without tooltip, animation or row movement.
+The hourglass on a signed-in provider header uses the separately reported
+one-time reset balance. Its `—` means the inventory is unconfirmed. Its `0`
+comes from a confirmed empty inventory. The card uses the same fixed header
+position across providers. It lists reported reset types and deadlines,
+and the hover target stays confined to the hourglass and count.
 MenuLegendSection provides semantic sections for future design composition.
 
 ## Stable account badges

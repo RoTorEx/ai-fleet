@@ -54,8 +54,12 @@ bill users.
   and reset times using the existing quota and notification rules. Missing or
   invalid measurements never become 100% remaining. API-key login or unavailable
   OAuth credentials show the reason limits cannot be loaded; quota/network errors
-  stay distinct from missing login. Model-specific and paid extra usage are
-  outside this integration.
+  stay distinct from missing login. Reported weekly model caps have their own
+  windows. Paid extra usage is outside this integration.
+- The provider header has a read-only count and expiry card for one-time quota
+  resets. Codex, Claude, GLM and Grok can report these when the configured
+  account and source are eligible. Each provider's regular quota reset dates
+  keep their own meaning. [Reset sources](business/provider-quota.md#one-time-quota-resets)
 - Gemini uses native file-backed Google OAuth and the CLI’s Code Assist model
   quota endpoint. Its email/plan and quota belong to the measured login home; API/Vertex
   and encrypted OAuth monitoring are unsupported. A refresh token or cached
