@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-03
+
 - Fix Switch for Codex accounts migrated from the original default login. New terminal launches use the selected account while running sessions keep their existing login.
 
 ## [2.0.5] - 2026-12-02
