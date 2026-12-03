@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-03
+
 - Show one-time quota resets and expiries for Codex, Claude, GLM and Grok when the provider reports them.
 - Sign in to separate Antigravity profiles, switch the next launch from AI Fleet, and see each linked account's quota and reset times. Launch, sign out and remove work on the chosen account.
 
