@@ -4,6 +4,11 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Read the last 24 lines of each supported pane through iTerm2's local API. Enable the Python API in iTerm2 to read activity.
+- Reduce background polling work and reuse unchanged transcript metadata. Resolve Codex and Antigravity transcript ownership through macOS file descriptors.
+- Prevent duplicate engine starts during menu reopening, pace quota checks, and refresh the process list periodically while its tab is active.
+- Bound provider responses and local command output, protect credential refreshes, and validate release assets before replacing the app.
+
 ## [2.0.9] - 2026-12-04
 
 - Recognize Qwen Code API-key logins when the model's base URL is blank and show the native Qwen status under its single linked account.
