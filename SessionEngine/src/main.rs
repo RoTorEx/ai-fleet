@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    io::{BufRead, Write},
+    io::{BufRead, Read, Write},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -229,6 +229,8 @@ struct ActivityCache {
     reader: iterm::screen::Reader,
     metadata: HashMap<String, session_data::Metadata>,
     metadata_at: Option<Instant>,
+    transcripts: session_data::TranscriptCache,
+    codex_bindings: codex_metadata::Bindings,
     warning: Option<String>,
 }
 
@@ -283,10 +285,17 @@ impl ActivityCache {
                 .filter(|s| s.provider == process::Provider::Claude)
                 .collect();
             if !claude.is_empty() {
-                fresh_metadata.extend(session_data::read(&claude));
+                fresh_metadata.extend(session_data::read_claude(&claude, &mut self.transcripts));
             }
-            fresh_metadata.extend(codex_metadata::read(&linked, &titles));
-            fresh_metadata.extend(antigravity_metadata::read(&linked));
+            fresh_metadata.extend(codex_metadata::read(
+                &mut self.codex_bindings,
+                &linked,
+                &titles,
+                collector.codex_processes(),
+                &mut self.transcripts,
+            ));
+            fresh_metadata.extend(antigravity_metadata::read(&linked, &mut self.transcripts));
+            self.transcripts.finish_pass();
             fresh_metadata.retain(|id, _| {
                 linked
                     .iter()
@@ -411,10 +420,11 @@ impl ActivityCache {
 }
 
 fn main() {
+    const REQUEST_BYTES: u64 = 65_536;
     let output = Arc::new(Mutex::new(std::io::stdout()));
     let sessions = Arc::new(Mutex::new(Vec::<model::Session>::new()));
-    let (scan_tx, scan_rx) = mpsc::channel::<Request>();
-    let (jump_tx, jump_rx) = mpsc::channel::<Request>();
+    let (scan_tx, scan_rx) = mpsc::sync_channel::<Request>(1);
+    let (jump_tx, jump_rx) = mpsc::sync_channel::<Request>(1);
     let scan = {
         let output = output.clone();
         let sessions = sessions.clone();
@@ -521,25 +531,54 @@ fn main() {
             }
         })
     };
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        match serde_json::from_str::<Request>(&line) {
-            Ok(r) if r.command == "refresh" => {
-                let _ = scan_tx.send(r);
-            }
-            Ok(r) if r.command == "jump" => {
-                let _ = jump_tx.send(r);
-            }
-            Ok(r) => emit(
+    let mut input = std::io::stdin().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let Ok(size) = (&mut input)
+            .take(REQUEST_BYTES + 1)
+            .read_until(b'\n', &mut line)
+        else {
+            break;
+        };
+        if size == 0 {
+            break;
+        }
+        if size as u64 > REQUEST_BYTES {
+            emit(
                 &output,
-                r.request_id,
-                json!({"kind":"error", "error":"Unsupported command"}),
-            ),
-            Err(_) => emit(
+                0,
+                json!({"kind":"error", "error":"Request exceeds the protocol size limit"}),
+            );
+            break;
+        }
+        let Ok(request) = serde_json::from_slice::<Request>(&line) else {
+            emit(
                 &output,
                 0,
                 json!({"kind":"error", "error":"Invalid request"}),
-            ),
+            );
+            continue;
+        };
+        let (worker, kind) = match request.command.as_str() {
+            "refresh" => (&scan_tx, "snapshot"),
+            "jump" => (&jump_tx, "jump"),
+            _ => {
+                emit(
+                    &output,
+                    request.request_id,
+                    json!({"kind":"error", "error":"Unsupported command"}),
+                );
+                continue;
+            }
+        };
+        let id = request.request_id;
+        if worker.try_send(request).is_err() {
+            emit(
+                &output,
+                id,
+                json!({"kind":kind, "error":"Session worker is busy. Retry the request."}),
+            );
         }
     }
     drop(scan_tx);

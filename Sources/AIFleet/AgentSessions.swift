@@ -209,6 +209,7 @@ struct AgentReply: Decodable {
 
 /// One bundled process, JSON lines over pipes; no shell and no external CLI lookup.
 final class AgentTransport {
+    private static let maximumResponseBytes = 8 * 1_048_576
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
@@ -226,14 +227,24 @@ final class AgentTransport {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else { handle.readabilityHandler = nil; return }
-            self?.queue.async { [weak self] in
-                guard let self else { return }
+            guard let self else { return }
+            let withinLimit = self.queue.sync {
+                let previousCount = self.buffer.count
                 self.buffer.append(chunk)
-                while let end = self.buffer.firstIndex(of: 10) {
-                    let line = self.buffer.prefix(upTo: end)
-                    self.buffer.removeSubrange(...end)
-                    receive(Data(line))
+                var start = self.buffer.startIndex
+                var search = self.buffer.index(start, offsetBy: previousCount)
+                while let end = self.buffer[search...].firstIndex(of: 10) {
+                    guard end - start <= Self.maximumResponseBytes else { return false }
+                    receive(Data(self.buffer[start..<end]))
+                    start = end + 1
+                    search = start
                 }
+                self.buffer.removeSubrange(..<start)
+                return self.buffer.count <= Self.maximumResponseBytes
+            }
+            if !withinLimit {
+                handle.readabilityHandler = nil
+                if self.process.isRunning { self.process.terminate() }
             }
         }
         do { try process.run() } catch {

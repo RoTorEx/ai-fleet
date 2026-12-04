@@ -117,7 +117,9 @@ the last 24 lines from iTerm2's authenticated local API and limits the
 resulting text to 8 KiB per pane. It handles up to 48 panes in a two-second
 batch after connecting and prioritizes panes it attempted least recently.
 Qwen and Grok require no pane text. Provider metadata has its own cadence and
-requires a verified process binding. Short screen events can fall between polls.
+requires a verified process binding. Codex and Antigravity use native
+file descriptor lookups and unchanged transcript versions reuse parsed metadata.
+Short screen events can fall between polls.
 If the iTerm2 API is unavailable, process inventory and Jump remain available.
 New panes show Unknown and cached activity ages until observation recovers.
 

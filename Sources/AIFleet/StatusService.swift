@@ -75,7 +75,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     private override init() {
-        session = URLSession(configuration: .ephemeral)
+        session = .quotaSession(delegate: QuotaRedirectGuard())
         connectionCheck = nil
         codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
         kimiQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.kimi, reuseInterval: 60)
@@ -477,9 +477,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 result = QwenAuthReader.read(directory: URL(fileURLWithPath: directory)).status(for: provider)
             } else {
                 let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen")
-                let data = try? Data(contentsOf: home.appendingPathComponent("settings.json"))
-                let settings = data.flatMap { QwenAuthReader.decodeSettings($0, dotenv: (try? String(contentsOf: home.appendingPathComponent(".env"),
-                                                                                                   encoding: .utf8)) ?? "") }
+                let data = ProviderFile.read(home.appendingPathComponent("settings.json"))
+                let settings = data.flatMap { QwenAuthReader.decodeSettings($0, dotenv: ProviderFile.text(home.appendingPathComponent(".env")) ?? "") }
                 let auth = settings ?? QwenAuthReader.read(urls: ProviderCatalog.credentialURLs(for: provider))
                 // A Token Plan key's monthly quota is read through the Bailian CLI; other logins stay unsupported.
                 if auth == .signedIn, let data, QwenTokenPlan.isTokenPlan(settings: data) {
@@ -826,7 +825,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         request.timeoutInterval = 15
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.quotaData(for: request, delegate: QuotaRedirectGuard())
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return kimiQuotaFailure(response)
             }
@@ -904,7 +903,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         request.timeoutInterval = 15
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.quotaData(for: request, delegate: QuotaRedirectGuard())
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 if let http = response as? HTTPURLResponse, http.statusCode == 401 {
                     return .init(status: Self.unavailableStatus(for: ProviderCatalog.kimi))
@@ -990,7 +989,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let userId: String
             let email: String?
         }
-        guard let (data, response) = try? await session.data(for: request, delegate: QuotaRedirectGuard()),
+        guard let (data, response) = try? await session.quotaData(for: request, delegate: QuotaRedirectGuard()),
               let http = response as? HTTPURLResponse, http.url == url, (200..<300).contains(http.statusCode),
               let profile = try? decoder.decode(Profile.self, from: data), !profile.userId.isEmpty,
               let host = url.host else { return nil }
@@ -1009,6 +1008,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     private func refreshKimiCodeAuth(auth: KimiCodeAuth, connection: ProviderConnection) async -> KimiRefreshResult {
         guard let refreshToken = auth.refreshToken, !refreshToken.isEmpty else {
             return .unauthorized
+        }
+        guard let credential = connection.credentialURL(), FileManager.default.isWritableFile(atPath: credential.path),
+              (try? CodexTerminalLaunch.checkPath(credential)) != nil else {
+            return .failed(.credentialsUnavailable)
         }
 
         let url = kimiEnvironment(connection).tokenURL
@@ -1030,7 +1033,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.quotaData(for: request, delegate: QuotaRedirectGuard())
             guard let http = response as? HTTPURLResponse else { return .failed(.invalidResponse) }
             // OAuth rejects expired/revoked grants with 400, not only 401/403.
             // Inspect the structured code without exposing server text or tokens.
@@ -1055,7 +1058,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
                 scope: refresh.scope ?? auth.scope,
                 tokenType: refresh.tokenType ?? auth.tokenType
             )
-            saveKimiCodeAuth(nextAuth, connection: connection)
+            guard saveKimiCodeAuth(nextAuth, at: credential) else { return .failed(.credentialsUnavailable) }
             return .refreshed(nextAuth)
         } catch {
             return .failed(error is DecodingError ? .invalidResponse : .network)
@@ -1087,7 +1090,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         request.timeoutInterval = 15
 
         do {
-            let (data, response) = try await session.data(for: request, delegate: QuotaRedirectGuard())
+            let (data, response) = try await session.quotaData(for: request, delegate: QuotaRedirectGuard())
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 if let http = response as? HTTPURLResponse, http.statusCode == 401 {
                     return QuotaFetchResult(status: Self.unavailableStatus(for: ProviderCatalog.codex))
@@ -1144,7 +1147,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         var request = usageRequest
         request.url = usageRequest.url?.deletingLastPathComponent().appendingPathComponent("rate-limit-reset-credits")
         request.timeoutInterval = 5
-        guard let (data, response) = try? await session.data(for: request, delegate: QuotaRedirectGuard()),
+        guard let (data, response) = try? await session.quotaData(for: request, delegate: QuotaRedirectGuard()),
               let http = response as? HTTPURLResponse else { return fallback }
         if http.statusCode == 429 {
             let now = Date()
@@ -1162,7 +1165,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     private func readCodexCredentials(connection: ProviderConnection) -> (accessToken: String, accountID: String?, identity: ProviderAccountIdentity?)? {
         guard let url = connection.credentialURL() else { return nil }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = ProviderFile.read(url) else { return nil }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let auth = object as? [String: Any] else {
             return nil
@@ -1181,28 +1184,27 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     private func readKimiCodeAuth(connection: ProviderConnection) -> KimiCodeAuth? {
         let url = connection.credentialURL()!
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = ProviderFile.read(url) else { return nil }
         return try? decoder.decode(KimiCodeAuth.self, from: data)
     }
 
-    private func saveKimiCodeAuth(_ auth: KimiCodeAuth, connection: ProviderConnection) {
+    private func saveKimiCodeAuth(_ auth: KimiCodeAuth, at url: URL) -> Bool {
         do {
-            let url = connection.credentialURL()!
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(auth)
-            try data.write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try CodexTerminalLaunch.atomicWrite(data, to: url, mode: 0o600)
+            return true
         } catch {
-            // The next refresh will retry; do not surface credential write details in UI.
+            return false
         }
     }
 
     private func kimiDeviceHeaders(connection: ProviderConnection) -> [String: String] {
         let home = connection.credentialURL()!.deletingLastPathComponent().deletingLastPathComponent()
         let deviceIDURL = home.appendingPathComponent("device_id")
-        let rawDeviceID = (try? String(contentsOf: deviceIDURL))?
+        let rawDeviceID = ProviderFile.text(deviceIDURL, limit: 4096)?
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
         let deviceID = rawDeviceID?.isEmpty == false ? rawDeviceID! : UUID().uuidString
 

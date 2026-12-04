@@ -22,6 +22,8 @@ message and request fields independently of a screen read. Codex metadata requir
 writable primary JSONL transcript beneath the canonical session root; helper logs
 cannot replace it. Large session headers are bounded at 1 MiB, matching the tail
 read bound, so pathological files become unknown rather than unbounded work.
+Codex binds open files by their device and inode. Cached transcript metadata
+requires the same file version, provider and conversation identifier.
 Unsupported, ambiguous or missing data stays absent; newest file, mtime and cwd
 are never transcript selection rules. Claude retains its process-binding and
 sidechain exclusion contract.

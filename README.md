@@ -55,7 +55,9 @@ make run
 make reinstall
 ```
 
-This builds `~/construction_side/ai-fleet.noindex/dist/AIFleet.app`, stops any running copy, replaces `/Applications/AIFleet.app`, and launches the new app.
+This builds `~/construction_side/ai-fleet.noindex/dist/AIFleet.app` and verifies
+the bundle before preparing the replacement. It waits for the running app to
+quit, replaces `/Applications/AIFleet.app`, and launches the new app.
 
 ## Setup
 

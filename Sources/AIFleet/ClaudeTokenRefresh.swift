@@ -73,16 +73,12 @@ enum ClaudeTokenRefresh {
     }
 
     private static let attempts = Attempts()
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForResource = 30
-        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
-    }()
+    private static let session = URLSession.quotaSession(delegate: NoRedirects(), resourceTimeout: 30)
 
     /// The token exchange; tests replace it to count requests and script replies.
     typealias Exchange = @Sendable (URLRequest) async -> (Data, HTTPURLResponse)?
     static let liveExchange: Exchange = { request in
-        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return nil }
+        guard let (data, response) = try? await session.quotaData(for: request), let http = response as? HTTPURLResponse else { return nil }
         return (data, http)
     }
 
@@ -243,7 +239,7 @@ enum ClaudeTokenRefresh {
     // MARK: Store access
 
     static func read(_ store: Store) -> Data? {
-        guard let service = store.keychainService else { return try? Data(contentsOf: store.file) }
+        guard let service = store.keychainService else { return ProviderFile.read(store.file) }
         guard let result = LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/usr/bin/security"),
                                                    arguments: ["find-generic-password", "-a", keychainAccount, "-s", service, "-w"]),
               result.exitCode == 0 else { return nil }

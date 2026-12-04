@@ -3,22 +3,33 @@
 //! writing. Codex 0.171 moved transcripts into a shared app-server, which records no client
 //! PID; there a live transcript is taken by the conversation name the pane's title carries,
 //! and only when that name points at one transcript and one pane.
-use crate::{command, model::Session, process::Provider, session_data};
+use crate::{
+    model::Session,
+    process::{self, Provider, WritableFile},
+    session_data::{self, FileVersion, TranscriptCache},
+};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
 };
 
 const BOUND: u64 = 1_048_576;
 
+#[derive(Default)]
+pub struct Bindings {
+    headers: HashMap<PathBuf, (FileVersion, Option<Option<String>>)>,
+    index: Option<(PathBuf, FileVersion, HashMap<String, String>)>,
+}
+
 pub fn read(
+    bindings: &mut Bindings,
     sessions: &[&Session],
     titles: &[Option<String>],
+    codex_processes: &[(u32, u64)],
+    cache: &mut TranscriptCache,
 ) -> HashMap<String, session_data::Metadata> {
     let targets: Vec<_> = sessions
         .iter()
@@ -26,6 +37,7 @@ pub fn read(
         .filter(|(_, s)| s.provider == Provider::Codex)
         .collect();
     if targets.is_empty() {
+        *bindings = Bindings::default();
         return HashMap::new();
     }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
@@ -37,90 +49,82 @@ pub fn read(
     let Ok(root) = std::fs::canonicalize(home.join("sessions")) else {
         return HashMap::new();
     };
-    // Selections are ORed: the session PIDs, and every Codex process for the shared server.
-    let mut cmd = Command::new("/usr/sbin/lsof");
-    cmd.args([
-        "-p",
-        &targets
-            .iter()
-            .map(|(_, s)| s.pid.to_string())
-            .collect::<Vec<_>>()
-            .join(","),
-        "-c",
-        "codex",
-        "-Fpfan",
-    ]);
-    let Ok(output) = command::output(cmd, Duration::from_secs(2)) else {
-        return HashMap::new();
-    };
-    let mut files: HashMap<u32, Vec<PathBuf>> = HashMap::new();
-    let mut pid = None;
-    let mut writable = false;
-    for line in output.lines() {
-        if let Some(value) = line.strip_prefix('p') {
-            pid = value.parse::<u32>().ok();
-            writable = false;
-        } else if line.starts_with('f') {
-            writable = false;
-        } else if let Some(value) = line.strip_prefix('a') {
-            writable = value == "w" || value == "u";
-        } else if let Some(value) = line.strip_prefix('n') {
-            if !writable {
-                continue;
-            }
-            let Some(pid) = pid else { continue };
-            let Ok(path) = std::fs::canonicalize(value) else {
-                continue;
-            };
-            if path.starts_with(&root) && path.extension().is_some_and(|e| e == "jsonl") {
-                let paths = files.entry(pid).or_default();
-                if !paths.contains(&path) {
-                    paths.push(path);
-                }
-            }
+    let processes: HashMap<_, _> = codex_processes
+        .iter()
+        .copied()
+        .chain(targets.iter().map(|(_, s)| (s.pid, s.started)))
+        .collect();
+    let mut files = HashMap::new();
+    let mut complete = true;
+    for (pid, started) in processes {
+        if let Some(mut paths) = process::writable_files(pid, started) {
+            paths.retain(|file| {
+                file.path.starts_with(&root) && file.path.extension().is_some_and(|e| e == "jsonl")
+            });
+            let mut seen = HashSet::new();
+            paths.retain(|file| seen.insert((file.device, file.inode)));
+            files.insert(pid, paths);
+        } else {
+            complete = false;
         }
     }
+    let by_path: HashMap<_, _> = files
+        .values()
+        .flatten()
+        .map(|file| (file.path.as_path(), file))
+        .collect();
+    bindings
+        .headers
+        .retain(|path, _| by_path.contains_key(path.as_path()));
     let mut bound: HashMap<String, (PathBuf, String)> = targets
         .iter()
-        .filter_map(|(_, s)| Some((s.id.clone(), primary(files.get(&s.pid)?)?)))
+        .filter_map(|(_, s)| Some((s.id.clone(), bindings.primary(files.get(&s.pid)?)?)))
         .collect();
-    let shared: Vec<_> = files
+    let panes: Vec<_> = targets
         .iter()
-        .filter(|(pid, _)| !targets.iter().any(|(_, s)| s.pid == **pid))
-        .flat_map(|(_, paths)| paths)
-        .filter_map(|path| Some((path.clone(), header(path)??)))
-        .collect();
-    let unbound: Vec<_> = targets
-        .iter()
-        .filter(|(_, s)| !bound.contains_key(&s.id))
         .filter_map(|(i, s)| {
             let title = titles.get(*i)?.as_deref()?;
             Some((s.id.clone(), title_parts(title, s)))
         })
         .collect();
-    if !shared.is_empty() && !unbound.is_empty() {
-        let names = thread_names(&home.join("session_index.jsonl"));
-        let live: Vec<_> = shared
-            .into_iter()
-            .filter_map(|(path, id)| Some((names.get(&id)?.clone(), path, id)))
+    let active_pids: HashSet<_> = targets.iter().map(|(_, s)| s.pid).collect();
+    let shared: HashSet<_> = files
+        .iter()
+        .filter(|(pid, _)| !active_pids.contains(pid))
+        .flat_map(|(_, paths)| paths.iter().map(|file| file.path.as_path()))
+        .collect();
+    if complete && !shared.is_empty() && panes.iter().any(|(id, _)| !bound.contains_key(id)) {
+        let mut seen = HashSet::new();
+        let live: Vec<_> = files
+            .values()
+            .flatten()
+            .filter(|file| seen.insert((file.device, file.inode)))
+            .filter_map(|file| Some((file.path.clone(), bindings.header(file)??)))
             .collect();
-        bound.extend(by_name(&unbound, &live));
+        if let Some(names) = bindings.names(&home.join("session_index.jsonl")) {
+            let named: Vec<_> = live
+                .into_iter()
+                .filter_map(|(path, id)| Some((names.get(&id)?.clone(), path, id)))
+                .collect();
+            let owners: HashSet<_> = bound.values().map(|(path, _)| path.clone()).collect();
+            for (session, (path, id)) in by_name(&panes, &named) {
+                if shared.contains(path.as_path()) && !owners.contains(&path) {
+                    bound.entry(session).or_insert((path, id));
+                }
+            }
+        }
     }
     bound
         .into_iter()
         .filter_map(|(session, (path, id))| {
-            let mut file = File::open(path).ok()?;
-            let start = file.metadata().ok()?.len().saturating_sub(BOUND);
-            file.seek(SeekFrom::Start(start)).ok()?;
-            let mut bytes = Vec::new();
-            file.take(BOUND).read_to_end(&mut bytes).ok()?;
-            let raw = String::from_utf8_lossy(&bytes);
-            let text = if start > 0 {
-                raw.split_once('\n')?.1
-            } else {
-                &raw
-            };
-            Some((session, parse(text, &id)))
+            let metadata = cache.read(
+                &path,
+                Some(by_path.get(path.as_path())?),
+                Provider::Codex,
+                &id,
+                |text| parse(text, &id),
+            )?;
+            Some((session, metadata))
         })
         .collect()
 }
@@ -150,19 +154,19 @@ fn title_parts(title: &str, session: &Session) -> Vec<String> {
 }
 
 /// Conversation names from Codex's own index; a rename appends a row, so the last one wins.
-fn thread_names(index: &Path) -> HashMap<String, String> {
+fn thread_names(mut file: File, len: u64) -> HashMap<String, String> {
     let mut names = HashMap::new();
-    let Ok(mut file) = File::open(index) else {
-        return names;
-    };
-    let start = file.metadata().map_or(0, |m| m.len().saturating_sub(BOUND));
+    let start = len.saturating_sub(BOUND);
     let mut bytes = Vec::new();
     if file.seek(SeekFrom::Start(start)).is_err()
-        || file.take(BOUND).read_to_end(&mut bytes).is_err()
+        || file.take(len - start).read_to_end(&mut bytes).is_err()
     {
         return names;
     }
-    for line in String::from_utf8_lossy(&bytes).lines() {
+    for line in String::from_utf8_lossy(&bytes)
+        .lines()
+        .skip(usize::from(start > 0))
+    {
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -198,14 +202,12 @@ fn by_name(
 /// call of a `request_user_input` tool. The asynchronous one returns `{"accepted":true}` at
 /// once and is answered by a later user message; any other result is the answer itself.
 fn parse(source: &str, id: &str) -> session_data::Metadata {
-    let normalized = source
+    let records = source
         .lines()
-        .map(|line| {
-            let Ok(mut value) = serde_json::from_str::<Value>(line) else {
-                return line.to_owned();
-            };
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|mut value| {
             if value["type"] != "response_item" {
-                return line.to_owned();
+                return value;
             }
             let payload = &value["payload"];
             let event = match payload["type"].as_str() {
@@ -213,7 +215,7 @@ fn parse(source: &str, id: &str) -> session_data::Metadata {
                     let kind = match payload["role"].as_str() {
                         Some("user") => "user_message",
                         Some("assistant") => "agent_message",
-                        _ => return line.to_owned(),
+                        _ => return value,
                     };
                     serde_json::json!({"type":kind,"message":payload["content"]})
                 }
@@ -227,7 +229,7 @@ fn parse(source: &str, id: &str) -> session_data::Metadata {
                         .and_then(|a| serde_json::from_str::<Value>(a).ok())
                         .and_then(|a| session_data::question_text(&a));
                     let Some(asked) = asked else {
-                        return line.to_owned();
+                        return value;
                     };
                     serde_json::json!({"type":"question","message":asked,"call":payload["call_id"]})
                 }
@@ -237,27 +239,25 @@ fn parse(source: &str, id: &str) -> session_data::Metadata {
                         .and_then(|o| serde_json::from_str::<Value>(o).ok())
                         .is_some_and(|o| o["accepted"] == true);
                     if accepted {
-                        return line.to_owned();
+                        return value;
                     }
                     serde_json::json!({"type":"question_answered","call":payload["call_id"]})
                 }
-                _ => return line.to_owned(),
+                _ => return value,
             };
             value["type"] = serde_json::json!("event_msg");
             value["payload"] = event;
-            value.to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    session_data::parse(&normalized, Provider::Codex, id)
+            value
+        });
+    session_data::parse_records(records, Provider::Codex, id)
 }
 
 /// The conversation id of a primary transcript, or `Some(None)` for a subagent's helper log.
 /// Only the first line is read, up to the bound: a daemon holds many transcripts, some of
 /// them tens of megabytes.
-fn header(path: &Path) -> Option<Option<String>> {
+fn header(file: File) -> Option<Option<String>> {
     let mut line = Vec::new();
-    BufReader::new(File::open(path).ok()?.take(BOUND))
+    BufReader::new(file.take(BOUND))
         .read_until(b'\n', &mut line)
         .ok()?;
     let header: Value = serde_json::from_slice(&line).ok()?;
@@ -284,16 +284,49 @@ fn header(path: &Path) -> Option<Option<String>> {
     .then(|| Some(id.to_owned()))
 }
 
-fn primary(paths: &[PathBuf]) -> Option<(PathBuf, String)> {
-    let mut candidate = None;
-    for path in paths {
-        let Some(id) = header(path)? else { continue };
-        if candidate.is_some() {
-            return None;
+impl Bindings {
+    fn header(&mut self, file: &WritableFile) -> Option<Option<String>> {
+        let (handle, info) = session_data::open_writable(file)?;
+        let version = FileVersion::from(&info);
+        if let Some((previous, header)) = self.headers.get(&file.path)
+            && *previous == version
+        {
+            return header.clone();
         }
-        candidate = Some((path.clone(), id));
+        let header = header(handle);
+        self.headers
+            .insert(file.path.clone(), (version, header.clone()));
+        header
     }
-    candidate
+
+    fn primary(&mut self, files: &[WritableFile]) -> Option<(PathBuf, String)> {
+        let mut candidate = None;
+        for file in files {
+            let Some(id) = self.header(file)? else {
+                continue;
+            };
+            if candidate.is_some() {
+                return None;
+            }
+            candidate = Some((file.path.clone(), id));
+        }
+        candidate
+    }
+
+    fn names(&mut self, index: &Path) -> Option<&HashMap<String, String>> {
+        // Fleet's saved Codex homes link the conversation index into the shared history.
+        let index = index.canonicalize().ok()?;
+        let (file, info) = session_data::open_regular(&index)?;
+        let version = FileVersion::from(&info);
+        if self
+            .index
+            .as_ref()
+            .is_none_or(|(path, previous, _)| *path != index || *previous != version)
+        {
+            self.index = Some((index, version, thread_names(file, info.len())));
+        }
+        self.index.as_ref().map(|(_, _, entries)| entries)
+    }
 }
 
 #[cfg(test)]
@@ -406,6 +439,7 @@ mod tests {
 
     #[test]
     fn large_headers_and_helper_logs_do_not_hide_or_replace_the_primary() {
+        use std::os::unix::fs::MetadataExt;
         let root = std::env::temp_dir().join(format!("fleet-metadata-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let main = root.join("main.jsonl");
@@ -415,15 +449,56 @@ mod tests {
         std::fs::write(&main, format!("{header}\n")).unwrap();
         let header = json!({"type":"session_meta", "payload":{"id":"00000000-0000-0000-0000-000000000002","source":{"subagent":"review"}}});
         std::fs::write(&helper, format!("{header}\n")).unwrap();
-        assert_eq!(primary(&[helper.clone(), main.clone()]).unwrap().0, main);
-        assert_eq!(primary(&[main.clone(), helper.clone()]).unwrap().1, id);
-        assert!(primary(std::slice::from_ref(&helper)).is_none());
+        let descriptor = |path: &PathBuf| {
+            let info = path.metadata().unwrap();
+            WritableFile {
+                path: path.clone(),
+                device: info.dev(),
+                inode: info.ino(),
+            }
+        };
+        let mut bindings = Bindings::default();
+        assert_eq!(
+            bindings
+                .primary(&[descriptor(&helper), descriptor(&main)])
+                .unwrap()
+                .0,
+            main
+        );
+        assert_eq!(
+            bindings
+                .primary(&[descriptor(&main), descriptor(&helper)])
+                .unwrap()
+                .1,
+            id
+        );
+        assert!(bindings.primary(&[descriptor(&helper)]).is_none());
         let invalid = root.join("invalid.jsonl");
         std::fs::write(&invalid, "incomplete header").unwrap();
-        assert!(primary(&[main.clone(), invalid]).is_none());
+        assert!(
+            bindings
+                .primary(&[descriptor(&main), descriptor(&invalid)])
+                .is_none()
+        );
         let other = root.join("other.jsonl");
         std::fs::copy(&main, &other).unwrap();
-        assert!(primary(&[main.clone(), other]).is_none());
+        assert!(
+            bindings
+                .primary(&[descriptor(&main), descriptor(&other)])
+                .is_none()
+        );
+        let shared_index = root.join("shared-index.jsonl");
+        let index = root.join("session_index.jsonl");
+        std::fs::write(
+            &shared_index,
+            format!("{}\n", json!({"id":id, "thread_name":"Shared thread"})),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&shared_index, &index).unwrap();
+        assert_eq!(
+            bindings.names(&index).unwrap().get(id).map(String::as_str),
+            Some("Shared thread")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

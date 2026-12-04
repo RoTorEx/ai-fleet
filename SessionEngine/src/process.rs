@@ -38,6 +38,14 @@ pub struct Process {
     pub cwd: Option<PathBuf>,
     pub provider: Option<Provider>,
     pub launcher: bool,
+    pub is_codex: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct WritableFile {
+    pub path: PathBuf,
+    pub device: u64,
+    pub inode: u64,
 }
 
 fn named_provider(name: &str) -> Option<Provider> {
@@ -73,6 +81,10 @@ fn script_provider(path: &str) -> Option<Provider> {
     })
 }
 
+fn script_runtime(name: &str) -> bool {
+    matches!(name, "node" | "bun" | "python" | "python3") || name.starts_with("python3.")
+}
+
 fn classify(executable: &str, args: &[String]) -> Option<Provider> {
     let name = Path::new(executable).file_name()?.to_str()?;
     let argv0 = args
@@ -80,8 +92,7 @@ fn classify(executable: &str, args: &[String]) -> Option<Provider> {
         .and_then(|s| Path::new(s).file_name())
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    let runtime =
-        matches!(name, "node" | "bun" | "python" | "python3") || name.starts_with("python3.");
+    let runtime = script_runtime(name);
     let script = runtime
         .then(|| args.get(1).and_then(|s| script_provider(s)))
         .flatten();
@@ -367,8 +378,122 @@ pub fn matches_identity(_: u32, _: u64) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+#[repr(C)]
+struct FileInfo {
+    flags: u32,
+    status: u32,
+    offset: i64,
+    kind: i32,
+    reserved: i32,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct FdPath {
+    file: FileInfo,
+    vnode: libc::vnode_info_path,
+}
+
+#[cfg(target_os = "macos")]
+fn fd_path(pid: i32, fd: i32) -> Option<FdPath> {
+    let mut path: FdPath = unsafe { std::mem::zeroed() };
+    // PROC_PIDFDVNODEPATHINFO from the macOS sys/proc_info.h.
+    let size = size_of::<FdPath>() as i32;
+    let count =
+        unsafe { libc::proc_pidfdinfo(pid, fd, 2, (&mut path as *mut FdPath).cast(), size) };
+    (count == size).then_some(path)
+}
+
+#[cfg(target_os = "macos")]
+fn vnode_path(info: &libc::vnode_info_path) -> PathBuf {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let bytes = info
+        .vip_path
+        .iter()
+        .flatten()
+        .map(|&c| c as u8)
+        .take_while(|&c| c != 0)
+        .collect();
+    PathBuf::from(OsString::from_vec(bytes))
+}
+
+/// Enumerate writable regular files for an owned process and discard an incomplete snapshot.
+#[cfg(target_os = "macos")]
+pub fn writable_files(pid: u32, started: u64) -> Option<Vec<WritableFile>> {
+    const FWRITE: u32 = 0x02; // sys/fcntl.h
+    const MAX_FDS: usize = 8192;
+    let info = read_info::<libc::proc_bsdinfo>(pid as i32, libc::PROC_PIDTBSDINFO)?;
+    if info.pbi_uid != unsafe { libc::getuid() }
+        || process_start(&info) != started
+        || info.pbi_status == 5
+    {
+        return None;
+    }
+
+    let bytes = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDLISTFDS,
+            0,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if bytes <= 0 {
+        return None;
+    }
+    let size = size_of::<libc::proc_fdinfo>();
+    let reported = bytes as usize / size;
+    if reported > MAX_FDS {
+        return None;
+    }
+    // Leave room for descriptors opened between the sizing call and the snapshot.
+    let mut descriptors: Vec<libc::proc_fdinfo> =
+        vec![unsafe { std::mem::zeroed() }; (reported + 32).min(MAX_FDS)];
+    let capacity = descriptors.len() * size;
+    let bytes = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDLISTFDS,
+            0,
+            descriptors.as_mut_ptr().cast(),
+            capacity as i32,
+        )
+    };
+    if bytes <= 0 || bytes as usize >= capacity || !(bytes as usize).is_multiple_of(size) {
+        return None;
+    }
+    descriptors.truncate(bytes as usize / size);
+    let files = descriptors
+        .into_iter()
+        .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
+        .filter_map(|fd| {
+            let file = fd_path(pid as i32, fd.proc_fd)?;
+            let stat = &file.vnode.vip_vi.vi_stat;
+            if file.file.flags & FWRITE == 0
+                || u32::from(stat.vst_mode) & libc::S_IFMT as u32 != libc::S_IFREG as u32
+            {
+                return None;
+            }
+            let path = vnode_path(&file.vnode);
+            path.is_absolute().then_some(WritableFile {
+                path,
+                device: u64::from(stat.vst_dev),
+                inode: stat.vst_ino,
+            })
+        })
+        .collect();
+    matches_identity(pid, started).then_some(files)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn writable_files(_: u32, _: u64) -> Option<Vec<WritableFile>> {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub fn scan() -> Result<Vec<Process>> {
-    use std::mem::{size_of, zeroed};
+    use std::mem::size_of;
     fn c_text(bytes: &[libc::c_char]) -> String {
         let data: Vec<_> = bytes
             .iter()
@@ -429,19 +554,6 @@ pub fn scan() -> Result<Vec<Process>> {
         }
         Some((launch, args))
     }
-    #[repr(C)]
-    struct FileInfo {
-        flags: u32,
-        status: u32,
-        offset: i64,
-        kind: i32,
-        reserved: i32,
-    }
-    #[repr(C)]
-    struct FdPath {
-        file: FileInfo,
-        vnode: libc::vnode_info_path,
-    }
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
         bail!(
@@ -477,6 +589,8 @@ pub fn scan() -> Result<Vec<Process>> {
             cwd: None,
             provider: None,
             launcher: false,
+            // Includes the shared server, which is deliberately not an interactive agent.
+            is_codex: info.pbi_uid == uid && c_text(&info.pbi_comm).starts_with("codex"),
         };
         if p.tty != u32::MAX && info.pbi_uid == uid {
             let mut path = [0i8; 4096];
@@ -487,39 +601,32 @@ pub fn scan() -> Result<Vec<Process>> {
             } else {
                 std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
             };
-            if let Some((launch, args)) = argv(pid) {
-                let live = (len > 0).then(|| c_text(&path));
-                if let Some(executable) = executable_path(live.as_deref(), error, &launch) {
-                    p.provider = classify(&executable, &args);
-                    p.launcher = Path::new(&executable)
-                        .file_name()
-                        .is_some_and(|s| s == "node" || s == "bun");
-                }
+            let live = (len > 0).then(|| c_text(&path));
+            let candidate = live.as_ref().is_some_and(|path| {
+                Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| named_provider(name).is_some() || script_runtime(name))
+                    || path.contains("/.local/share/claude/versions/")
+            });
+            if (candidate || error == libc::ENOENT)
+                && let Some((launch, args)) = argv(pid)
+                && let Some(executable) = executable_path(live.as_deref(), error, &launch)
+            {
+                p.provider = classify(&executable, &args);
+                p.launcher = Path::new(&executable)
+                    .file_name()
+                    .is_some_and(|s| s == "node" || s == "bun");
             }
             if p.provider.is_some() {
-                let mut fd: FdPath = unsafe { zeroed() };
-                // PROC_PIDFDVNODEPATHINFO = 2, from the macOS SDK proc_info.h.
-                let n = unsafe {
-                    libc::proc_pidfdinfo(
-                        pid,
-                        0,
-                        2,
-                        (&mut fd as *mut FdPath).cast(),
-                        size_of::<FdPath>() as i32,
-                    )
-                };
-                if n == size_of::<FdPath>() as i32 {
-                    let stdin_path = c_text(&fd.vnode.vip_path.concat());
-                    use std::os::unix::fs::MetadataExt;
-                    p.stdin_tty = std::fs::metadata(stdin_path).ok().map(|m| m.rdev() as u32);
-                }
+                p.stdin_tty = fd_path(pid, 0).map(|fd| fd.vnode.vip_vi.vi_stat.vst_rdev);
                 if let Some(cwd) =
                     read_info::<libc::proc_vnodepathinfo>(pid, libc::PROC_PIDVNODEPATHINFO)
                 {
                     // Kernel provides a NUL-terminated MAXPATHLEN buffer.
-                    let path = c_text(&cwd.pvi_cdir.vip_path.concat());
-                    if !path.is_empty() {
-                        p.cwd = Some(PathBuf::from(path));
+                    let path = vnode_path(&cwd.pvi_cdir);
+                    if path.is_absolute() {
+                        p.cwd = Some(path);
                     }
                 }
             }
@@ -537,6 +644,44 @@ pub fn scan() -> Result<Vec<Process>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn enumerates_writable_files_for_the_exact_process() {
+        use std::{fs, os::unix::fs::MetadataExt};
+        let pid = std::process::id();
+        let started = process_start(&read_info(pid as i32, libc::PROC_PIDTBSDINFO).unwrap());
+        let root = std::env::temp_dir().join(format!("fleet-native-fds-{pid}"));
+        fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let output = root.join("output.jsonl");
+        let _writer = fs::File::create(&output).unwrap();
+        let input = root.join("input.jsonl");
+        fs::write(&input, b"fixture").unwrap();
+        let _reader = fs::File::open(&input).unwrap();
+        let info = output.metadata().unwrap();
+        let paths = writable_files(pid, started).unwrap();
+        assert!(
+            paths
+                .iter()
+                .any(|file| file.path == output.canonicalize().unwrap()
+                    && file.inode == info.ino()
+                    && file.device == info.dev())
+        );
+        assert!(
+            !paths
+                .iter()
+                .any(|file| file.path == input.canonicalize().unwrap())
+        );
+        assert!(writable_files(pid, started + 1).is_none());
+    }
+
     fn agent(pid: u32, parent: u32) -> Process {
         Process {
             pid,
@@ -547,6 +692,7 @@ mod tests {
             cwd: None,
             provider: Some(Provider::Codex),
             launcher: false,
+            is_codex: true,
         }
     }
     #[test]

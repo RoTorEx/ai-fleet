@@ -1,5 +1,34 @@
 import Foundation
 
+extension URLSession {
+    static func quotaSession(delegate: URLSessionDelegate? = nil, resourceTimeout: TimeInterval = 45) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = resourceTimeout
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    func quotaData(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
+        let maximumBytes = 1_048_576
+        let (bytes, response) = try await self.bytes(for: request, delegate: delegate)
+        guard response.expectedContentLength <= maximumBytes else {
+            bytes.task.cancel()
+            throw URLError(.dataLengthExceedsMaximum)
+        }
+        var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(Int(response.expectedContentLength))
+        }
+        for try await byte in bytes {
+            guard data.count < maximumBytes else {
+                bytes.task.cancel()
+                throw URLError(.dataLengthExceedsMaximum)
+            }
+            data.append(byte)
+        }
+        return (data, response)
+    }
+}
+
 /// Automatic quota checks can share HTTP concurrency while their native CLI
 /// children take turns. The caller runs this on a background thread.
 enum NativeQuotaWork {

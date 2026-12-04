@@ -50,6 +50,8 @@ struct CodexAccountUsageReader {
         process.standardInput = inputPipe
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
+        let input = inputPipe.fileHandleForWriting
+        _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.terminationHandler = { _ in responseReady.signal(); exited.signal() }
 
         let outputHandle = outputPipe.fileHandleForReading
@@ -69,15 +71,15 @@ struct CodexAccountUsageReader {
 
         defer {
             outputHandle.readabilityHandler = nil
-            try? inputPipe.fileHandleForWriting.close()
+            try? input.close()
             if process.isRunning {
                 process.terminate()
                 if exited.wait(timeout: .now() + 1) != .success, process.isRunning {
                     // Only this reader's child: never signal a user session or a shared daemon.
                     kill(process.processIdentifier, SIGKILL)
+                    _ = exited.wait(timeout: .now() + 0.2)
                 }
             }
-            process.waitUntilExit()
         }
 
         let requests = [
@@ -85,7 +87,8 @@ struct CodexAccountUsageReader {
             #"{"method":"initialized","params":{}}"#,
             request
         ].joined(separator: "\n") + "\n"
-        inputPipe.fileHandleForWriting.write(Data(requests.utf8))
+        do { try input.write(contentsOf: Data(requests.utf8)) }
+        catch { throw CodexAccountUsageReaderError.invalidResponse }
 
         guard responseReady.wait(timeout: .now() + timeout) == .success else {
             throw CodexAccountUsageReaderError.timedOut
@@ -98,9 +101,12 @@ struct CodexAccountUsageReader {
 }
 
 private final class CodexUsageResponseCollector: @unchecked Sendable {
+    private static let maximumResponseBytes = 2 * 1_048_576
     private let lock = NSLock()
     private var buffer = Data()
     private var response: Data?
+    private var received = 0
+    private var exceededLimit = false
 
     func currentResponse() -> Data? {
         lock.lock()
@@ -112,18 +118,27 @@ private final class CodexUsageResponseCollector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard response == nil else { return true }
+        guard !exceededLimit, data.count <= Self.maximumResponseBytes - received else {
+            exceededLimit = true
+            buffer.removeAll()
+            return true
+        }
 
+        received += data.count
         buffer.append(data)
-        while let newline = buffer.firstIndex(of: 0x0A) {
-            let line = Data(buffer[..<newline])
-            buffer.removeSubrange(...newline)
+        var start = buffer.startIndex
+        while let newline = buffer[start...].firstIndex(of: 0x0A) {
+            let line = Data(buffer[start..<newline])
+            start = newline + 1
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   (object["id"] as? NSNumber)?.intValue == 1 else {
                 continue
             }
             response = line
+            buffer.removeAll()
             return true
         }
+        buffer.removeSubrange(..<start)
         return false
     }
 }

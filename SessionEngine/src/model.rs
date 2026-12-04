@@ -96,6 +96,7 @@ pub struct Collector {
     roots: HashMap<String, String>,
     metadata_interval: Duration,
     rediscover_panes: bool,
+    codex_processes: Vec<(u32, u64)>,
 }
 impl Collector {
     pub fn new(metadata_seconds: u64) -> Self {
@@ -106,6 +107,7 @@ impl Collector {
             roots: HashMap::new(),
             metadata_interval: Duration::from_secs(metadata_seconds),
             rediscover_panes: false,
+            codex_processes: Vec::new(),
         }
     }
     pub fn warning(&self) -> Option<&str> {
@@ -120,12 +122,23 @@ impl Collector {
         self.rediscover_panes = true;
     }
 
+    pub fn codex_processes(&self) -> &[(u32, u64)] {
+        &self.codex_processes
+    }
+
     pub fn scan(
         &mut self,
         force: bool,
         preview: impl FnOnce(Vec<Session>),
     ) -> Result<Vec<Session>> {
         let table = process::scan()?;
+        self.codex_processes.clear();
+        self.codex_processes.extend(
+            table
+                .iter()
+                .filter(|p| p.is_codex)
+                .map(|p| (p.pid, p.started)),
+        );
         let agents = process::agents(&table);
         if agents.is_empty() {
             self.panes = PaneInventory::default();
@@ -173,10 +186,17 @@ impl Collector {
                 }
             }
         }
+        let project_deadline = Instant::now() + Duration::from_secs(2);
         for cwd in agents.iter().filter_map(|p| p.cwd.as_ref()) {
+            let remaining = project_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
             self.roots
                 .entry(cwd.to_string_lossy().into_owned())
-                .or_insert_with_key(|path| project_root(path));
+                .or_insert_with_key(|path| {
+                    project_root(path, remaining.min(Duration::from_secs(1)))
+                });
         }
         self.identities = ids;
         let panes: Vec<_> = self.panes.confirmed.values().cloned().collect();
@@ -252,10 +272,10 @@ fn assemble(
     sessions
 }
 
-fn project_root(cwd: &str) -> String {
+fn project_root(cwd: &str, timeout: Duration) -> String {
     let mut cmd = Command::new("/usr/bin/git");
     cmd.args(["-C", cwd, "rev-parse", "--show-toplevel"]);
-    crate::command::output(cmd, Duration::from_secs(1))
+    crate::command::output(cmd, timeout)
         .ok()
         .map(|s| s.trim_end_matches('\n').to_owned())
         .filter(|s| !s.is_empty())
@@ -316,6 +336,7 @@ mod tests {
             cwd: None,
             provider: Some(Provider::Codex),
             launcher: false,
+            is_codex: true,
         }
     }
     fn pane() -> Pane {

@@ -123,11 +123,7 @@ stop-app:
 	fi
 
 reinstall: bundle-app
-	@$(MAKE) stop-app
-	@rm -rf "/Applications/$(APP_NAME).app"
-	@cp -R "$(APP_BUNDLE)" "/Applications/$(APP_NAME).app"
-	@open "/Applications/$(APP_NAME).app"
-	@echo "Reinstalled and launched /Applications/$(APP_NAME).app"
+	@./scripts/install.sh --system --from-bundle "$(APP_BUNDLE)"
 
 .PHONY: check-release-architecture signing-info
 check-release-architecture:
