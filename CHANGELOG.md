@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-04
+
 - Recognize Qwen Code API-key logins when the model's base URL is blank and show the native Qwen status under its single linked account.
 
 ## [2.0.8] - 2026-12-04
