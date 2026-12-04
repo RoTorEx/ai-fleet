@@ -214,8 +214,8 @@ final class MenuContractTests: XCTestCase {
                                          status: ProviderStatus(id: provider, name: provider, state: state, detail: "", lastUpdated: Date(),
                                                                 remainingPercent: state == .ok || state == .limited ? 50 : nil), isSelected: false)
         }
-        let rows = [row("claude", .noKey), row("codex", .ok), row("gemini", .notInstalled), row("kimi", .limited)]
-        XCTAssertEqual(menuRowsAvailableFirst(rows).map(\.connection.providerID), ["codex", "kimi", "claude", "gemini"])
+        let rows = [row("claude", .noKey), row("codex", .ok), row("qwen", .notInstalled), row("kimi", .limited)]
+        XCTAssertEqual(menuRowsAvailableFirst(rows).map(\.connection.providerID), ["codex", "kimi", "claude", "qwen"])
     }
 
     func testHidingSignedOutAccountsKeepsOtherStatusesAndAccounts() {
@@ -259,7 +259,7 @@ final class MenuContractTests: XCTestCase {
         let rows = menuProviderRows(accounts: [], enabled: { $0 != "qwen" }, global: {
             LocalProviderAuth.unknown.status(for: ProviderCatalog.definition(for: $0)!)
         }, statusForConnection: { _ in nil }, codex: codex)
-        XCTAssertEqual(rows.map { $0.status.name }, ["Antigravity", "Claude", "Codex", "Gemini", "GLM", "Grok", "Kimi"])
+        XCTAssertEqual(rows.map { $0.status.name }, ["Antigravity", "Claude", "Codex", "GLM", "Grok", "Kimi"])
         XCTAssertTrue(rows.allSatisfy { $0.isSetup && $0.account.badge.isEmpty })
         XCTAssertTrue(rows.allSatisfy { $0.accountScope == "Unassigned" })
         XCTAssertEqual(MonitoringSummary(rows: rows, monitoring: true).total, 0)

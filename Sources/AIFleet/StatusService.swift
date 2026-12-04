@@ -14,7 +14,6 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     @Published var claude: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.claude)
     @Published var subscriptions: [ProviderStatus] = []
     @Published private(set) var globalAccountIDs: [String: String] = [:]
-    @Published var gemini: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.gemini)
     @Published var antigravity: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.antigravity)
     @Published var qwen: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.qwen)
     @Published var grok: ProviderStatus = StatusService.initialStatus(for: ProviderCatalog.grok)
@@ -159,8 +158,6 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             return kimi
         case ProviderCatalog.claude.id:
             return claude
-        case ProviderCatalog.gemini.id:
-            return gemini
         case ProviderCatalog.antigravity.id:
             return antigravity
         case ProviderCatalog.qwen.id:
@@ -446,7 +443,6 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         codex = results.first { $0.providerID == "codex" } ?? Self.initialStatus(for: ProviderCatalog.codex)
         kimi = results.first { $0.providerID == "kimi" } ?? Self.initialStatus(for: ProviderCatalog.kimi)
         claude = results.first { $0.providerID == "claude" } ?? Self.initialStatus(for: ProviderCatalog.claude)
-        gemini = results.first { $0.providerID == "gemini" } ?? Self.initialStatus(for: ProviderCatalog.gemini)
         antigravity = results.first { $0.providerID == "antigravity" } ?? Self.initialStatus(for: ProviderCatalog.antigravity)
         qwen = results.first { $0.providerID == "qwen" } ?? Self.initialStatus(for: ProviderCatalog.qwen)
         grok = results.first { $0.providerID == "grok" } ?? Self.initialStatus(for: ProviderCatalog.grok)
@@ -462,10 +458,6 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         let result: ProviderStatus
         switch provider.id {
         case GLMCodingPlan.providerID: result = await GLMCodingPlan.check(connection, manualRequestID: manualRequestID)
-        case "gemini":
-            result = await GeminiQuota.check(home: connection.configDirectory.map {
-                URL(fileURLWithPath: $0).deletingLastPathComponent()
-            } ?? FileManager.default.homeDirectoryForCurrentUser, manualRequestID: manualRequestID)
         case "antigravity":
             if let directory = connection.configDirectory {
                 result = await AntigravityQuota.check(directory: URL(fileURLWithPath: directory), manualRequestID: manualRequestID)

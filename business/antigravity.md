@@ -1,9 +1,9 @@
 # Antigravity CLI integration
 
-Antigravity CLI replaced Gemini CLI, which Google retired for individual
-accounts in June 2026. Fleet treats it as its own provider, `antigravity`, next
-to the legacy Gemini provider: the two have separate sign-ins, separate storage
-and separate quota. Installation detection looks for `agy` or `antigravity`;
+Google moved consumer Gemini CLI accounts to Antigravity CLI in June 2026.
+[Google's deprecation notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
+
+Fleet identifies this provider as `antigravity`. Installation detection looks for `agy` or `antigravity`.
 the Homebrew cask `antigravity-cli` installs `agy`, a wrapper around a binary
 named `antigravity`. Its data lives in `~/.gemini/antigravity-cli`.
 
@@ -26,7 +26,7 @@ module owns sign-in state and quota.
   for a saved profile.
 - No item (exit code 44) is signed out. Malformed data is unknown.
 - `id_token_email` is a local display hint. Google OAuth userinfo verifies the
-  actual email before quota is attributed, as for Gemini.
+  actual email before quota is attributed.
 - Tokens stay in memory and are never logged or stored in preferences.
   Redirects are rejected, so a bearer token cannot follow another host.
 - **Sign in with Google** starts `agy acp` and asks for its advertised
@@ -130,7 +130,7 @@ Rules:
   `(Low)`, draw on one quota. When they report the same percent and reset time
   they are one line named without the parenthetical; when they differ, each
   keeps its line.
-- Model names take their own line above the bar, as for Gemini. Lowest uses
+- Model names take their own line above the bar. Lowest uses
   the lowest model. Threshold notifications track each window separately.
 
 ### Polling

@@ -105,31 +105,36 @@ final class GlobalAccountsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: auth.path))
     }
 
-    func testGlobalLoginCommandsUseNativeLocationsAndUnsetInheritedOverrides() {
-        for provider in ProviderCatalog.all where !provider.executableNames.isEmpty {
-            let connection = ProviderConnection.global(provider.id)
-            let command = AccountLaunch.command(connection: connection, executable: URL(fileURLWithPath: "/tool/cli"),
-                directory: URL(fileURLWithPath: "/native/home"), login: true)
-            if provider.id == "antigravity" {
-                XCTAssertTrue(command.contains("-u 'AGY_ADC_AUTH'"))
-                XCTAssertTrue(command.hasSuffix("'/tool/cli'"), "It signs in inside its own CLI")
-                continue
-            }
-            XCTAssertTrue(command.contains("-u '\(connection.selector)'"))
-            XCTAssertFalse(command.contains("\(connection.selector)="))
-            XCTAssertFalse(command.contains("AI Fleet/Accounts"))
-            if provider.id == "gemini" {
-                XCTAssertTrue(command.hasSuffix("'/tool/cli'"))
-                let relogin = AccountLaunch.command(connection: connection, executable: URL(fileURLWithPath: "/tool/cli"),
-                    directory: URL(fileURLWithPath: "/native/home"), login: true, hasGeminiLogin: true)
-                XCTAssertTrue(relogin.hasSuffix(" --prompt-interactive '/auth login'"))
-                continue
-            }
-            if provider.id == "kimi" {
-                XCTAssertTrue(command.hasSuffix("' login --region global"))
-                continue
-            }
-            XCTAssertTrue(command.hasSuffix(provider.id == "claude" ? "' auth login" : provider.id == "qwen" ? "'/tool/cli'" : "' login"))
+    @MainActor
+    func testUpgradeIgnoresGeminiConnectionsAndKeepsAntigravitySelections() throws {
+        let suite = TestDefaults.suite("gemini-retirement")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let accountID = UUID().uuidString
+        let email = "agent@example.test"
+        let gemini = ProviderConnection(id: "gemini-profile", providerID: "gemini", configDirectory: "/profiles/gemini/.gemini")
+        let antigravity = ProviderConnection(id: "agy-profile", providerID: "antigravity", configDirectory: "/profiles/agy/antigravity-cli")
+        let account = FleetAccount(id: accountID, badgeIndex: 0, name: "Personal", email: email, connections: [gemini, antigravity])
+        let selections = ["gemini": accountID, "antigravity": accountID]
+        let profiles = [gemini, antigravity].map {
+            ProviderLaunchProfile(providerID: $0.providerID, accountID: accountID, email: email, native: false)
         }
+        defaults.set(try JSONEncoder().encode([account]), forKey: "fleet.accounts")
+        defaults.set(selections, forKey: "fleet.selections")
+        defaults.set(try JSONEncoder().encode(profiles), forKey: ProviderTerminalLaunch.defaultsKey)
+        defaults.set(selections, forKey: "terminal.providerSelections")
+
+        let accounts = AccountStore(defaults: defaults)
+        let launches = ProviderLaunchStore(defaults: defaults)
+        let restored = try XCTUnwrap(accounts.visibleAccounts.first)
+        XCTAssertEqual(restored.id, accountID)
+        XCTAssertEqual(restored.email, email)
+        XCTAssertEqual(restored.badge, "α")
+        XCTAssertEqual(restored.connections, [antigravity])
+        XCTAssertNil(accounts.selected(for: "gemini"))
+        XCTAssertFalse(AccountTerminalLaunch.supports("gemini"))
+        XCTAssertEqual(accounts.selected(for: "antigravity")?.id, accountID)
+        XCTAssertEqual(launches.selected, ["antigravity": accountID])
+        XCTAssertEqual(launches.profiles, [profiles[1]])
     }
 }

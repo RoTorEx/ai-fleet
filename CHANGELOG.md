@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Remove Gemini CLI from provider settings, account actions, quota checks, Agents and Processes. Antigravity continues to show quotas for its Gemini model pool.
+
 ## [2.0.7] - 2026-12-03
 
 - Show one-time quota resets and expiries for Codex, Claude, GLM and Grok when the provider reports them.

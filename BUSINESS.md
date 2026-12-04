@@ -60,16 +60,7 @@ bill users.
   resets. Codex, Claude, GLM and Grok can report these when the configured
   account and source are eligible. Each provider's regular quota reset dates
   keep their own meaning. [Reset sources](business/provider-quota.md#one-time-quota-resets)
-- Gemini uses native file-backed Google OAuth and the CLI’s Code Assist model
-  quota endpoint. Its email/plan and quota belong to the measured login home; API/Vertex
-  and encrypted OAuth monitoring are unsupported. A refresh token or cached
-  email cannot establish signed-in status: expired/unconfirmed credentials read
-  Sign in required with ?, a gray row and no availability count. A selected
-  next-launch default remains separate from authentication state.
-  Only successful server identity verification confirms auth; explicit credential
-  rejection uses ×. Token renewal stays with the native CLI. [Gemini](business/gemini.md) owns its auth, endpoint, model-bucket,
-  request-gating and error rules.
-- Antigravity CLI, the successor of Gemini CLI, is a separate provider. Fleet
+- Antigravity CLI succeeded Gemini CLI for consumer accounts. Fleet
   verifies each saved or native Google login and reads the CLI's built-in usage report
   for five-hour and weekly quotas. The default Gemini pool shows the period
   alone. Other pools show their model family in parentheses. Fleet can start
@@ -97,9 +88,10 @@ bill users.
   in the configured terminal and preserves the global default account and running sessions.
   Independent saved Codex logins retain their
   own quota and normal colors. Signing into one does not switch running sessions
-  or change their shared CLI authorization. Claude, Kimi, Qwen and Gemini use account-specific launch profiles under the
-  [universal Switch contract](business/provider-switching.md); Qwen has no Switch; native browser login
-  remains separate. Shared Codex credential replacement stays blocked while Codex runs. Explicit,
+  or change their shared CLI authorization. Claude, Kimi, Qwen and Antigravity use
+  account-specific launch profiles under the [provider switching contract](business/provider-switching.md).
+  Qwen offers one-off launches. Native browser login remains separate.
+  Shared Codex credential replacement stays blocked while Codex runs. Explicit,
   confirmed Stop/Force Quit controls are available in the Processes tab,
   independently of account selection.
   Management stays in Settings → Accounts: draggable account blocks in Greek-letter
@@ -220,7 +212,6 @@ bill users.
 
 - Quota and notifications: `Sources/AIFleet/StatusService.swift`
 - Claude subscription usage: `Sources/AIFleet/ClaudeQuota.swift`
-- Gemini model quota and native OAuth: `Sources/AIFleet/GeminiQuota.swift`
 - Antigravity model quota and Keychain sign-in: `Sources/AIFleet/AntigravityQuota.swift`
 - GLM Coding Plan quota and keys: `Sources/AIFleet/GLMCodingPlan.swift`
 - Local login detection: `Sources/AIFleet/LocalProviderAuth.swift`

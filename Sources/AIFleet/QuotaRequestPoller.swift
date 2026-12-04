@@ -20,7 +20,6 @@ struct QuotaFetchResult {
 
 actor QuotaRequestPoller {
     static let claude = QuotaRequestPoller(provider: ProviderCatalog.claude)
-    static let gemini = QuotaRequestPoller(provider: ProviderCatalog.gemini)
     static let antigravity = QuotaRequestPoller(provider: ProviderCatalog.antigravity)
     static let glm = QuotaRequestPoller(provider: ProviderCatalog.glm)
     static let qwen = QuotaRequestPoller(provider: ProviderCatalog.qwen)

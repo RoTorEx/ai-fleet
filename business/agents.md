@@ -49,7 +49,7 @@ Fleet neither reads nor follows it. The presentation-independent
 [session contract](../docs/contracts/agent-sessions.md) owns typed states, evidence,
 identity and timing for future UI composition.
 
-Local interactive Codex, Claude, Kimi, Qwen, Gemini, Grok and Antigravity
+Local interactive Codex, Claude, Kimi, Qwen, Grok and Antigravity
 sessions in iTerm2 are discoverable and support exact-pane Jump. SSH, tmux, GUI conversations and
 other terminals remain outside this reader. Codex/Claude retain their verified
 terminal-state and transcript parsers. Kimi Code 0.39.x uses its own moon/braille Working markers and explicit approval
@@ -67,7 +67,7 @@ dialog (`enter Select · esc Skip`) is Idle. Request, reply, model and a pending
 question come from its process-bound transcript, so its alerts carry the same
 dialogue as Codex and Claude. Text typed into the prompt can replace the bar's
 hint; the state is then Unknown. Its quota and sign-in belong to
-[Antigravity](antigravity.md). Qwen/Gemini/Grok remain
+[Antigravity](antigravity.md). Qwen and Grok remain
 explicitly Unknown without borrowed status or transcript data; Unknown has its own filter and is
 never counted as Idle. Running sessions are independent of quota-provider
 visibility settings. Activity,
@@ -146,7 +146,7 @@ ready and Needs you use the installed agent sound set's Felt Fifth and Chirp Pai
 when present, with Glass and Funk as fallbacks. Quota warnings use the system
 default unless changed. The picker includes previews, Silent, the installed
 agent set, and sounds from the user's and system sound directories. Fleet hands
-the chosen sound to macOS with its notification. Qwen, Gemini, Grok and GLM lack
+the chosen sound to macOS with its notification. Qwen, Grok and GLM lack
 Fleet session alerts. Separately installed client audio hooks retain their own
 lifecycle signals until sound ownership is coordinated with those hooks.
 macOS Focus can silence a banner after Notification Center has accepted it.

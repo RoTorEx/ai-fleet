@@ -49,7 +49,7 @@ the pointer on the count. VoiceOver reads the full dates.
 | Claude | `cedar_ember.grants` in the OAuth usage response for the existing verified CLI profile. Fleet requests the optional inventory with the installed Claude Code version. The server controls eligibility. `gives_back_weekly` identifies Fable grants when their reported type is `full`. [Claude reset evidence](https://github.com/tddworks/ClaudeBar/blob/main/docs/providers/claude/design.md#limit-resets) |
 | GLM | Z.ai's personal Coding Plan reset list with the linked API key. It reports five-hour and weekly cards. Card dates without a zone use UTC+08:00. [Vendor card behavior](https://zcode.z.ai/en/docs/usage-stats) · [Reset list schema](https://github.com/cogine-ai/OpenUsageCN/blob/main/docs/providers/zai.md) |
 | Grok | Consumer `GetRemainingResets` gRPC-Web read with the native Grok account's bearer. The account must have one usable native consumer credential. [Grok reset protocol](https://github.com/steipete/CodexBar/blob/main/docs/grok.md#mapping-to-usagesnapshot) |
-| Kimi, Gemini, Antigravity, Qwen | The current sources report ordinary quota windows or balances. Fleet has no verified source for an account's one-time reset inventory. |
+| Kimi, Antigravity, Qwen | The current sources report ordinary quota windows or balances. Fleet has no verified source for an account's one-time reset inventory. |
 
 The Codex details count takes precedence when the service caps the list. The
 five-second optional request has its own cooldown and honors `Retry-After`.

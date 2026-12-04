@@ -7,7 +7,7 @@ final class CodexProcessesTests: XCTestCase {
     func testRuntimePackagesAndRewrittenTitlesRemainRecognizableAfterUpdates() {
         let packages = [("codex", "@openai/codex"), ("claude", "@anthropic-ai/claude-code"),
                         ("kimi", "@moonshot-ai/kimi-code"), ("qwen", "@qwen-code/qwen-code"),
-                        ("gemini", "@google/gemini-cli"), ("grok", "@vibe-kit/grok-cli")]
+                        ("grok", "@vibe-kit/grok-cli")]
         for (provider, package) in packages {
             XCTAssertEqual(CodexProcessControl.provider(executable: "/old/node", script: "/old/node_modules/\(package)/cli.js"), provider)
             XCTAssertEqual(CodexProcessControl.provider(executable: "/old/node", script: nil, processName: provider), provider)
@@ -16,6 +16,8 @@ final class CodexProcessesTests: XCTestCase {
         XCTAssertEqual(CodexProcessControl.provider(executable: "/old/python3.12", script: "/venv/bin/kimi"), "kimi")
         XCTAssertNil(CodexProcessControl.provider(executable: "/bin/vim", script: nil, processName: "codex"))
         XCTAssertNil(CodexProcessControl.provider(executable: "/bin/node", script: "/unrelated/gemini.js"))
+        XCTAssertNil(CodexProcessControl.provider(executable: "/old/bin/gemini", script: nil))
+        XCTAssertNil(CodexProcessControl.provider(executable: "/old/node", script: "/old/node_modules/@google/gemini-cli/cli.js"))
         for error in [EPERM, EACCES, ESRCH] {
             XCTAssertNil(CodexProcessControl.executablePath(live: nil, error: error, launch: "/old/codex"))
         }
@@ -44,7 +46,7 @@ final class CodexProcessesTests: XCTestCase {
         compiler.arguments = [source.path, "-o", binary.path]
         try compiler.run(); compiler.waitUntilExit()
         XCTAssertEqual(compiler.terminationStatus, 0)
-        for name in ["codex", "claude", "kimi", "qwen", "gemini", "grok"] {
+        for name in ["codex", "claude", "kimi", "qwen", "grok"] {
             let executable = root.appendingPathComponent(name)
             try FileManager.default.copyItem(at: binary, to: executable)
             let process = Process(), output = Pipe()

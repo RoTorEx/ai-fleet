@@ -66,7 +66,7 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         defer { TestDefaults.remove(suite, from: defaults) }
         let start = Date(timeIntervalSince1970: 1000)
         let providers = [ProviderCatalog.claude, ProviderCatalog.codex, ProviderCatalog.kimi,
-                         ProviderCatalog.gemini, ProviderCatalog.antigravity, ProviderCatalog.glm]
+                         ProviderCatalog.antigravity, ProviderCatalog.glm]
         for provider in providers {
             let poller = QuotaRequestPoller(defaults: defaults, provider: provider)
             let zero = ProviderStatus(id: provider.id, name: provider.name, state: .limited,

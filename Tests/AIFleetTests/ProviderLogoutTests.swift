@@ -40,7 +40,6 @@ final class ProviderLogoutTests: XCTestCase {
         for provider in ProviderCatalog.all where !["claude", "antigravity", "glm"].contains(provider.id) {
             let home = try fixtureHome()
             for path in provider.credentialPaths { try write("fixture", path, home: home) }
-            try write(#"{"active":"test@example.test","old":["other@example.test"]}"#, ".gemini/google_accounts.json", home: home)
             try write(#"{"kimiApiKey":"fixture","otherSetting":true}"#, "Library/Application Support/AI Fleet/config.json", home: home)
             try write("history", ".codex/sessions/session.jsonl", home: home)
             let logout = ProviderLogout(home: home, environment: [:], removeClaudeKeychain: { XCTFail("Wrong provider") }, signOutCodex: {
@@ -49,11 +48,6 @@ final class ProviderLogoutTests: XCTestCase {
             try logout.signOut(provider.id)
             for path in provider.credentialPaths {
                 XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(path).path))
-            }
-            if provider.id == "gemini" {
-                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: home.appendingPathComponent(".gemini/google_accounts.json"))) as? [String: Any])
-                XCTAssertNil(json["active"])
-                XCTAssertNotNil(json["old"])
             }
             if provider.id == "kimi" {
                 let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: home.appendingPathComponent("Library/Application Support/AI Fleet/config.json"))) as? [String: Any])

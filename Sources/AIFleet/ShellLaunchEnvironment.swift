@@ -8,7 +8,7 @@ enum ShellLaunchEnvironment {
     static let hookMarker = "# AI Fleet shell launch environment v1"
     /// Every variable the hook may export. Anything else in the environment file is ignored.
     static let managedKeys = ["CODEX_HOME", "CODEX_SQLITE_HOME", "CLAUDE_CONFIG_DIR",
-                              "KIMI_CODE_HOME", "QWEN_HOME", "GEMINI_CLI_HOME"]
+                              "KIMI_CODE_HOME", "QWEN_HOME"]
 
     static func directory(home: URL) -> URL {
         CodexTerminalLaunch.support(home: home).appendingPathComponent("Shell", isDirectory: true)
@@ -30,6 +30,13 @@ enum ShellLaunchEnvironment {
         # export yourself is left alone; running programs keep their environment.
         _ai_fleet_apply() {
           emulate -L zsh
+          # Clear an inherited Gemini CLI home previously exported by Fleet.
+          if (( ${+AI_FLEET_SET_GEMINI_CLI_HOME} )); then
+            if [[ ${GEMINI_CLI_HOME-} == "$AI_FLEET_SET_GEMINI_CLI_HOME" ]]; then
+              unset GEMINI_CLI_HOME
+            fi
+            unset AI_FLEET_SET_GEMINI_CLI_HOME
+          fi
           local file="$HOME/Library/Application Support/AI Fleet/Shell/launch.env"
           local -a allowed=(\(managedKeys.joined(separator: " ")))
           local -A wanted
@@ -150,7 +157,7 @@ enum ShellLaunchEnvironment {
     /// Native commands, other tools' files and other startup lines stay untouched.
     static func removeLegacyCommandIntegration(home: URL) {
         let manager = FileManager.default
-        let names = Set(["codex"] + ProviderTerminalLaunch.shellProviders.flatMap {
+        let names = Set(["codex", "gemini"] + ProviderTerminalLaunch.shellProviders.flatMap {
             ProviderCatalog.definition(for: $0)?.executableNames ?? [$0]
         })
         for folder in legacyCommandDirectories(home: home) {

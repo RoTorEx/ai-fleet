@@ -61,7 +61,6 @@ struct ProviderConnection: Codable, Identifiable, Equatable {
         case "codex": return "CODEX_HOME"
         case "kimi": return "KIMI_CODE_HOME"
         case "qwen": return "QWEN_HOME"
-        case "gemini": return "GEMINI_CLI_HOME"
         case "grok": return "GROK_HOME"
         default: return ""
         }
@@ -73,8 +72,6 @@ struct ProviderConnection: Codable, Identifiable, Equatable {
         case "kimi": return [selector, "KIMI_SHARE_DIR", "KIMI_API_KEY", "KIMI_BASE_URL", "KIMI_MODEL_NAME"]
         case "qwen": return [selector, "QWEN_RUNTIME_DIR", "QWEN_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"]
         case "grok": return [selector, "XAI_API_KEY"]
-        case "gemini": return [selector, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
-                               "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_GCA", "GEMINI_DEFAULT_AUTH_TYPE"]
         case AntigravityProfile.providerID:
             return ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS", AntigravityProfile.fileStorageKey]
         default: return []
@@ -532,25 +529,6 @@ final class AccountStore: ObservableObject {
         defaults.set(try? JSONEncoder().encode(accounts), forKey: "fleet.accounts")
         defaults.set(selections, forKey: "fleet.selections")
         defaults.set(nextBadge, forKey: "fleet.nextBadge")
-    }
-}
-
-enum AccountLaunch {
-    static func command(connection: ProviderConnection, executable: URL, directory: URL, login: Bool, hasGeminiLogin: Bool = false) -> String {
-        let quote = ClaudeProfileLaunch.shellQuote
-        let unset = connection.overrideKeys.map { "-u " + quote($0) }.joined(separator: " ")
-        // A provider without a home selector has one native login and no directory to point at.
-        let selector = connection.selector.isEmpty ? "" : connection.configDirectory.map { " " + quote(connection.selector + "=" + $0) } ?? ""
-        let arguments: String
-        switch (connection.providerID, login) {
-        case ("gemini", true):
-            // First run already opens native auth. Reopen its dialog only for an existing login.
-            arguments = hasGeminiLogin ? " --prompt-interactive '/auth login'" : ""
-        case ("claude", true), ("codex", true), ("kimi", true), ("grok", true):
-            arguments = " " + ProviderCatalog.loginArguments(for: connection.providerID).joined(separator: " ")
-        default: arguments = "" // Qwen performs login in its own interactive CLI.
-        }
-        return "cd \(quote(directory.path)) && /usr/bin/env \(unset)\(selector) \(quote(executable.path))\(arguments)"
     }
 }
 

@@ -11,7 +11,6 @@ It sits in the menu bar as a ship icon and shows a simple dropdown:
 - **Kimi** — Kimi Code usage from `~/.kimi-code`, falling back to Moonshot API balance.
 - **Codex** — remaining usage percent from the ChatGPT backend.
 - **Claude** — remaining 5h/7d subscription quota and native sign-in.
-- **Gemini** — native Google login, email/plan, and model quota with reset times.
 - **Antigravity** — Google login, plan when available, and remaining quota by model group and period.
 - **GLM** — remaining Z.ai Coding Plan quota and reset times for a connected API key.
 - **Accounts** — shared α/β/γ badges across providers; email and plan on hover.
@@ -25,7 +24,7 @@ No dock icon. AI Fleet monitors and opens native sign-in for each provider’s g
 
 ## Agents
 
-The **Agents** tab groups live Codex, Claude, Kimi, Qwen, Gemini, Grok and Antigravity sessions
+The **Agents** tab groups live Codex, Claude, Kimi, Qwen, Grok and Antigravity sessions
 by project, with filters, collapsible groups, observed statuses and working
 indicators. Its list scrolls when the menu reaches 80% of the visible screen.
 Click a row to open its exact iTerm2 window/tab/split; the overview stays open.
@@ -36,7 +35,7 @@ macOS Automation permission; project metadata may require Documents access.
 
 Only local interactive sessions in iTerm2 are supported. Codex/Claude retain
 verified activity and transcript parsing. Kimi Code has its own parser for
-busy, approval, finished and error screens; an unreadable screen stays Unknown. Qwen/Gemini/Grok remain
+busy, approval, finished and error screens; an unreadable screen stays Unknown. Qwen and Grok remain
 Unknown, with their own filter rather than an invented Idle state. CLI updates
 that unlink an old executable no longer hide its still-running sessions.
 Activity indicators do not claim a task-completion percentage.
@@ -79,21 +78,6 @@ You can also set the `KIMI_API_KEY` environment variable when running from a ter
 ### Codex
 
 The app reads your ChatGPT OAuth token from `~/.codex/auth.json` (created automatically when you sign in with the Codex CLI). No extra setup is required.
-
-### Gemini
-
-Install the official CLI with `brew install gemini-cli`, then choose
-**Gemini → … → Sign in** in AI Fleet and **Sign in with Google** in Terminal.
-The first run opens native login; subsequent sign-ins reopen its `/auth login`
-dialog. The standard global login is used. Corporate accounts may need the
-provider’s Google Cloud project setup.
-
-AI Fleet reads file-backed OAuth in `~/.gemini`, checks the actual email, and
-retrieves the CLI’s model quota and plan. Quota updates are spaced five minutes
-apart. API-key/Vertex and encrypted OAuth storage are outside this reader.
-Expired or unconfirmed credentials show a gray **Sign in required** row with
-no active arrow; cached tokens alone do not count as available. Use native Sign in
-to renew access; AI Fleet does not rewrite Google tokens. See [Gemini integration](business/gemini.md).
 
 ### Antigravity
 
@@ -157,8 +141,7 @@ requires manual review in Processes. See [Switch recovery](business/switch-recov
 AI Fleet never changes `PATH`, shell startup files or provider executables:
 `codex`, `claude` and the other commands always run the vendor installation.
 Switch reaches terminals only through each CLI's documented home variable
-(`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, `QWEN_HOME`,
-`GEMINI_CLI_HOME`). Add this line to your own zsh configuration once:
+(`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`). Add this line to your own zsh configuration once:
 
 ```sh
 [[ ! -r "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh" ]] || source "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh"
@@ -176,7 +159,7 @@ On launch, AI Fleet 1.7.12 removes the command shims and the `~/.zlogin` PATH
 line that 1.7.11 created. Only files carrying Fleet's own marker and that exact
 line are removed.
 
-**Processes** lists recognized Codex, Claude, Kimi, Qwen, Gemini, Antigravity and Grok
+**Processes** lists recognized Codex, Claude, Kimi, Qwen, Antigravity and Grok
 processes, including detached servers and helpers. Use
 **Stop**, **Force Quit**, or **Stop all background processes…** after reviewing
 the confirmation. The app verifies process identity and checks exit. Account
@@ -200,10 +183,10 @@ Monitoring, Quota (normal/low/critical), Access (ready/sign in/unavailable),
 Marks and Keys.
 A wrong browser email is reported instead of showing another account's quota.
 
-Claude, Kimi, Qwen and Gemini use the same **Switch** behavior: the next ordinary
-provider command uses the selected account; next-launch-only mode keeps running sessions. Claude also follows the configured
-stop policy. Sign in is separate. New profiles need their own native login. Gemini and Qwen may
-complete that login on the first CLI launch. Explicit directory/API-key/remote
+Claude and Kimi use the same **Switch** behavior. The next ordinary provider
+command uses the selected account and next-launch-only mode keeps running sessions.
+Claude also follows the configured stop policy. Sign in is separate. New profiles
+need their own native login. Complete Qwen sign-in inside its CLI. Explicit directory/API-key/remote
 invocations keep their native scope. See [Provider switching](business/provider-switching.md)
 for adapter boundaries and verification coverage. Provider visibility
 hides rows without deleting logins or metadata. Hover an

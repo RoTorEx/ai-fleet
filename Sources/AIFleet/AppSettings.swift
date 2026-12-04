@@ -52,9 +52,6 @@ final class AppSettings: ObservableObject {
     @Published var qwenEnabled: Bool {
         didSet { defaults.set(qwenEnabled, forKey: "provider.qwen.enabled") }
     }
-    @Published var geminiEnabled: Bool {
-        didSet { defaults.set(geminiEnabled, forKey: "provider.gemini.enabled") }
-    }
     @Published var antigravityEnabled: Bool {
         didSet { defaults.set(antigravityEnabled, forKey: "provider.antigravity.enabled") }
     }
@@ -108,7 +105,6 @@ final class AppSettings: ObservableObject {
         kimiEnabled = defaults.object(forKey: "provider.kimi.enabled") as? Bool ?? true
         codexEnabled = defaults.object(forKey: "provider.codex.enabled") as? Bool ?? true
         claudeEnabled = defaults.object(forKey: "provider.claude.enabled") as? Bool ?? true
-        geminiEnabled = defaults.object(forKey: "provider.gemini.enabled") as? Bool ?? true
         qwenEnabled = defaults.object(forKey: "provider.qwen.enabled") as? Bool ?? true
         grokEnabled = defaults.object(forKey: "provider.grok.enabled") as? Bool ?? false
         antigravityEnabled = defaults.object(forKey: "provider.antigravity.enabled") as? Bool ?? true
@@ -146,8 +142,6 @@ final class AppSettings: ObservableObject {
             return codexEnabled
         case "claude":
             return claudeEnabled
-        case "gemini":
-            return geminiEnabled
         case "qwen":
             return qwenEnabled
         case "grok":
@@ -169,8 +163,6 @@ final class AppSettings: ObservableObject {
             codexEnabled = isEnabled
         case "claude":
             claudeEnabled = isEnabled
-        case "gemini":
-            geminiEnabled = isEnabled
         case "qwen":
             qwenEnabled = isEnabled
         case "grok":

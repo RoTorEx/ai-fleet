@@ -92,20 +92,16 @@ enum ProviderCatalog {
         ]
     )
 
-    static let gemini = ProviderDefinition(id: "gemini", name: "Gemini", executableNames: ["gemini"],
-        credentialPaths: [".gemini/oauth_creds.json"])
-
     static let grok = ProviderDefinition(id: "grok", name: "Grok", executableNames: ["grok"],
         credentialPaths: [".grok/auth.json"])
 
-    /// Antigravity CLI replaced Gemini CLI. The cask installs `agy`, a wrapper around a binary
-    /// named `antigravity`; its sign-in lives in the Keychain, not in a file.
+    /// The Antigravity cask installs `agy`, a wrapper around `antigravity`.
     static let antigravity = ProviderDefinition(id: "antigravity", name: "Antigravity",
         executableNames: ["agy", "antigravity"], credentialPaths: [])
 
     static let glm = ProviderDefinition(id: "glm", name: "GLM", executableNames: [], credentialPaths: [])
 
-    static let all = [codex, kimi, claude, qwen, gemini, antigravity, grok, glm]
+    static let all = [codex, kimi, claude, qwen, antigravity, grok, glm]
 
     static var allIDs: [String] {
         all.map(\.id)

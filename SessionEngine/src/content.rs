@@ -536,12 +536,7 @@ mod tests {
 
     #[test]
     fn new_provider_screens_cannot_borrow_codex_or_claude_activity() {
-        for provider in [
-            Provider::Kimi,
-            Provider::Qwen,
-            Provider::Gemini,
-            Provider::Grok,
-        ] {
+        for provider in [Provider::Kimi, Provider::Qwen, Provider::Grok] {
             let content = parse(
                 "• old quoted answer\ncontext left\nesc to interrupt",
                 provider,

@@ -51,7 +51,6 @@ struct ProviderLogout {
             : providerID == "kimi" ? Array(Set(provider.credentialPaths + [kimiSlot])) : provider.credentialPaths
         // Validate every destination before the first mutation; never follow redirected directories.
         let metadata: [(String, String)] = providerID == "claude" ? [(".claude.json", "oauthAccount")]
-            : providerID == "gemini" ? [(".gemini/google_accounts.json", "active")]
             : providerID == "kimi" ? [("Library/Application Support/AI Fleet/config.json", "kimiApiKey")] : []
         for path in files + metadata.map(\.0) { try validate(path) }
         // Parse metadata before deleting credentials so malformed settings cannot cause a partial logout.

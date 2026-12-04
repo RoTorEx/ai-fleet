@@ -73,6 +73,10 @@ enum AntigravityQuota {
                                                delegateQueue: nil)
     /// The host Antigravity CLI 1.5.15 itself calls.
     static let endpoint = "https://daily-cloudcode-pa.googleapis.com/v1internal:"
+    private struct RequestFailure: Error {
+        let code: Int
+        let retryAt: Date?
+    }
 
     static func status(_ detail: String, auth: ProviderStatus.Authentication = .unknown,
                        account: ProviderAccountIdentity? = nil, reason: ProviderStatus.QuotaFailure? = nil) -> ProviderStatus {
@@ -131,41 +135,40 @@ enum AntigravityQuota {
     }
 
     static func fetch(token: String, cachedEmail: String? = nil, session: URLSession = liveSession,
-                      usage: AntigravityUsage.Reading = .legacy) async -> GeminiQuota.Result {
-        typealias Result = GeminiQuota.Result
+                      usage: AntigravityUsage.Reading = .legacy) async -> QuotaFetchResult {
         var identity = cachedEmail.map {
             ProviderAccountIdentity(email: $0, organizationID: nil, organizationName: nil, subscriptionType: nil)
         }
         var identityConfirmed = false
         do {
             // Check the token's actual email instead of attributing quota to the stored label.
-            let user = try await GeminiQuota.request(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!,
-                                                     token: token, body: nil, session: session)
+            let user = try await request(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!,
+                                         token: token, body: nil, session: session)
             guard let email = user["email"] as? String, !email.isEmpty else {
-                return Result(status: status("Sign in required", account: identity))
+                return .init(status: status("Sign in required", account: identity))
             }
             identityConfirmed = true
             identity = ProviderAccountIdentity(email: email, organizationID: nil, organizationName: nil, subscriptionType: nil)
             if case .report = usage, let cachedEmail, !cachedEmail.isEmpty,
                cachedEmail.caseInsensitiveCompare(email) != .orderedSame {
-                return Result(status: status("Quota account could not be verified", reason: .identityUnverified))
+                return .init(status: status("Quota account could not be verified", reason: .identityUnverified))
             }
             if case .failed(let reason) = usage {
                 switch reason {
                 case .rateLimited:
-                    return Result(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: reason), rateLimited: true)
+                    return .init(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: reason), rateLimited: true)
                 case .signInRequired:
-                    return Result(status: status("Sign in required", auth: .signInRequired, account: identity, reason: reason))
+                    return .init(status: status("Sign in required", auth: .signInRequired, account: identity, reason: reason))
                 case .accessDenied:
-                    return Result(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: reason))
+                    return .init(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: reason))
                 default:
-                    return Result(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity, reason: reason))
+                    return .init(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity, reason: reason))
                 }
             }
             // Plan and project are labels here. The model list is requested even without them.
             var project: String?
             do {
-                let load = try await GeminiQuota.request(url: URL(string: endpoint + "loadCodeAssist")!, token: token,
+                let load = try await request(url: URL(string: endpoint + "loadCodeAssist")!, token: token,
                     body: ["metadata": ["ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFIED", "pluginType": "GEMINI"]],
                     session: session)
                 let tier = load["paidTier"] as? [String: Any] ?? load["currentTier"] as? [String: Any]
@@ -176,34 +179,54 @@ enum AntigravityQuota {
             } catch {
                 // The native report already carries the quotas. Plan metadata is optional.
                 if case .legacy = usage {
-                    guard let failure = error as? GeminiQuota.RequestFailure, failure.code != 401, failure.code != 429 else { throw error }
+                    guard let failure = error as? RequestFailure, failure.code != 401, failure.code != 429 else { throw error }
                 }
             }
             if case .report(let data) = usage {
-                return Result(status: measured(try AntigravityUsage.windows(from: data), account: identity, now: Date()))
+                return .init(status: measured(try AntigravityUsage.windows(from: data), account: identity, now: Date()))
             }
-            let models = try await GeminiQuota.request(url: URL(string: endpoint + "fetchAvailableModels")!, token: token,
-                                                       body: project.map { ["project": $0] } ?? [:], session: session)
-            return Result(status: try decode(JSONSerialization.data(withJSONObject: models), account: identity))
-        } catch let failure as GeminiQuota.RequestFailure {
+            let models = try await request(url: URL(string: endpoint + "fetchAvailableModels")!, token: token,
+                                           body: project.map { ["project": $0] } ?? [:], session: session)
+            return .init(status: try decode(JSONSerialization.data(withJSONObject: models), account: identity))
+        } catch let failure as RequestFailure {
             if failure.code != 401 && !identityConfirmed {
-                return Result(status: status("Sign in required", account: identity),
-                              rateLimited: failure.code == 429,
-                              retryAt: failure.code == 429 ? failure.retryAt ?? Date().addingTimeInterval(300) : nil)
+                return .init(status: status("Sign in required", account: identity),
+                             rateLimited: failure.code == 429,
+                             retryAt: failure.code == 429 ? failure.retryAt ?? Date().addingTimeInterval(300) : nil)
             }
             switch failure.code {
-            case 401: return Result(status: status("Sign in required", auth: .signInRequired, account: identity))
-            case 403: return Result(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: .accessDenied))
-            case 429: return Result(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: .rateLimited),
-                                   rateLimited: true,
-                                   retryAt: failure.retryAt ?? Date().addingTimeInterval(300))
-            default: return Result(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity))
+            case 401: return .init(status: status("Sign in required", auth: .signInRequired, account: identity))
+            case 403: return .init(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: .accessDenied))
+            case 429: return .init(status: status("Signed in · quota update paused", auth: .signedIn, account: identity, reason: .rateLimited),
+                                   rateLimited: true, retryAt: failure.retryAt ?? Date().addingTimeInterval(300))
+            default: return .init(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity))
             }
         } catch {
-            return Result(status: status(identityConfirmed ? "Signed in · quota unavailable" : "Sign in required",
-                                         auth: identityConfirmed ? .signedIn : .unknown, account: identity,
-                                         reason: error is DecodingError ? .invalidResponse : .network))
+            return .init(status: status(identityConfirmed ? "Signed in · quota unavailable" : "Sign in required",
+                                        auth: identityConfirmed ? .signedIn : .unknown, account: identity,
+                                        reason: error is DecodingError ? .invalidResponse : .network))
         }
+    }
+
+    private static func request(url: URL, token: String, body: [String: Any]?, session: URLSession) async throws -> [String: Any] {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw RequestFailure(code: 0, retryAt: nil) }
+        guard response.statusCode == 200 else {
+            throw RequestFailure(code: response.statusCode,
+                                 retryAt: QuotaFetchResult.retryDate(response.value(forHTTPHeaderField: "Retry-After"), now: Date()))
+        }
+        guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw RequestFailure(code: 0, retryAt: nil)
+        }
+        return value
     }
 
     /// `fetchAvailableModels` maps a model id to its details. Each model carries its own quota:
