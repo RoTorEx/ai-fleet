@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Recognize Qwen Code API-key logins when the model's base URL is blank and show the native Qwen status under its single linked account.
+
 ## [2.0.8] - 2026-12-04
 
 - Remove Gemini CLI from provider settings, account actions, quota checks, Agents and Processes. Antigravity continues to show quotas for its Gemini model pool.
