@@ -83,7 +83,7 @@ enum GLMCodingPlan {
                        quotaState: .unavailable, quotaFailure: reason)
     }
 
-    static func fetch(key: String, session: URLSession = liveSession) async -> GeminiQuota.Result {
+    static func fetch(key: String, session: URLSession = liveSession) async -> QuotaFetchResult {
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         // Z.ai's GLM Coding Plan usage plugin sends the key directly in Authorization.
         request.setValue(key, forHTTPHeaderField: "Authorization")

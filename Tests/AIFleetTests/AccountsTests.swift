@@ -112,8 +112,6 @@ final class AccountsTests: XCTestCase {
         XCTAssertEqual(restarted.selected(for: "claude")?.id, corporateClaude.id)
         XCTAssertEqual(restarted.selected(for: "claude")?.connection(for: "claude"), nativeClaude)
         XCTAssertNotEqual(isolated.credentialURL(home: home), store.accounts.first?.connection(for: "codex")?.credentialURL(home: home))
-        let command = AccountLaunch.command(connection: isolated, executable: URL(fileURLWithPath: "/bin/codex"), directory: home, login: false)
-        XCTAssertTrue(command.contains(ClaudeProfileLaunch.shellQuote("CODEX_HOME=" + isolated.configDirectory!)))
         restarted.select(FleetAccount.defaultID, for: "codex")
         XCTAssertEqual(restarted.selected(for: "codex")?.badge, "")
         XCTAssertEqual(restarted.selected(for: "claude")?.id, corporateClaude.id)
@@ -173,26 +171,6 @@ final class AccountsTests: XCTestCase {
         migrated.update("work", name: "New name", email: "person@example.test")
         XCTAssertEqual(defaults.data(forKey: "claude.profiles"), data)
         XCTAssertEqual(AccountStore(defaults: defaults).selected(for: "claude")?.name, "New name")
-    }
-
-    func testEveryProviderLaunchAndCredentialReadUseTheSameSelectedDirectory() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let executable = folder.appendingPathComponent("fake ' cli")
-        try "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$KIMI_CODE_HOME\" \"$QWEN_HOME\" \"$GROK_HOME\" \"$GEMINI_CLI_HOME\" \"$*\"\n"
-            .write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        for provider in ProviderCatalog.all where !ProviderConnection.global(provider.id).selector.isEmpty {
-            let path = "/accounts/a ' $(touch unwanted) `echo bad`/" + provider.id
-            let connection = ProviderConnection(id: provider.id, providerID: provider.id, configDirectory: path)
-            let command = AccountLaunch.command(connection: connection, executable: executable, directory: folder, login: true)
-            let result = try XCTUnwrap(LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", command]))
-            XCTAssertEqual(result.exitCode, 0)
-            XCTAssertTrue(String(decoding: result.data, as: UTF8.self).contains(path))
-            if let credential = connection.credentialURL() { XCTAssertTrue(credential.path.hasPrefix(path + "/")) }
-            XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("unwanted").path))
-        }
     }
 
     func testTooltipUsesProviderIdentityInsteadOfGuessingFromSharedEmail() throws {

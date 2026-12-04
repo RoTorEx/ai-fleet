@@ -2,7 +2,7 @@
 
 An AI Fleet account is a labelled identity with a stable Greek badge (the first ten are α, β, γ, δ, ε, ζ, η, θ, ι, κ) and
 zero or one association with each supported provider. A badge can group Claude,
-Codex, Kimi, Qwen, Gemini, Antigravity, GLM and Grok. Labels are app metadata.
+Codex, Kimi, Qwen, Antigravity, GLM and Grok. Labels are app metadata.
 
 ## Account model and interface
 
@@ -91,11 +91,10 @@ removing account metadata preserves its credential directory and history.
 
 Claude removes the native `Claude Code-credentials` Keychain item,
 `~/.claude/.credentials.json`, and only `oauthAccount` in `~/.claude.json`.
-Kimi, Qwen, and Gemini remove monitored file-backed credentials. When Qwen Code's
+Kimi and Qwen remove monitored file-backed credentials. When Qwen Code's
 settings select an API-key provider, Sign out refuses before touching anything and
 points to `/auth` in Qwen Code: deleting OAuth files would leave the key working
-and remove a dormant subscription login. Gemini also
-clears its cached active Google account, and Kimi clears Fleet's fallback API
+and remove a dormant subscription login. Kimi also clears Fleet's fallback API
 key. An inherited `KIMI_API_KEY` blocks sign-out until removed and the app
 restarted. Redirected credential paths are rejected. External API keys and
 stores outside these integrations remain outside local sign-out. Supported
@@ -234,7 +233,7 @@ quota reader used (the profile's Keychain item or its `.credentials.json`):
   Removing metadata does not delete credentials. Internal scoped readers and
   command generation remain covered by compatibility tests for recovery.
 - Native selectors are `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `KIMI_CODE_HOME`, and
-  `QWEN_HOME`, plus Gemini’s `GEMINI_CLI_HOME`; global login removes inherited values without writing shell
+  `QWEN_HOME`. Global login removes inherited values without writing shell
   startup files or bypassing native policies. Explicit Codex save retains credentials; selecting a default updates only the next-launch preference.
 - Claude’s native Keychain service is `Claude Code-credentials`. Native auth
   status and OAuth quota checks retain the existing hashed account/credential
@@ -269,7 +268,9 @@ quota reader used (the profile's Keychain item or its `.credentials.json`):
   compares independent monitoring profiles using only provider-reported totals;
   old common local history is not attributed to them.
 
-Gemini login and quota boundaries are owned by [Gemini](gemini.md).
+Upgrading from a build with Gemini CLI drops that provider's links and launch
+selections from Fleet's active accounts. Account identities, other connections,
+and Gemini CLI credential and history files are preserved.
 
 ## Verification
 

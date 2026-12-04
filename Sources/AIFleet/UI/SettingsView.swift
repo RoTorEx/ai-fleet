@@ -126,7 +126,7 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
             } header: { Text("Notifications") } footer: {
-                Text("Sound choices apply to every provider. Fleet detects session alerts in Codex, Claude, Kimi and Antigravity in iTerm2. Session sounds are unavailable for Qwen, Gemini, Grok and GLM. Quota warnings use reported account limits.")
+                Text("Fleet detects session alerts in Codex, Claude, Kimi and Antigravity in iTerm2. Quota warnings use reported account limits.")
             }
         }
         .formStyle(.grouped)

@@ -10,7 +10,6 @@ pub enum Provider {
     Claude,
     Kimi,
     Qwen,
-    Gemini,
     Grok,
     /// Antigravity CLI (`agy`), the successor of Gemini CLI.
     Antigravity,
@@ -23,7 +22,6 @@ impl std::fmt::Display for Provider {
             Self::Claude => "Claude",
             Self::Kimi => "Kimi",
             Self::Qwen => "Qwen",
-            Self::Gemini => "Gemini",
             Self::Grok => "Grok",
             Self::Antigravity => "Antigravity",
         })
@@ -48,7 +46,6 @@ fn named_provider(name: &str) -> Option<Provider> {
         "claude" => Some(Provider::Claude),
         "kimi" | "kimi-code" => Some(Provider::Kimi),
         "qwen" | "qwen-code" => Some(Provider::Qwen),
-        "gemini" => Some(Provider::Gemini),
         "grok" => Some(Provider::Grok),
         "antigravity" | "agy" => Some(Provider::Antigravity),
         _ => None,
@@ -64,7 +61,6 @@ fn script_provider(path: &str) -> Option<Provider> {
         ("/@anthropic-ai/claude-code/", Provider::Claude),
         ("/@moonshot-ai/kimi-code/", Provider::Kimi),
         ("/@qwen-code/qwen-code/", Provider::Qwen),
-        ("/@google/gemini-cli/", Provider::Gemini),
         ("/@vibe-kit/grok-cli/", Provider::Grok),
     ]
     .into_iter()
@@ -581,7 +577,6 @@ mod tests {
             ("kimi", Provider::Kimi),
             ("kimi-code", Provider::Kimi),
             ("qwen", Provider::Qwen),
-            ("gemini", Provider::Gemini),
             ("grok", Provider::Grok),
         ] {
             let parse = |tail: &[&str]| {
@@ -650,15 +645,11 @@ mod tests {
             classify("/bin/node", &args(&["kimi-code"])),
             Some(Provider::Kimi)
         );
+        assert_eq!(classify("/bin/gemini", &args(&["gemini"])), None);
         assert_eq!(
             classify(
                 "/bin/node",
-                &args(&[
-                    "node",
-                    "/pkg/@google/gemini-cli/index.js",
-                    "--prompt",
-                    "fixture"
-                ])
+                &args(&["node", "/pkg/@google/gemini-cli/index.js"])
             ),
             None
         );

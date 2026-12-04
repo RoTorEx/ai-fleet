@@ -100,7 +100,7 @@ enum CodexProcessControl {
         }
         let packages = ["/@openai/codex/": "codex", "/@anthropic-ai/claude-code/": "claude",
                         "/@moonshot-ai/kimi-code/": "kimi", "/@qwen-code/qwen-code/": "qwen",
-                        "/@google/gemini-cli/": "gemini", "/@vibe-kit/grok-cli/": "grok"]
+                        "/@vibe-kit/grok-cli/": "grok"]
         if let provider = packages.first(where: { script.contains($0.key) })?.value { return provider }
         let entry = URL(fileURLWithPath: script).resolvingSymlinksInPath().path
         for provider in ProviderCatalog.all {

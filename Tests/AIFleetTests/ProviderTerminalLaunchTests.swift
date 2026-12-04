@@ -288,8 +288,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             try ProviderTerminalLaunch.choose(next, home: root, environment: environment)
             XCTAssertTrue(process.isRunning)
             let directory = try ProviderTerminalLaunch.directory(next, home: root)
-            let expected = provider == "gemini" ? directory.deletingLastPathComponent().path : directory.path
-            XCTAssertEqual(ShellLaunchEnvironment.values(home: root)[selector], expected)
+            XCTAssertEqual(ShellLaunchEnvironment.values(home: root)[selector], directory.path)
             try input.fileHandleForWriting.write(contentsOf: Data("continue\n".utf8))
             try input.fileHandleForWriting.close()
             process.waitUntilExit()
@@ -361,7 +360,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
     func testCredentialRedirectsAreRejectedWithoutReplacingThem() throws {
         let root = try root()
         for (provider, credential) in [("claude", ".credentials.json"), ("kimi", "config.toml"),
-                                       ("qwen", "oauth_creds.json"), ("gemini", "oauth_creds.json")] {
+                                       ("qwen", "oauth_creds.json")] {
             let profile = ProviderLaunchProfile(providerID: provider, accountID: UUID().uuidString,
                                                 email: "test@example.test", native: false)
             try ProviderTerminalLaunch.prepare(profile, home: root)
@@ -403,6 +402,8 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             .write(to: owned.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
         try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider claude \"$@\"\n"
             .write(to: owned.appendingPathComponent("claude"), atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider gemini \"$@\"\n"
+            .write(to: owned.appendingPathComponent("gemini"), atomically: true, encoding: .utf8)
         try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider kimi \"$@\"\n"
             .write(to: legacy.appendingPathComponent("kimi"), atomically: true, encoding: .utf8)
         try "#!/bin/sh\nexec other\n".write(to: legacy.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
@@ -433,13 +434,18 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             print -r -- 'CODEX_HOME=/profiles/codex' > '\(env)'
             print -r -- 'CLAUDE_CONFIG_DIR=/profiles/claude' >> '\(env)'
             print -r -- 'PATH=/evil' >> '\(env)'
+            print -r -- 'GEMINI_CLI_HOME=/profiles/retired' >> '\(env)'
+            export GEMINI_CLI_HOME=/profiles/old AI_FLEET_SET_GEMINI_CLI_HOME=/profiles/old
             _ai_fleet_apply
             print -r -- "2:$CODEX_HOME:$CLAUDE_CONFIG_DIR:$PATH"
             print -r -- "3:$(/bin/sh -c 'printf %s "$CODEX_HOME"')"
+            print -r -- "retired:${GEMINI_CLI_HOME-unset}:${AI_FLEET_SET_GEMINI_CLI_HOME-unset}"
+            export GEMINI_CLI_HOME=/mine
             export CLAUDE_CONFIG_DIR=/mine
             : > '\(env)'
             _ai_fleet_apply
             print -r -- "4:${CODEX_HOME-unset}:${CLAUDE_CONFIG_DIR-unset}"
+            print -r -- "manual:$GEMINI_CLI_HOME"
             """
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -452,7 +458,9 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             1:unset:unset
             2:/profiles/codex:/profiles/claude:/usr/bin:/bin
             3:/profiles/codex
+            retired:unset:unset
             4:unset:/mine
+            manual:/mine
 
             """)
         XCTAssertTrue(ShellLaunchEnvironment.isHookLoaded(home: home))

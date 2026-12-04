@@ -16,9 +16,9 @@ Qwen's `settings.json` is not per account. Qwen keeps Sign in and Launch in
 Terminal, and a stored Qwen selection never exports `QWEN_HOME` to the shell.
 
 Launch in Terminal is a separate, one-off action. It starts the native CLI for a signed-in Codex, Claude, Kimi,
-Qwen, Gemini or Antigravity row with a bound login. It uses the General setting
+Qwen or Antigravity row with a bound login. It uses the General setting
 for the terminal and leaves the default account and running sessions in place.
-The launcher rechecks Codex and Claude identity and keeps Kimi, Qwen and Gemini
+The launcher rechecks Codex and Claude identity and keeps Kimi and Qwen
 inside the chosen credential home. Antigravity rechecks the linked login's
 email and opens the corresponding saved or native profile.
 
@@ -75,8 +75,6 @@ The configuration root for an independent account is
 - Kimi uses KIMI_CODE_HOME directly. Config and OAuth storage remain native.
 - Qwen uses QWEN_HOME directly. Explicit QWEN_RUNTIME_DIR stays an intentional
   override; normal profile launches keep their native runtime under that home.
-- Gemini uses GEMINI_CLI_HOME as a parent directory: its actual files are under
-  <parent>/.gemini. The quota reader uses that same actual directory.
 
 If an observed signed-in native email uniquely matches the account, its existing
 home can remain that account's source. Otherwise a separate profile is prepared.
@@ -101,10 +99,7 @@ then reads from the same home. Existing other-region credentials are preserved,
 never relabelled as global credentials. The current default is not
 changed. Cancel sign-in in Accounts or Cancel in the menu stops the native login
 started by Fleet. A failed or cancelled login cannot replace an existing profile
-association. Gemini
-completes interactive native sign-in on the first command after Switch;
-Fleet does not create a terminal for that step. Real browser/SSO completion is
-not established by fixture tests.
+association. Real browser/SSO completion is outside fixture coverage.
 
 Known session/history/skills paths reference existing native data when available.
 Existing independent files are preserved. Authentication files, Claude's mixed
@@ -119,8 +114,9 @@ Claude's quota endpoint uses a five-minute automatic minimum per isolated
 login, or 20 minutes when its account balance is zero. Manual Refresh rechecks
 all saved logins that aren't in a server cooldown. Fleet checks local CLI
 authentication before reusing a cached quota response. Claude's
-native status and Gemini's server identity must match an expected email before
-quota is attributed. Qwen remains local-auth-only with quota unsupported. Kimi's
+native status and Antigravity's server identity must match an expected email before
+quota is attributed. Qwen's auth and supported Token Plan quota are owned by
+[Provider quota](provider-quota.md). Kimi's
 reader retains its documented format/identity limits; isolated launch support
 alone does not establish compatibility with every new credential format.
 Measurements for another identity are suppressed, never reassigned. A global
@@ -140,9 +136,9 @@ Existing shells keep their inherited environment.
 
 ## Verification and sources
 
-ProviderTerminalLaunchTests runs the same Switch contract for all four adapters
+ProviderTerminalLaunchTests exercises the shell Switch contract
 with synthetic accounts and a live task-owned process, verifies unchanged old
-process environment, per-provider persistence, Gemini's parent-home distinction,
+process environment, per-provider persistence,
 explicit overrides, unchanged credentials/settings and identity-safe measurement.
 CodexTerminalLaunchTests covers the Codex adapter. Installed checks verify command
 resolution, native version passthrough and the Switch action. These do not prove
@@ -154,8 +150,3 @@ Primary contracts:
 - [Claude environment variables](https://code.claude.com/docs/en/env-vars)
 - [Kimi environment variables](https://moonshotai.github.io/kimi-code/en/configuration/env-vars.html)
 - [Qwen settings and directories](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/)
-- [Gemini configuration](https://geminicli.com/docs/reference/configuration/)
-
-The installed Claude, Kimi and Gemini entry points were inspected. Gemini's
-getGlobalGeminiDir appends .gemini to its environment-selected parent; treating
-GEMINI_CLI_HOME as the credential directory itself would monitor the wrong login.

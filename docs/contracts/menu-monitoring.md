@@ -23,8 +23,8 @@ blocking, and thresholds use the original measurement.
 ProviderStatus carries an optional typed quotaFailure with conservative typed
 fallbacks from authentication/quota state. Display text never determines the
 failure kind. Account and profile adapters preserve the explicit reason. Native
-Claude login remains independent of unavailable/expired usage credentials;
-Gemini retains server identity verification and API/Vertex exclusions. Kimi
+Claude login remains independent of unavailable or expired usage credentials.
+Antigravity verifies Google identity before attributing quota. Kimi
 subscription percentages and Open Platform currency balances remain distinct.
 
 Unexpected sign-out alerts observe the native credential source and verified

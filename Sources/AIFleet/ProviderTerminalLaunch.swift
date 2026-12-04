@@ -22,7 +22,7 @@ enum ProviderTerminalLaunch {
     }
     /// Marker of the retired 1.7.x command shims, kept to skip and remove them.
     static let marker = "# AI Fleet provider command integration v1"
-    static let shellProviders = ["claude", "kimi", "qwen", "gemini"]
+    static let shellProviders = ["claude", "kimi", "qwen"]
     static let providers = shellProviders + [AntigravityProfile.providerID]
     /// Providers whose rows offer Switch. Qwen keeps its terminal launch and sign-in but has no
     /// Switch: one Qwen login is expected, and an API-key setup in settings.json is not per account.
@@ -43,7 +43,6 @@ enum ProviderTerminalLaunch {
         }
         let result: URL
         if profile.native { result = base.appendingPathComponent(nativeName(profile.providerID)) }
-        else if profile.providerID == "gemini" { result = base.appendingPathComponent(".gemini") }
         else if profile.providerID == AntigravityProfile.providerID { result = base.appendingPathComponent(AntigravityProfile.dataDirectory) }
         else { result = base }
         try CodexTerminalLaunch.checkPath(result)
@@ -51,7 +50,7 @@ enum ProviderTerminalLaunch {
     }
 
     static func nativeName(_ providerID: String) -> String {
-        ["claude": ".claude", "kimi": ".kimi-code", "qwen": ".qwen", "gemini": ".gemini",
+        ["claude": ".claude", "kimi": ".kimi-code", "qwen": ".qwen",
          AntigravityProfile.providerID: ".gemini/\(AntigravityProfile.dataDirectory)"][providerID] ?? ""
     }
 
@@ -99,8 +98,7 @@ enum ProviderTerminalLaunch {
         // Even spelling the default directory explicitly selects a different Claude Keychain item.
         if profile.native && profile.providerID == "claude" { return result }
         let directory = try directory(profile, home: home)
-        // Gemini's selector is a parent home, unlike the direct config homes of other CLIs.
-        result[connection.selector] = profile.providerID == "gemini" ? directory.deletingLastPathComponent().path : directory.path
+        result[connection.selector] = directory.path
         return result
     }
 
@@ -114,7 +112,6 @@ enum ProviderTerminalLaunch {
         case "claude": common = ["projects", "history.jsonl", "skills", "commands", "agents", "CLAUDE.md"]
         case "kimi": common = ["sessions", "skills", "AGENTS.md", "agents", "mcp.json", "tui.toml"]
         case "qwen": common = ["projects", "conversations", "skills", "commands", "QWEN.md"]
-        case "gemini": common = ["tmp", "history", "skills", "commands", "GEMINI.md"]
         default: common = []
         }
         let native = home.appendingPathComponent(nativeName(profile.providerID))
@@ -141,7 +138,6 @@ enum ProviderTerminalLaunch {
         case "claude": names = [".credentials.json", ".claude.json"]
         case "kimi": names = ["credentials", "credentials/kimi-code.json", "config.toml"]
         case "qwen": names = QwenAuthReader.credentialFiles
-        case "gemini": names = ["oauth_creds.json", "google_accounts.json"]
         case AntigravityProfile.providerID: return try AntigravityProfile.validate(directory: root)
         default: throw Failure.invalidProfile
         }
@@ -205,12 +201,6 @@ enum ProviderTerminalLaunch {
             }
         case "qwen":
             guard QwenAuthReader.read(directory: directory) == .signedIn else { throw Failure.invalidProfile }
-        case "gemini":
-            let login = GeminiLoginSnapshot.read(home: directory.deletingLastPathComponent())
-            guard login.supported, login.auth == .signedIn || login.canRefresh,
-                  profile.email.isEmpty || login.email.map(ConnectionIdentity.normalize) == ConnectionIdentity.normalize(profile.email) else {
-                throw Failure.invalidProfile
-            }
         case AntigravityProfile.providerID:
             let login = AntigravityLoginSnapshot.read(directory: profile.native ? nil : directory)
             guard login.auth == .signedIn || login.expired && login.credentialKey != nil,
@@ -307,9 +297,11 @@ final class ProviderLaunchStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.defaults = defaults; self.home = home
-        profiles = defaults.data(forKey: ProviderTerminalLaunch.defaultsKey)
+        let storedProfiles = defaults.data(forKey: ProviderTerminalLaunch.defaultsKey)
             .flatMap { try? JSONDecoder().decode([ProviderLaunchProfile].self, from: $0) } ?? []
-        selected = defaults.dictionary(forKey: "terminal.providerSelections") as? [String: String] ?? [:]
+        profiles = storedProfiles.filter { ProviderTerminalLaunch.providers.contains($0.providerID) }
+        let storedSelections = defaults.dictionary(forKey: "terminal.providerSelections") as? [String: String] ?? [:]
+        selected = storedSelections.filter { ProviderTerminalLaunch.providers.contains($0.key) }
     }
 
     func profile(_ providerID: String, accountID: String) -> ProviderLaunchProfile? {
@@ -322,7 +314,7 @@ final class ProviderLaunchStore: ObservableObject {
             throw ProviderTerminalLaunch.Failure.invalidProfile
         }
         let email = ConnectionIdentity.normalize(account.email)
-        let canUseNative = ["claude", "gemini", AntigravityProfile.providerID].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
+        let canUseNative = ["claude", AntigravityProfile.providerID].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
         if var saved = profile(providerID, accountID: account.id) {
             let savedEmail = ConnectionIdentity.normalize(saved.email)
             guard (!saved.native || canUseNative), savedEmail.isEmpty || savedEmail == email else {
@@ -655,7 +647,7 @@ final class ProviderLaunchStore: ObservableObject {
                             if providerID == "qwen", QwenAuthReader.usesAPIKey(directory: directory) {
                                 return ProviderLogout.qwenAPIKeyMessage
                             }
-                            let names = providerID == "gemini" ? ["oauth_creds.json"] : QwenAuthReader.credentialFiles
+                            let names = QwenAuthReader.credentialFiles
                             for name in names { try CodexTerminalLaunch.checkPath(directory.appendingPathComponent(name)) }
                             for name in names {
                                 let file = directory.appendingPathComponent(name)

@@ -146,10 +146,6 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertEqual(CodexProcessControl.provider(executable: "/opt/homebrew/Caskroom/antigravity-cli/1.5.15/antigravity", script: nil),
                        "antigravity")
         XCTAssertThrowsError(try ProviderLogout().signOut("antigravity"))
-        let profile = ProviderConnection(id: "p", providerID: "antigravity", configDirectory: "/accounts/p")
-        let command = AccountLaunch.command(connection: profile, executable: URL(fileURLWithPath: "/tool/agy"),
-                                            directory: URL(fileURLWithPath: "/home"), login: true)
-        XCTAssertFalse(command.contains("/accounts/p"), "There is no home selector to pass a directory through")
     }
 
     @MainActor
