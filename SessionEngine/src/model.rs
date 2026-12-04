@@ -43,6 +43,7 @@ struct PaneInventory {
     cursor: Option<iterm::PaneCursor>,
     incomplete: bool,
     warning: Option<String>,
+    last_attempt: Option<Instant>,
 }
 
 impl PaneInventory {
@@ -53,6 +54,7 @@ impl PaneInventory {
     }
 
     fn apply(&mut self, page: Result<iterm::PanePage>) {
+        self.last_attempt = Some(Instant::now());
         let page = match page {
             Ok(page) => page,
             Err(error) => {
@@ -77,6 +79,13 @@ impl PaneInventory {
             self.warning = None;
         }
         self.incomplete = false;
+    }
+
+    fn retry_due(&self) -> bool {
+        self.warning.is_some()
+            && self
+                .last_attempt
+                .is_some_and(|at| at.elapsed() >= Duration::from_secs(5))
     }
 }
 
@@ -137,7 +146,13 @@ impl Collector {
         if force || changed {
             self.panes.restart();
         }
-        if force || changed || due || self.rediscover_panes || self.panes.cursor.is_some() {
+        if force
+            || changed
+            || due
+            || self.rediscover_panes
+            || self.panes.cursor.is_some()
+            || self.panes.retry_due()
+        {
             self.rediscover_panes = false;
             let panes: Vec<_> = self.panes.confirmed.values().cloned().collect();
             preview(assemble(
@@ -342,6 +357,9 @@ mod tests {
         assert!(inventory.confirmed.contains_key("uuid"));
         assert!(inventory.confirmed.contains_key("new"));
         assert!(inventory.warning.is_some());
+        assert!(!inventory.retry_due());
+        inventory.last_attempt = Some(Instant::now() - Duration::from_secs(5));
+        assert!(inventory.retry_due());
 
         inventory.apply(Ok(iterm::PanePage {
             panes: vec![new_pane.clone()],

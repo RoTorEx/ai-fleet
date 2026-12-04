@@ -41,26 +41,43 @@ enum ClaudeTokenRefresh {
         var legacyLock: URL { URL(fileURLWithPath: directory.resolvingSymlinksInPath().path + ".lock") }
     }
 
-    private actor Attempts {
-        var last: [String: Date] = [:]
-        var running: [UUID: Task<Outcome, Never>] = [:]
-        var closing = false
+    private final class Attempts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last: [String: Date] = [:]
+        private var running: [String: Task<Outcome, Never>] = [:]
+        private var closing = false
 
-        func begin(_ key: String, now: Date) -> Bool {
-            guard !closing else { return false }
-            if let previous = last[key], now.timeIntervalSince(previous) < ClaudeTokenRefresh.retryInterval { return false }
-            last[key] = now
-            return true
+        func start(_ key: String, now: Date, makeTask: () -> Task<Outcome, Never>) -> Task<Outcome, Never>? {
+            lock.withLock {
+                guard !closing, running[key] == nil else { return nil }
+                if let previous = last[key], now.timeIntervalSince(previous) < ClaudeTokenRefresh.retryInterval { return nil }
+                last[key] = now
+                let task = makeTask()
+                running[key] = task
+                return task
+            }
         }
 
-        func track(_ id: UUID, _ task: Task<Outcome, Never>) { running[id] = task }
-        func finish(_ id: UUID) { running.removeValue(forKey: id) }
-        func all() -> [Task<Outcome, Never>] { Array(running.values) }
-        func close() -> [Task<Outcome, Never>] { closing = true; return Array(running.values) }
+        func finish(_ key: String) {
+            lock.withLock { _ = running.removeValue(forKey: key) }
+        }
+
+        func all() -> [Task<Outcome, Never>] { lock.withLock { Array(running.values) } }
+
+        func close() -> [Task<Outcome, Never>] {
+            lock.withLock {
+                closing = true
+                return Array(running.values)
+            }
+        }
     }
 
     private static let attempts = Attempts()
-    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 30
+        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    }()
 
     /// The token exchange; tests replace it to count requests and script replies.
     typealias Exchange = @Sendable (URLRequest) async -> (Data, HTTPURLResponse)?
@@ -74,23 +91,24 @@ enum ClaudeTokenRefresh {
     static func refresh(_ profile: ClaudeProfile, source: ClaudeQuotaCredential.Resolution.Source?,
                         defaults: UserDefaults = .standard, now: Date = Date()) async -> Outcome {
         guard let store = Store.of(profile, source: source) else { return .failed }
-        guard await attempts.begin(store.directory.path + "\n" + (store.keychainService ?? "file"), now: now) else { return .busy }
-        let id = UUID()
-        let task = Task.detached(priority: .utility) { await perform(store, defaults: defaults, now: now) }
-        await attempts.track(id, task)
+        let key = store.directory.path + "\n" + (store.keychainService ?? "file")
+        let task = attempts.start(key, now: now) {
+            Task.detached(priority: .utility) { await perform(store, defaults: defaults, now: now) }
+        }
+        guard let task else { return .busy }
         let outcome = await task.value
-        await attempts.finish(id)
+        attempts.finish(key)
         return outcome
     }
 
     /// Account sign-in and sign-out wait for any exchange already submitted.
     static func waitForRunning() async {
-        for task in await attempts.all() { _ = await task.value }
+        for task in attempts.all() { _ = await task.value }
     }
 
     /// Quit: no new exchange starts, and a submitted one is saved before the app exits.
     static func closeAndWait() async {
-        for task in await attempts.close() { _ = await task.value }
+        for task in attempts.close() { _ = await task.value }
     }
 
     static func perform(_ store: Store, defaults: UserDefaults, now: Date,

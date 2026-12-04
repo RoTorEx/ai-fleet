@@ -17,7 +17,8 @@ ownership. `originalTitle` retains the safe original terminal title. No display
 cleanup is applied to the source and no account is borrowed from global login.
 
 Exact pane linkage and process identity are checked before metadata collection
-and process identity is checked again after it. Codex metadata requires a unique
+and process identity is checked again after it. A metadata refresh can update
+message and request fields independently of a screen read. Codex metadata requires a unique
 writable primary JSONL transcript beneath the canonical session root; helper logs
 cannot replace it. Large session headers are bounded at 1 MiB, matching the tail
 read bound, so pathological files become unknown rather than unbounded work.
@@ -29,7 +30,7 @@ Codex 0.171 keeps every transcript open in one shared app-server process and
 records no client PID, so the interactive PID holds no transcript. For such a
 session the one exception to "a title establishes nothing" applies: a primary
 transcript that a Codex process holds open for writing is bound to the pane
-whose title carries its conversation name, taken from Codex's own
+whose freshly read title carries its conversation name, taken from Codex's own
 `session_index.jsonl`. The name must match a whole part of the title between
 ` | `, be carried by exactly one live transcript and be shown by exactly one
 Codex pane; the folder part is never a name. A session without a name, with a
@@ -90,7 +91,9 @@ freshness context through `contracts`, alongside the legacy raw sessions. Stoppi
 observation disables live work timing without deleting the retained snapshot.
 
 An optional `activityState` carries the engine label from a fresh activity
-sample before focus acknowledges a completed response. Inventory replies and
+sample before focus acknowledges a completed response. `activityObservedAt`
+retains the last successful screen sample time. A metadata refresh leaves that
+time unchanged. Inventory replies and
 rows outside the latest activity batch omit it. Session alerts consume this
 field and the timestamp of that pane's sample. A sample from one pane cannot
 advance another pane's alert baseline. The displayed row continues using the

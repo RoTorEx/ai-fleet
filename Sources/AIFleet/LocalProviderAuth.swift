@@ -171,7 +171,13 @@ enum LocalCommandReader {
         let errorDrained = DispatchSemaphore(value: 0)
         if let errorOutput {
             DispatchQueue.global(qos: .utility).async {
-                errorDrain.data = errorOutput.fileHandleForReading.readDataToEndOfFile().prefix(65_536)
+                let limit = 65_536
+                let handle = errorOutput.fileHandleForReading
+                var captured = Data()
+                while let chunk = try? handle.read(upToCount: limit), !chunk.isEmpty {
+                    if captured.count < limit { captured.append(chunk.prefix(limit - captured.count)) }
+                }
+                errorDrain.data = captured
                 errorDrained.signal()
             }
         } else {

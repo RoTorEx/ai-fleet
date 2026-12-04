@@ -7,11 +7,17 @@ final class QuotaRecoveryRegressionTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let command = root.appendingPathComponent("auth")
-        try "#!/bin/sh\n/usr/bin/head -c 1048576 /dev/zero\n".write(to: command, atomically: true, encoding: .utf8)
+        let script = """
+        #!/bin/sh
+        /usr/bin/head -c 1048576 /dev/zero
+        /usr/bin/head -c 1048576 /dev/zero >&2
+        """
+        try script.write(to: command, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
-        let result = try XCTUnwrap(LocalCommandReader.read(executableURL: command, arguments: [], timeout: 3))
+        let result = try XCTUnwrap(LocalCommandReader.readWithError(executableURL: command, arguments: [], timeout: 3))
         XCTAssertEqual(result.exitCode, 0)
         XCTAssertEqual(result.data.count, 1048576)
+        XCTAssertEqual(result.error.count, 65_536)
     }
 
     func testClaudeMissingReportedDirectoryUsesExactRequestedProfile() throws {

@@ -203,7 +203,6 @@ struct AgentReply: Decodable {
     let error: String?
     var warning: String? = nil
     var linking: Bool? = nil
-    var continueRefresh: Bool? = nil
     /// The jumped-to iTerm2 window number (its CGWindowID), sent with a successful jump.
     var windowID: UInt32? = nil
 }
@@ -254,6 +253,10 @@ final class AgentTransport {
         stopped = true
         // EOF lets the engine drop/reap its helpers, including in-flight work.
         try? input.fileHandleForWriting.close()
+        let worker = process
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 4) {
+            if worker.isRunning { worker.terminate() }
+        }
     }
 
     deinit { stop() }
@@ -279,14 +282,14 @@ final class AgentSessionsService: ObservableObject {
     /// Session IDs whose alert is over, so its delivered macOS notification can be withdrawn.
     var onAlertsRetired: (([String]) -> Void)?
     private var transport: AgentTransport?
+    private var transportDraining = false
     private var timer: Timer?
-    private var continuation: Task<Void, Never>?
     private var pollingInterval: TimeInterval = 2
     private var generation = UUID()
     private var nextID = 0
     private var pendingRefresh: Int?
     private var pendingJump: Int?
-    private var refreshStarted: Date?
+    private var refreshStarted: ContinuousClock.Instant?
     private var jumpStarted: Date?
     private(set) var isVisible = false
     private let executableURL: URL?
@@ -366,16 +369,19 @@ final class AgentSessionsService: ObservableObject {
     private func stopObservation() {
         timer?.invalidate()
         timer = nil
-        continuation?.cancel()
-        continuation = nil
-        generation = UUID()
-        transport?.stop()
-        transport = nil
-        pendingRefresh = nil
+        drainTransport()
         pendingJump = nil
         isLoading = false
         isLinking = false
         jumpingID = nil
+    }
+
+    private func drainTransport() {
+        guard let transport, !transportDraining else { return }
+        transportDraining = true
+        pendingRefresh = nil
+        refreshStarted = nil
+        transport.stop()
     }
 
     private func connect() throws {
@@ -387,16 +393,23 @@ final class AgentSessionsService: ObservableObject {
         let token = generation
         transport = try AgentTransport(executable: executable, receive: { [weak self] data in
             Task { @MainActor in
-                guard let self, self.generation == token else { return }
+                guard let self, self.generation == token, !self.transportDraining else { return }
                 self.receive(data)
             }
         }, exited: { [weak self] in
             Task { @MainActor in
-                guard let self, self.generation == token, self.isObserving else { return }
+                guard let self, self.generation == token else { return }
+                let expectedExit = self.transportDraining
                 self.transport = nil
+                self.transportDraining = false
                 self.pendingRefresh = nil
                 self.isLoading = false
                 self.isLinking = false
+                guard self.isObserving else { return }
+                if expectedExit {
+                    self.refresh(force: true)
+                    return
+                }
                 self.error = "Session engine stopped. Refresh to reconnect."
                 self.resetNotificationTracking()
                 if self.pendingJump != nil || self.notificationJump != nil {
@@ -407,30 +420,33 @@ final class AgentSessionsService: ObservableObject {
     }
 
     func refresh(force: Bool = false) {
-        guard isObserving else { return }
+        guard isObserving, !transportDraining else { return }
         if let started = jumpStarted, pendingJump != nil, Date().timeIntervalSince(started) > 8 {
             finishJump(error: "Terminal did not confirm the jump. Retry.")
             guard isObserving else { return }
         }
         if pendingRefresh != nil {
-            if let started = refreshStarted, Date().timeIntervalSince(started) > 15 {
+            if let started = refreshStarted, started.duration(to: .now) > .seconds(15) {
                 error = "Session scan is taking longer than expected. Last results are stale."
-                if notificationJump != nil, pendingJump == nil { finishJump(error: error) }
+                isLoading = false
+                isLinking = false
+                drainTransport()
+                resetNotificationTracking()
+                if notificationJump != nil || pendingJump != nil { finishJump(error: error) }
             }
             return
         }
-        continuation?.cancel()
-        continuation = nil
         do {
             try connect()
             nextID += 1
             pendingRefresh = nextID
-            refreshStarted = Date()
+            refreshStarted = .now
             isLoading = sessions.isEmpty
             try transport?.send(["requestId": nextID, "command": "refresh", "force": force, "progressive": true])
         } catch {
             self.error = error.localizedDescription
             resetNotificationTracking()
+            drainTransport()
             pendingRefresh = nil
             isLoading = false
             isLinking = false
@@ -439,7 +455,7 @@ final class AgentSessionsService: ObservableObject {
     }
 
     func jump(to session: AgentSession) {
-        guard session.location != nil, pendingJump == nil, notificationJump == nil, isVisible else { return }
+        guard session.location != nil, pendingJump == nil, notificationJump == nil, isVisible, !transportDraining else { return }
         sendJump(to: session.id)
     }
 
@@ -447,7 +463,7 @@ final class AgentSessionsService: ObservableObject {
         guard pendingJump == nil, notificationJump == nil else { return }
         notificationJump = (sessionID, completion)
         jumpError = nil
-        if transport != nil, !isStale, sessions.contains(where: { $0.id == sessionID && $0.location != nil }) {
+        if transport != nil, !transportDraining, !isStale, sessions.contains(where: { $0.id == sessionID && $0.location != nil }) {
             sendJump(to: sessionID, background: true)
         } else {
             startObservation()
@@ -498,14 +514,15 @@ final class AgentSessionsService: ObservableObject {
         }
         if reply.kind == "inventory", reply.requestID == pendingRefresh, let sessions = reply.sessions {
             isLoading = false
-            refreshStarted = Date()
             updateInventory(sessions, from: reply)
             return
         }
         if reply.kind == "snapshot", reply.requestID == pendingRefresh {
             pendingRefresh = nil
             isLoading = false
-            let late = refreshStarted.map { Date().timeIntervalSince($0) > 15 } ?? false
+            let late = refreshStarted.map { $0.duration(to: .now) > .seconds(15) } ?? false
+            refreshStarted = nil
+            timer?.fireDate = Date().addingTimeInterval(pollingInterval)
             if late { resetNotificationTracking() }
             error = reply.error
             if let sessions = reply.sessions, reply.error == nil {
@@ -538,12 +555,6 @@ final class AgentSessionsService: ObservableObject {
                     sendJump(to: target, background: true)
                 } else if reply.linking != true || reply.sessions?.contains(where: { $0.id == target }) != true {
                     finishJump(error: "This session has ended or its iTerm2 pane could not be found.")
-                }
-            }
-            if isObserving, reply.continueRefresh == true {
-                continuation = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                    self?.refresh()
                 }
             }
         } else if reply.kind == "jump", reply.requestID == pendingJump {

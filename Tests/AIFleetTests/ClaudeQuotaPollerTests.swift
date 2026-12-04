@@ -202,6 +202,29 @@ final class ClaudeQuotaPollerTests: XCTestCase {
         XCTAssertNil(recovered.quotaNotice)
     }
 
+    func testKimiMenuRefreshesFollowTheCurrentIntervalAndManualRefreshStillRuns() async {
+        let poller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.kimi)
+        let counts = RequestCount()
+        let start = Date(timeIntervalSince1970: 1000)
+        let fetch: @Sendable () async -> QuotaFetchResult = {
+            await counts.increment()
+            return QuotaFetchResult(status: LocalProviderAuth.signedOut.status(for: ProviderCatalog.kimi))
+        }
+        _ = await poller.status(key: "key", now: start, automaticInterval: 60, fetch: fetch)
+        let early = start.addingTimeInterval(30)
+        _ = await poller.status(key: "key", now: early, automaticInterval: 60, fetch: fetch)
+        let longer = start.addingTimeInterval(90)
+        _ = await poller.status(key: "key", now: longer, automaticInterval: 120, fetch: fetch)
+        let beforeDue = await counts.value
+        XCTAssertEqual(beforeDue, 1)
+        _ = await poller.status(key: "key", now: longer, automaticInterval: 60, fetch: fetch)
+        let manual = UUID()
+        _ = await poller.status(key: "key", now: longer, manualRequestID: manual, automaticInterval: 60, fetch: fetch)
+        _ = await poller.status(key: "key", now: longer, manualRequestID: manual, automaticInterval: 60, fetch: fetch)
+        let afterManual = await counts.value
+        XCTAssertEqual(afterManual, 3)
+    }
+
     func testRateLimitSlowsAutomaticChecksForTwoHoursButNotManualRefresh() async throws {
         let suite = TestDefaults.suite("claude-poller-tests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

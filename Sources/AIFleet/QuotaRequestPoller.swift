@@ -41,6 +41,7 @@ actor QuotaRequestPoller {
         let retryAt: Date?
         let rateLimitFailures: Int
         var cautionUntil: Date? = nil
+        var attemptedAt: Date? = nil
     }
     private var entries: [String: Entry]
     private var inFlight: [String: Task<ProviderStatus, Never>] = [:]
@@ -68,7 +69,7 @@ actor QuotaRequestPoller {
         }
     }
 
-    func status(key: String, now: Date = Date(), manualRequestID: UUID? = nil,
+    func status(key: String, now: Date = Date(), manualRequestID: UUID? = nil, automaticInterval: TimeInterval? = nil,
                 fetch: @escaping @Sendable () async -> QuotaFetchResult) async -> ProviderStatus {
         if let existing = inFlight[key] {
             if let manualRequestID { lastManualRequest[key] = manualRequestID }
@@ -78,8 +79,14 @@ actor QuotaRequestPoller {
             if entry.retryAt.map({ now < $0 }) == true { return entry.status }
             if let manualRequestID {
                 if lastManualRequest[key] == manualRequestID { return entry.status }
-            } else if now < entry.automaticAt {
-                return entry.status
+            } else {
+                var due = entry.automaticAt
+                if let automaticInterval, let started = entry.attemptedAt, entry.retryAt == nil {
+                    let interval = entry.lastGood?.isAccountQuotaExhausted == true
+                        ? Self.exhaustedInterval : automaticInterval
+                    due = Self.automaticDate(from: started, interval: interval, cautionUntil: entry.cautionUntil)
+                }
+                if now < due { return entry.status }
             }
         }
         // An update from an older build can have an active server cooldown.
@@ -95,7 +102,7 @@ actor QuotaRequestPoller {
         // The shared request survives a cancelled menu refresh; subsequent opens join it.
         let request = Task { () -> ProviderStatus in
             let result = await fetch()
-            return self.record(result, key: key, startedAt: now)
+            return self.record(result, key: key, startedAt: now, automaticInterval: automaticInterval ?? reuseInterval)
         }
         inFlight[key] = request
         let result = await request.value
@@ -103,7 +110,8 @@ actor QuotaRequestPoller {
         return result
     }
 
-    private func record(_ result: QuotaFetchResult, key: String, startedAt: Date) -> ProviderStatus {
+    private func record(_ result: QuotaFetchResult, key: String, startedAt: Date,
+                        automaticInterval: TimeInterval) -> ProviderStatus {
         let prefix = "\(provider.id).quota.retry.\(key)"
         let previous = entries[key]
         let good: ProviderStatus?
@@ -113,7 +121,7 @@ actor QuotaRequestPoller {
         else { good = previous?.lastGood }
         let caution = result.rateLimited ? startedAt.addingTimeInterval(Self.cautionPeriod)
             : previous?.cautionUntil.flatMap { $0 > startedAt ? $0 : nil }
-        let interval = good?.isAccountQuotaExhausted == true ? Self.exhaustedInterval : reuseInterval
+        let interval = good?.isAccountQuotaExhausted == true ? Self.exhaustedInterval : automaticInterval
         // The 429 itself retries on its backoff deadline. Slower polling starts with the next success.
         var automaticAt = Self.automaticDate(from: startedAt, interval: interval, cautionUntil: result.rateLimited ? nil : caution)
         if provider.id == ProviderCatalog.codex.id, caution == nil,
@@ -130,7 +138,7 @@ actor QuotaRequestPoller {
                           cautionUntil: caution)
         } else {
             entry = Entry(status: result.status, lastGood: good, automaticAt: automaticAt, retryAt: nil, rateLimitFailures: 0,
-                          cautionUntil: caution)
+                          cautionUntil: caution, attemptedAt: startedAt)
         }
         entries[key] = entry
         persist(at: startedAt)

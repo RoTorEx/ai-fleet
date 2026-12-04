@@ -39,6 +39,7 @@ final class CodexMonitoringStore: ObservableObject {
     private var standard: URL { home.appendingPathComponent(".codex") }
     private var operation: CodexAuthenticationOperation?
     private var timer: Timer?
+    private var automaticQuotaEnabled = true
     private var quotaInterval = CodexMonitoringStore.minimumQuotaInterval
     private var refreshTask: Task<Void, Never>?
     private var lastRefresh: Date?
@@ -388,7 +389,13 @@ final class CodexMonitoringStore: ObservableObject {
         save()
     }
 
-    func start(pollEvery interval: TimeInterval) {
+    func setQuotaPolling(enabled: Bool, every interval: TimeInterval) {
+        automaticQuotaEnabled = enabled
+        if !enabled {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         guard timer == nil else { return }
         quotaInterval = max(interval, Self.minimumQuotaInterval)
         refresh()
@@ -534,6 +541,7 @@ final class CodexMonitoringStore: ObservableObject {
     }
 
     func refresh(force: Bool = false, manualRequestID: UUID? = nil) {
+        guard force || automaticQuotaEnabled else { return }
         guard !SwitchCoordinator.shared.active.contains("codex") else { return }
         if refreshing {
             if let manualRequestID, !isManualRefresh { pendingManualRequestID = manualRequestID }

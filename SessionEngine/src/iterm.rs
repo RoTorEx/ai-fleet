@@ -1,6 +1,22 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::ffi::CStr;
+use std::{collections::HashMap, ffi::CStr};
+
+#[cfg(target_os = "macos")]
+#[path = "iterm_api.rs"]
+pub mod screen;
+
+#[cfg(not(target_os = "macos"))]
+pub mod screen {
+    #[derive(Default)]
+    pub struct Reader;
+
+    impl Reader {
+        pub fn sample(&mut self, _: &[&super::Pane]) -> super::ScreenBatch {
+            super::ScreenBatch::default()
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
@@ -18,17 +34,12 @@ pub struct Pane {
     pub name: String,
 }
 
-#[derive(Deserialize)]
-pub struct Observed {
-    pub texts: Vec<Option<String>>,
-    /// Pane titles read in the same pass as `texts`.
-    #[serde(default)]
-    pub titles: Vec<Option<String>>,
-    pub focused: Option<String>,
-    #[serde(default)]
-    pub stalled: bool,
-    #[serde(default)]
+#[derive(Default)]
+pub struct ScreenBatch {
+    pub texts: HashMap<String, String>,
+    pub titles: HashMap<String, String>,
     pub missing: bool,
+    pub warning: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -93,17 +104,29 @@ pub fn panes(devices: &[u32], cursor: Option<PaneCursor>) -> Result<PanePage> {
     call(c"list", &Input { devices, cursor })
 }
 
-pub fn observe(panes: &[Pane]) -> Result<Observed> {
-    if panes.is_empty() {
-        return Ok(Observed {
-            texts: vec![],
-            titles: vec![],
-            focused: None,
-            stalled: false,
-            missing: false,
-        });
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+pub struct ApiEndpoint {
+    pub pid: i32,
+    pub socket: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+pub fn api_endpoint() -> Result<ApiEndpoint> {
+    call(c"api_endpoint", &())
+}
+
+#[cfg(target_os = "macos")]
+pub fn api_cookie(pid: i32) -> Result<String> {
+    call(c"api_cookie", &pid)
+}
+
+pub fn focused() -> Option<String> {
+    #[derive(Deserialize)]
+    struct Focus {
+        id: Option<String>,
     }
-    call(c"observe", &panes)
+    call::<Focus>(c"focus", &()).ok()?.id
 }
 
 /// Selects the pane and returns its window number (the macOS CGWindowID). With `background`

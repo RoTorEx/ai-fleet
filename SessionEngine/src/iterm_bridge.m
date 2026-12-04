@@ -9,7 +9,6 @@
 - (NSString *)id;
 - (NSString *)name;
 - (NSString *)tty;
-- (NSString *)contents;
 - (NSString *)variableNamed:(NSString *)name;
 - (void)select;
 @end
@@ -32,7 +31,6 @@
 @protocol FleetITermApplication
 - (SBElementArray *)windows;
 - (id<FleetITermWindow>)currentWindow;
-- (BOOL)frontmost;
 @end
 
 static NSString *const FleetEventError = @"FleetAppleEvent";
@@ -214,59 +212,6 @@ static NSDictionary *listPanes(id<FleetITermApplication> app, NSDictionary *inpu
     return @{@"panes": rows, @"incomplete": @(incomplete)};
 }
 
-static NSString *screenTail(NSString *text) {
-    NSUInteger end = text.length;
-    NSUInteger minimum = end > 8192 ? end - 8192 : 0;
-    if (minimum > 0 && CFStringIsSurrogateLowCharacter([text characterAtIndex:minimum])) minimum++;
-    NSUInteger start = minimum;
-    NSUInteger lines = 0;
-    for (NSUInteger index = end; index > minimum; index--) {
-        if ([text characterAtIndex:index - 1] == '\n' && ++lines == 24) {
-            start = index;
-            break;
-        }
-    }
-    return [text substringFromIndex:start];
-}
-
-static NSDictionary *observe(id<FleetITermApplication> app, NSArray *panes, NSTimeInterval deadline) {
-    NSMutableArray *titles = [NSMutableArray arrayWithCapacity:panes.count];
-    NSMutableArray *texts = [NSMutableArray arrayWithCapacity:panes.count];
-    BOOL stalled = NO;
-    BOOL missing = NO;
-    for (NSDictionary *pane in panes) {
-        if (now() >= deadline) break;
-        id title = NSNull.null;
-        id text = NSNull.null;
-        @try {
-            // Discovery refreshes positions periodically. Skip moved panes in this
-            // sample instead of searching every window for each one that moved.
-            id<FleetITermWindow> window = [[app windows] objectWithID:pane[@"window_id"]];
-            id<FleetITermSession> session = targetInWindow(window, [pane[@"tab_index"] unsignedIntegerValue], pane)[@"session"];
-            if (session) {
-                title = textValue([session name]) ?: NSNull.null;
-                text = screenTail(textValue([session contents])) ?: NSNull.null;
-            } else {
-                missing = YES;
-            }
-        } @catch (NSException *exception) {
-            if (!missingObject(exception) && !timedOut(exception)) @throw;
-            missing |= missingObject(exception);
-            stalled |= timedOut(exception);
-        }
-        [titles addObject:title];
-        [texts addObject:text];
-    }
-    NSString *focused = nil;
-    @try {
-        if (now() < deadline && [app frontmost]) focused = textValue([[[app currentWindow] currentSession] id]);
-    } @catch (NSException *exception) {
-        if (!missingObject(exception) && !timedOut(exception)) @throw;
-    }
-    return @{@"texts": texts, @"titles": titles, @"focused": focused ?: NSNull.null,
-        @"stalled": @(stalled), @"missing": @(missing)};
-}
-
 // Returns the selected window's number (its CGWindowID), or 0 when the pane was not confirmed.
 // For a notification click (`background`) the pane counts as selected once it is current in its
 // own window: a window on another Space, or behind another iTerm window, stays behind until the
@@ -292,13 +237,43 @@ static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *p
     return 0;
 }
 
+static NSDictionary *apiCookie(pid_t pid) {
+    // The local API accepts this single-use cookie from an Apple Events client.
+    // Keep it inside the engine, after Rust has verified the socket's peer.
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+        appleEventWithEventClass:'Itrm' eventID:'rqck'
+        targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:pid]
+        returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:@"AI Fleet"] forKeyword:'Rcsn'];
+    NSAppleEventDescriptor *reply = [event
+        sendEventWithOptions:NSAppleEventSendWaitForReply | NSAppleEventSendNeverInteract
+        timeout:1 error:NULL];
+    NSString *cookie = [[reply paramDescriptorForKeyword:keyDirectObject] stringValue];
+    if ([reply paramDescriptorForKeyword:keyErrorNumber].int32Value != 0 || !cookie.length) {
+        return @{@"error": @"iTerm2 did not authorize the local API"};
+    }
+    return @{@"value": cookie};
+}
+
 static NSDictionary *request(const char *operation, id input) {
     NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.googlecode.iterm2"];
     if (running.count != 1) return @{@"error": @"No unique running iTerm2 application"};
 
+    NSRunningApplication *terminal = running.firstObject;
+    pid_t pid = terminal.processIdentifier;
+    if (strcmp(operation, "api_endpoint") == 0) {
+        NSString *socket = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/iTerm2/private/socket"];
+        return @{@"value": @{@"pid": @(pid), @"socket": socket}};
+    }
+    if (strcmp(operation, "api_cookie") == 0) {
+        return [input isKindOfClass:NSNumber.class] && [input intValue] == pid
+            ? apiCookie(pid) : @{@"error": @"iTerm2 changed before authorization"};
+    }
+    if (strcmp(operation, "focus") == 0 && !terminal.active) return @{@"value": @{}};
+
     // Each Rust worker uses its own PID-addressed bridge. A request cannot
     // automatically start iTerm or share a delegate with the other worker.
-    SBApplication<FleetITermApplication> *app = (id)[[SBApplication alloc] initWithProcessIdentifier:running.firstObject.processIdentifier];
+    SBApplication<FleetITermApplication> *app = (id)[[SBApplication alloc] initWithProcessIdentifier:pid];
     if (!app) return @{@"error": @"iTerm2 Apple Events are unavailable"};
     __attribute__((objc_precise_lifetime)) FleetITermErrors *errors = [FleetITermErrors new];
     app.delegate = errors;
@@ -306,7 +281,10 @@ static NSDictionary *request(const char *operation, id input) {
     NSTimeInterval deadline = now() + 5;
 
     if (strcmp(operation, "list") == 0) return @{@"value": listPanes(app, input, deadline)};
-    if (strcmp(operation, "observe") == 0) return @{@"value": observe(app, input, deadline)};
+    if (strcmp(operation, "focus") == 0) {
+        NSString *focused = textValue([[[app currentWindow] currentSession] id]);
+        return @{@"value": @{@"id": focused ?: NSNull.null}};
+    }
     if (strcmp(operation, "jump") == 0) {
         NSInteger window = jump(app, input, deadline);
         return window > 0 ? @{@"value": @(window)} : @{@"error": @"Selected pane could not be confirmed"};

@@ -41,9 +41,10 @@ uses only the shared home, avoiding parallel refresh consumers. See
 
 ## Local session overview
 
-Agents additionally reads bounded visible iTerm2 screens and process-bound local
-provider metadata through its bundled session engine. Request/answer text
-stays in memory; it is not persisted, uploaded or logged. Jump only selects a
+Agents reads a bounded tail of the iTerm2 screen and process-bound local
+provider metadata through its bundled session engine. The screen API uses a local
+Unix socket and a single-use authorization kept in the engine's memory.
+Request/answer text stays in memory. Jump only selects a
 freshly validated existing pane. It never types into terminals. See
 [business/agents.md](business/agents.md) for data and lifecycle boundaries.
 
