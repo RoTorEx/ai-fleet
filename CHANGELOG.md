@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.10] - 2026-12-04
+
 - Read the last 24 lines of each supported pane through iTerm2's local API. Enable the Python API in iTerm2 to read activity.
 - Reduce background polling work and reuse unchanged transcript metadata. Resolve Codex and Antigravity transcript ownership through macOS file descriptors.
 - Prevent duplicate engine starts during menu reopening, pace quota checks, and refresh the process list periodically while its tab is active.
