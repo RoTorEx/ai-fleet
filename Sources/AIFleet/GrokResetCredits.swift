@@ -45,7 +45,7 @@ enum GrokResetCredits {
         request.setValue("application/grpc-web+proto", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "x-grpc-web")
         let status = LocalProviderAuth.signedIn.status(for: ProviderCatalog.grok)
-        guard let (data, response) = try? await session.data(for: request, delegate: QuotaRedirectGuard()),
+        guard let (data, response) = try? await session.quotaData(for: request, delegate: QuotaRedirectGuard()),
               let http = response as? HTTPURLResponse else { return QuotaFetchResult(status: status) }
         if http.statusCode == 429 || http.value(forHTTPHeaderField: "grpc-status") == "8" {
             return QuotaFetchResult(status: status, rateLimited: true,

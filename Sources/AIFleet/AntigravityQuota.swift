@@ -18,7 +18,8 @@ struct AntigravityLoginSnapshot: Equatable {
                 let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
                 guard attributes[.type] as? FileAttributeType == .typeRegular,
                       let size = attributes[.size] as? NSNumber, size.intValue <= 1_048_576 else { return Self(auth: .unknown) }
-                return decode(try Data(contentsOf: file), now: now)
+                guard let data = ProviderFile.read(file) else { return Self(auth: .unknown) }
+                return decode(data, now: now)
             }
             catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
                 return Self(auth: .signedOut)
@@ -69,8 +70,7 @@ struct AntigravityLoginSnapshot: Equatable {
 }
 
 enum AntigravityQuota {
-    private static let liveSession = URLSession(configuration: .ephemeral, delegate: AntigravityRedirectGuard(),
-                                               delegateQueue: nil)
+    private static let liveSession = URLSession.quotaSession(delegate: AntigravityRedirectGuard())
     /// The host Antigravity CLI 1.5.15 itself calls.
     static let endpoint = "https://daily-cloudcode-pa.googleapis.com/v1internal:"
     private struct RequestFailure: Error {
@@ -217,7 +217,7 @@ enum AntigravityQuota {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.quotaData(for: request)
         guard let response = response as? HTTPURLResponse else { throw RequestFailure(code: 0, retryAt: nil) }
         guard response.statusCode == 200 else {
             throw RequestFailure(code: response.statusCode,

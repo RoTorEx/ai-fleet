@@ -6,7 +6,7 @@ enum GLMCodingPlan {
     static let providerID = "glm"
     static let endpoint = URL(string: "https://api.z.ai/api/monitor/usage/quota/limit")!
     static let resetEndpoint = URL(string: "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL")!
-    private static let liveSession = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private static let liveSession = URLSession.quotaSession(delegate: NoRedirects())
     private static let resetPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.glm)
 
     enum KeychainFailure: LocalizedError {
@@ -91,7 +91,7 @@ enum GLMCodingPlan {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.quotaData(for: request)
         } catch {
             return .init(status: unavailable("Quota network error", reason: .network))
         }
@@ -171,7 +171,7 @@ enum GLMCodingPlan {
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let unknown = unavailable("Reset cards unavailable", auth: .signedIn)
-        guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else {
+        guard let (data, response) = try? await session.quotaData(for: request), let http = response as? HTTPURLResponse else {
             return QuotaFetchResult(status: unknown)
         }
         if http.statusCode == 429 {

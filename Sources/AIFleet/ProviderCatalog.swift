@@ -14,7 +14,7 @@ struct KimiCodeEnvironment: Equatable {
     var tokenURL = URL(string: "https://auth.kimi.com/api/oauth/token")!
 
     init(root: URL) {
-        guard let config = try? String(contentsOf: root.appendingPathComponent("config.toml"), encoding: .utf8) else { return }
+        guard let config = ProviderFile.text(root.appendingPathComponent("config.toml")) else { return }
         var section = ""
         for raw in config.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -39,7 +39,8 @@ struct KimiCodeEnvironment: Equatable {
 
     // Bearer tokens only ever go to Kimi's own hosts, whatever the config says.
     private static func trusted(_ value: String, hosts: Set<String>) -> URL? {
-        guard let url = URL(string: value), url.scheme == "https", let host = url.host, hosts.contains(host) else { return nil }
+        guard let url = URL(string: value), url.scheme == "https", let host = url.host, hosts.contains(host),
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
         return url
     }
 }

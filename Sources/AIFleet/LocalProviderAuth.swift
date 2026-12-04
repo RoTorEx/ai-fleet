@@ -1,6 +1,31 @@
 import Foundation
 import Darwin
 
+enum ProviderFile {
+    static func read(_ url: URL, limit: Int = 1_048_576) -> Data? {
+        guard url.isFileURL, limit >= 0 else { return nil }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size >= 0, info.st_size <= limit else { return nil }
+        var result = Data()
+        do {
+            while let chunk = try file.read(upToCount: min(65_535, limit - result.count) + 1), !chunk.isEmpty {
+                guard chunk.count <= limit - result.count else { return nil }
+                result.append(chunk)
+            }
+            return result
+        } catch { return nil }
+    }
+
+    static func text(_ url: URL, limit: Int = 1_048_576) -> String? {
+        read(url, limit: limit).flatMap { String(data: $0, encoding: .utf8) }
+    }
+}
+
 enum LocalProviderAuth: Equatable {
     case signedIn
     case signedOut
@@ -116,6 +141,9 @@ final class LocalCommandCancellation: @unchecked Sendable {
 }
 
 enum LocalCommandReader {
+    private static let maximumOutput = 2 * 1_048_576
+    private static let maximumError = 65_536
+
     static func read(executableURL: URL, arguments: [String], timeout: TimeInterval = 10,
                      environment: [String: String]? = nil, cancellation: LocalCommandCancellation? = nil)
         -> (data: Data, exitCode: Int32)? {
@@ -159,43 +187,39 @@ enum LocalCommandReader {
         } catch {
             return nil
         }
-        defer { cancellation?.finished() }
         // Drain while the child runs: a full pipe must not prevent process exit.
-        let drain = CommandOutputDrain()
-        let drained = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            drain.data = output.fileHandleForReading.readDataToEndOfFile()
-            drained.signal()
+        let drain = CommandOutputDrain(output.fileHandleForReading, limit: maximumOutput, overflow: wake)
+        let errorDrain = errorOutput.flatMap { CommandOutputDrain($0.fileHandleForReading, limit: maximumError) }
+        defer {
+            drain?.stop()
+            errorDrain?.stop()
+            cancellation?.finished()
         }
-        let errorDrain = CommandOutputDrain()
-        let errorDrained = DispatchSemaphore(value: 0)
-        if let errorOutput {
-            DispatchQueue.global(qos: .utility).async {
-                let limit = 65_536
-                let handle = errorOutput.fileHandleForReading
-                var captured = Data()
-                while let chunk = try? handle.read(upToCount: limit), !chunk.isEmpty {
-                    if captured.count < limit { captured.append(chunk.prefix(limit - captured.count)) }
-                }
-                errorDrain.data = captured
-                errorDrained.signal()
-            }
-        } else {
-            errorDrained.signal()
-        }
-        let completed = wake.wait(timeout: .now() + timeout) == .success
-        let cancelled = cancellation?.isCancelled == true
-        guard completed, !cancelled else {
-            if !cancelled, process.isRunning { kill(process.processIdentifier, SIGTERM) }
-            if exited.wait(timeout: .now() + 0.2) != .success, process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
+        guard let drain, errorOutput == nil || errorDrain != nil else {
+            reap(process, exited: exited)
             return nil
         }
-        guard drained.wait(timeout: .now() + 1) == .success, errorDrained.wait(timeout: .now() + 1) == .success,
-              cancellation?.isCancelled != true else { return nil }
-        return (drain.data, errorDrain.data, process.terminationStatus)
+        let completed = wake.wait(timeout: .now() + timeout) == .success
+        guard completed, exited.wait(timeout: .now()) == .success, cancellation?.isCancelled != true else {
+            reap(process, exited: exited)
+            return nil
+        }
+        let deadline = DispatchTime.now() + 1
+        guard let data = drain.result(by: deadline), cancellation?.isCancelled != true else { return nil }
+        if let errorDrain {
+            guard let error = errorDrain.result(by: deadline) else { return nil }
+            return (data, error, process.terminationStatus)
+        }
+        return (data, Data(), process.terminationStatus)
+    }
+
+    private static func reap(_ process: Process, exited: DispatchSemaphore) {
+        guard process.isRunning else { return }
+        process.terminate()
+        if exited.wait(timeout: .now() + 0.2) == .timedOut, process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 0.2)
+        }
     }
 }
 
@@ -207,7 +231,7 @@ enum GrokAuthReader {
 
     static func snapshot(_ url: URL) -> (auth: LocalProviderAuth, entries: [String: Any]) {
         guard FileManager.default.fileExists(atPath: url.path) else { return (.signedOut, [:]) }
-        guard let data = try? Data(contentsOf: url),
+        guard let data = ProviderFile.read(url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (.unknown, [:]) }
         return (object.isEmpty ? .signedOut : .signedIn, object)
     }
@@ -228,7 +252,7 @@ enum QwenAuthReader {
     static func read(urls: [URL], now: Date = Date()) -> LocalProviderAuth {
         var result = LocalProviderAuth.signedOut
         for url in urls where FileManager.default.fileExists(atPath: url.path) {
-            guard let data = try? Data(contentsOf: url) else {
+            guard let data = ProviderFile.read(url) else {
                 result = .unknown
                 continue
             }
@@ -245,8 +269,8 @@ enum QwenAuthReader {
     /// type (for example an Alibaba Model Studio key under "openai") needs no qwen.ai login, so its
     /// key decides the state; the OAuth files are consulted only for qwen.ai sign-in.
     static func read(directory: URL, now: Date = Date()) -> LocalProviderAuth {
-        if let settings = try? Data(contentsOf: directory.appendingPathComponent("settings.json")) {
-            let dotenv = (try? String(contentsOf: directory.appendingPathComponent(".env"), encoding: .utf8)) ?? ""
+        if let settings = ProviderFile.read(directory.appendingPathComponent("settings.json")) {
+            let dotenv = ProviderFile.text(directory.appendingPathComponent(".env")) ?? ""
             if let auth = decodeSettings(settings, dotenv: dotenv) { return auth }
         }
         return read(urls: credentialFiles.map { directory.appendingPathComponent($0) }, now: now)
@@ -255,7 +279,7 @@ enum QwenAuthReader {
     /// True when Qwen Code's settings in `directory` select an API-key provider. Its key lives
     /// in those settings, which only Qwen's own `/auth` should change.
     static func usesAPIKey(directory: URL) -> Bool {
-        guard let settings = try? Data(contentsOf: directory.appendingPathComponent("settings.json")) else { return false }
+        guard let settings = ProviderFile.read(directory.appendingPathComponent("settings.json")) else { return false }
         return decodeSettings(settings) != nil
     }
 
@@ -333,6 +357,62 @@ enum QwenAuthReader {
 }
 
 // The semaphore provides exclusive handoff from the output reader to its caller.
+/// Event-driven reads keep a descendant holding the pipe open from stranding a blocked reader.
 private final class CommandOutputDrain: @unchecked Sendable {
-    var data = Data()
+    private let source: DispatchSourceRead
+    private let finished = DispatchSemaphore(value: 0)
+    private let limit: Int
+    private let overflow: DispatchSemaphore?
+    private var data = Data()
+    private var failed = false
+
+    init?(_ handle: FileHandle, limit: Int, overflow: DispatchSemaphore? = nil) {
+        let fd = handle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
+        self.limit = limit
+        self.overflow = overflow
+        let queue = DispatchQueue(label: "dev.ai-fleet.command.output", qos: .utility)
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.readAvailable(fd) }
+        source.setCancelHandler { [finished] in
+            try? handle.close()
+            finished.signal()
+        }
+        source.resume()
+    }
+
+    func stop() { source.cancel() }
+
+    func result(by deadline: DispatchTime) -> Data? {
+        guard finished.wait(timeout: deadline) == .success, !failed else { return nil }
+        return data
+    }
+
+    private func readAvailable(_ fd: Int32) {
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        for _ in 0..<8 {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if count == 0 {
+                stop()
+                return
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                if errno != EAGAIN {
+                    failed = true
+                    stop()
+                }
+                return
+            }
+            let room = limit - data.count
+            if count > room, let overflow {
+                failed = true
+                overflow.signal()
+                stop()
+                return
+            }
+            data.append(contentsOf: buffer.prefix(min(count, room)))
+        }
+    }
 }

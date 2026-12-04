@@ -108,7 +108,7 @@ enum QwenTokenPlan {
                            home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
         let directory = environment["BAILIAN_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? home.appendingPathComponent(".bailian")
-        let config = (try? Data(contentsOf: directory.appendingPathComponent("config.json"))) ?? Data()
+        let config = ProviderFile.read(directory.appendingPathComponent("config.json")) ?? Data()
         let digest = SHA256.hash(data: Data(directory.path.utf8) + config).prefix(8).map { String(format: "%02x", $0) }.joined()
         return "token-plan:\(digest)"
     }

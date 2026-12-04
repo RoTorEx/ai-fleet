@@ -40,6 +40,7 @@ with the same request ID before its final `snapshot`. Inventory responses
 carry no fresh activity. A nonfatal `warning` describes unavailable iTerm2
 data, `linking` indicates a discovery pass still in progress, and
 `continueRefresh` indicates a discovery pass that can resume on the next poll.
+Requests have a 64 KiB limit and each worker has room for one queued request.
 EOF joins workers and drops their helpers. There is no accepted terminal text or
 shell command. Product/lifecycle contract: business/agents.md in the parent.
 

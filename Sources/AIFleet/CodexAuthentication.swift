@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 enum CodexAuthenticationError: LocalizedError {
     case busy, activeProcesses([Int32]), inventoryUnavailable, unavailable, failed, timedOut, cancelled
@@ -41,18 +42,12 @@ enum CodexCredentialAccess {
 
 struct CodexProcessInventory {
     func runningPIDs() throws -> [Int32] {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // Command names only: never read arguments, environment or terminal text.
-        process.arguments = ["-U", String(getuid()), "-o", "pid=,comm="]
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { throw CodexAuthenticationError.inventoryUnavailable }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CodexAuthenticationError.inventoryUnavailable }
-        return Self.parse(String(decoding: data, as: UTF8.self))
+        // Read command names only.
+        let arguments = ["-U", String(getuid()), "-o", "pid=,comm="]
+        guard let result = LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/bin/ps"),
+                                                   arguments: arguments, timeout: 3),
+              result.exitCode == 0 else { throw CodexAuthenticationError.inventoryUnavailable }
+        return Self.parse(String(decoding: result.data, as: UTF8.self))
     }
 
     static func parse(_ output: String) -> [Int32] {
@@ -70,13 +65,16 @@ final class CodexAuthenticationOperation: @unchecked Sendable {
     enum Action: String { case login, logout }
     private static let browserLoginLock = NSLock()
     private let lock = NSLock()
-    private var process: Process?
+    private var running: (process: Process, wake: DispatchSemaphore)?
     private var cancelled = false
 
     func cancel() {
         lock.lock()
         cancelled = true
-        if let process, process.isRunning { process.terminate() }
+        if let running {
+            if running.process.isRunning { running.process.terminate() }
+            running.wake.signal()
+        }
         lock.unlock()
     }
 
@@ -107,28 +105,31 @@ final class CodexAuthenticationOperation: @unchecked Sendable {
             child.standardInput = FileHandle.nullDevice
             child.standardOutput = FileHandle.nullDevice
             child.standardError = FileHandle.nullDevice
+            let wake = DispatchSemaphore(value: 0)
             let exited = DispatchSemaphore(value: 0)
-            child.terminationHandler = { _ in exited.signal() }
+            child.terminationHandler = { _ in exited.signal(); wake.signal() }
             lock.lock()
             if cancelled { lock.unlock(); throw CodexAuthenticationError.cancelled }
             do { try child.run() } catch { lock.unlock(); throw CodexAuthenticationError.failed }
-            process = child
+            running = (child, wake)
             lock.unlock()
             defer {
                 lock.lock()
-                process = nil
+                running = nil
                 lock.unlock()
             }
-            if exited.wait(timeout: .now() + timeout) == .timedOut {
-                if child.isRunning { child.terminate() }
-                child.waitUntilExit()
-                throw CodexAuthenticationError.timedOut
+            let completed = wake.wait(timeout: .now() + timeout) == .success
+            let wasCancelled = lock.withLock { cancelled }
+            if !completed || wasCancelled {
+                if child.isRunning {
+                    if !wasCancelled { child.terminate() }
+                    if exited.wait(timeout: .now() + 0.2) == .timedOut, child.isRunning {
+                        kill(child.processIdentifier, SIGKILL)
+                        _ = exited.wait(timeout: .now() + 0.2)
+                    }
+                }
+                throw wasCancelled ? CodexAuthenticationError.cancelled : CodexAuthenticationError.timedOut
             }
-            child.waitUntilExit()
-            lock.lock()
-            let wasCancelled = cancelled
-            lock.unlock()
-            if wasCancelled { throw CodexAuthenticationError.cancelled }
             guard child.terminationStatus == 0 else { throw CodexAuthenticationError.failed }
         }
     }

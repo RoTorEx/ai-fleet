@@ -1,15 +1,18 @@
 //! Optional metadata from a provider file bound to a live process, never by recency.
-use crate::{command, model::Session, process::Provider};
-use chrono::{DateTime, Utc};
+use crate::{
+    model::Session,
+    process::{Provider, WritableFile},
+};
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    process::Command,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
@@ -31,75 +34,28 @@ pub struct Metadata {
 // A bounded tail keeps refresh work independent of the complete conversation size.
 const TAIL_BYTES: u64 = 1_048_576;
 
-pub fn read(sessions: &[&Session]) -> HashMap<String, Metadata> {
+const REGISTRATION_BYTES: u64 = 16_384;
+
+pub fn read_claude(
+    sessions: &[&Session],
+    cache: &mut TranscriptCache,
+) -> HashMap<String, Metadata> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return HashMap::new();
     };
-    let codex_root = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
     let claude_roots = claude_roots(&home);
-    let codex: Vec<_> = sessions
-        .iter()
-        .filter(|s| s.provider == Provider::Codex)
-        .map(|s| s.pid.to_string())
-        .collect();
-    let mut files: HashMap<u32, Vec<PathBuf>> = HashMap::new();
-    if !codex.is_empty() {
-        let mut cmd = Command::new("/usr/sbin/lsof");
-        cmd.args(["-a", "-p", &codex.join(","), "-Fn"]);
-        if let Ok(output) = command::output(cmd, Duration::from_secs(2)) {
-            let mut pid = None;
-            for line in output.lines() {
-                if let Some(p) = line.strip_prefix('p') {
-                    pid = p.parse::<u32>().ok();
-                }
-                if let (Some(pid), Some(path)) = (pid, line.strip_prefix('n')) {
-                    let path = PathBuf::from(path);
-                    if path.starts_with(codex_root.join("sessions"))
-                        && path.extension().is_some_and(|e| e == "jsonl")
-                    {
-                        let paths = files.entry(pid).or_default();
-                        if !paths.contains(&path) {
-                            paths.push(path);
-                        }
-                    }
-                }
-            }
-        }
-    }
     sessions
         .iter()
         .filter_map(|s| {
-            let binding = match s.provider {
-                Provider::Codex => {
-                    let paths = files.get(&s.pid)?;
-                    if paths.len() != 1 {
-                        return None;
-                    }
-                    let path = paths[0].clone();
-                    let mut first = Vec::new();
-                    File::open(&path)
-                        .ok()?
-                        .take(16_384)
-                        .read_to_end(&mut first)
-                        .ok()?;
-                    let first: Value =
-                        serde_json::from_slice(first.split(|b| *b == b'\n').next()?).ok()?;
-                    if first["type"] != "session_meta" {
-                        return None;
-                    }
-                    (path, first["payload"]["id"].as_str()?.to_owned())
-                }
-                Provider::Claude => unique_binding(
-                    claude_roots
-                        .iter()
-                        .filter_map(|root| claude_binding(s, root)),
-                )?,
-                _ => return None,
-            };
-            let text = tail(&binding.0)?;
-            Some((s.id.clone(), parse(&text, s.provider, &binding.1)))
+            let (path, id) = unique_binding(
+                claude_roots
+                    .iter()
+                    .filter_map(|root| claude_binding(s, root)),
+            )?;
+            let metadata = cache.read(&path, None, Provider::Claude, &id, |text| {
+                parse(text, Provider::Claude, &id)
+            })?;
+            Some((s.id.clone(), metadata))
         })
         .collect()
 }
@@ -143,16 +99,27 @@ fn unique_binding(found: impl Iterator<Item = (PathBuf, String)>) -> Option<(Pat
 }
 
 fn claude_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
-    let text = std::fs::read(root.join("sessions").join(format!("{}.json", s.pid))).ok()?;
-    if text.len() > 16_384 {
+    let (registry, info) = open_regular(&root.join("sessions").join(format!("{}.json", s.pid)))?;
+    if info.len() > REGISTRATION_BYTES {
+        return None;
+    }
+    let mut text = Vec::new();
+    registry
+        .take(REGISTRATION_BYTES + 1)
+        .read_to_end(&mut text)
+        .ok()?;
+    if text.len() as u64 > REGISTRATION_BYTES {
         return None;
     }
     let v: Value = serde_json::from_slice(&text).ok()?;
-    let start = DateTime::<Utc>::from_timestamp((s.started / 1_000_000) as i64, 0)?;
+    let start = OffsetDateTime::from_unix_timestamp((s.started / 1_000_000) as i64).ok()?;
+    let format = format_description!(
+        "[weekday repr:short] [month repr:short] [day padding:space] [hour]:[minute]:[second] [year]"
+    );
     if v["pid"].as_u64()? != s.pid as u64
         || v["pidDomain"] != "darwin"
         || v["kind"] != "interactive"
-        || v["procStart"].as_str()? != start.format("%a %b %e %T %Y").to_string()
+        || v["procStart"].as_str()? != start.format(format).ok()?
     {
         return None;
     }
@@ -160,23 +127,119 @@ fn claude_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
     if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;
     }
-    // Search exact IDs in project directories; cwd/mtime never chooses a conversation.
-    let paths: Vec<_> = std::fs::read_dir(root.join("projects"))
-        .ok()?
-        .flatten()
-        .map(|d| d.path().join(format!("{id}.jsonl")))
-        .filter(|p| p.is_file())
-        .collect();
-    (paths.len() == 1).then(|| (paths[0].clone(), id.to_owned()))
+    // Some profiles share the projects directory. Resolve that root once before applying containment.
+    let projects = fs::canonicalize(root.join("projects")).ok()?;
+    let mut matches = fs::read_dir(&projects).ok()?.flatten().filter_map(|entry| {
+        let candidate = entry.path().join(format!("{id}.jsonl"));
+        if !candidate.is_file() {
+            return None;
+        }
+        let candidate = fs::canonicalize(candidate).ok()?;
+        candidate.starts_with(&projects).then_some(candidate)
+    });
+    let path = matches.next()?;
+    matches.next().is_none().then(|| (path, id.to_owned()))
 }
 
-pub fn tail(path: &Path) -> Option<String> {
-    let mut f = File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
+pub fn open_regular(path: &Path) -> Option<(File, fs::Metadata)> {
+    // Check the opened file and keep open() from waiting on a pipe.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    let info = file.metadata().ok()?;
+    info.is_file().then_some((file, info))
+}
+
+pub fn open_writable(file: &WritableFile) -> Option<(File, fs::Metadata)> {
+    let (handle, info) = open_regular(&file.path)?;
+    (info.dev() == file.device && info.ino() == file.inode).then_some((handle, info))
+}
+
+#[derive(PartialEq, Eq)]
+pub struct FileVersion {
+    device: u64,
+    inode: u64,
+    len: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl From<&fs::Metadata> for FileVersion {
+    fn from(info: &fs::Metadata) -> Self {
+        Self {
+            device: info.dev(),
+            inode: info.ino(),
+            len: info.len(),
+            modified: (info.mtime(), info.mtime_nsec()),
+            changed: (info.ctime(), info.ctime_nsec()),
+        }
+    }
+}
+
+struct CachedTranscript {
+    version: FileVersion,
+    provider: Provider,
+    id: String,
+    metadata: Metadata,
+    visited: bool,
+}
+
+#[derive(Default)]
+pub struct TranscriptCache {
+    entries: HashMap<PathBuf, CachedTranscript>,
+}
+
+impl TranscriptCache {
+    pub fn read(
+        &mut self,
+        path: &Path,
+        writable: Option<&WritableFile>,
+        provider: Provider,
+        id: &str,
+        parse: impl FnOnce(&str) -> Metadata,
+    ) -> Option<Metadata> {
+        let (file, info) = if let Some(writable) = writable {
+            open_writable(writable)?
+        } else {
+            open_regular(path)?
+        };
+        let version = FileVersion::from(&info);
+        if let Some(entry) = self.entries.get_mut(path)
+            && entry.version == version
+            && entry.provider == provider
+            && entry.id == id
+        {
+            entry.visited = true;
+            return Some(entry.metadata.clone());
+        }
+        let text = tail(file, version.len)?;
+        let metadata = parse(&text);
+        self.entries.insert(
+            path.to_owned(),
+            CachedTranscript {
+                version,
+                provider,
+                id: id.into(),
+                metadata: metadata.clone(),
+                visited: true,
+            },
+        );
+        Some(metadata)
+    }
+
+    pub fn finish_pass(&mut self) {
+        self.entries
+            .retain(|_, entry| std::mem::take(&mut entry.visited));
+    }
+}
+
+fn tail(mut file: File, len: u64) -> Option<String> {
     let start = len.saturating_sub(TAIL_BYTES);
-    f.seek(SeekFrom::Start(start)).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
-    f.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    file.take(len - start).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     Some(if start > 0 {
         text.split_once('\n')?.1.to_owned()
@@ -186,12 +249,7 @@ pub fn tail(path: &Path) -> Option<String> {
 }
 
 fn timestamp(v: &Value) -> Option<SystemTime> {
-    Some(
-        DateTime::parse_from_rfc3339(v.as_str()?)
-            .ok()?
-            .with_timezone(&Utc)
-            .into(),
-    )
+    Some(OffsetDateTime::parse(v.as_str()?, &Rfc3339).ok()?.into())
 }
 fn text(v: &Value) -> Option<String> {
     if let Some(s) = v.as_str() {
@@ -429,6 +487,20 @@ fn tool_text(call: &Value) -> Option<String> {
     Some(text.chars().take(1024).collect())
 }
 pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
+    parse_records(
+        source
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok()),
+        provider,
+        session_id,
+    )
+}
+
+pub fn parse_records(
+    records: impl Iterator<Item = Value>,
+    provider: Provider,
+    session_id: &str,
+) -> Metadata {
     let mut result = Metadata::default();
     // The call that asked the pending question; its answer names the same call.
     let mut pending: Option<String> = None;
@@ -440,10 +512,7 @@ pub fn parse(source: &str, provider: Provider, session_id: &str) -> Metadata {
     ) {
         return result;
     }
-    for line in source.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
+    for v in records {
         let time = timestamp(&v["timestamp"]).or_else(|| timestamp(&v["created_at"]));
         let mut request = None;
         let mut message = None;
@@ -614,10 +683,14 @@ mod tests {
             link_reason: None,
         };
         // Derive the fixture epoch rather than depending on the machine timezone.
-        session.started = DateTime::parse_from_rfc3339("2026-10-20T09:00:00Z")
+        session.started = OffsetDateTime::parse("2026-10-20T09:00:00Z", &Rfc3339)
             .unwrap()
-            .timestamp_micros() as u64;
-        assert_eq!(claude_binding(&session, &root).unwrap().0, path);
+            .unix_timestamp() as u64
+            * 1_000_000;
+        assert_eq!(
+            claude_binding(&session, &root).unwrap().0,
+            path.canonicalize().unwrap()
+        );
         session.started += 1_000_000;
         assert!(claude_binding(&session, &root).is_none());
         session.started -= 1_000_000;

@@ -73,7 +73,7 @@ enum AntigravityProfile {
         let args = arguments(directory: directory) + ["--log-file", log.path, "usage", "--json"]
         guard let result = LocalCommandReader.readWithError(executableURL: executable, arguments: args,
             timeout: 30, environment: environment),
-            let evidence = try? String(contentsOf: log, encoding: .utf8),
+            let evidence = ProviderFile.text(log),
             evidence.contains(storageMessage), evidence.contains(" appDataDir=\(directory.path) ") else {
             throw IsolationUnavailable()
         }

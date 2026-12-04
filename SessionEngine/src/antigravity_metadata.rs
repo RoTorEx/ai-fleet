@@ -2,15 +2,20 @@
 //! the CLI holds `presence/<conversation>.lock` open for writing, and it appends every finished
 //! step to `brain/<conversation>/.system_generated/logs/transcript.jsonl` as it happens. The
 //! SQLite store beside them lags by up to half a minute and is not read.
-use crate::{command, model::Session, process::Provider, session_data};
+use crate::{
+    model::Session,
+    process::{self, Provider},
+    session_data::{self, TranscriptCache},
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
 };
 
-pub fn read(sessions: &[&Session]) -> HashMap<String, session_data::Metadata> {
+pub fn read(
+    sessions: &[&Session],
+    cache: &mut TranscriptCache,
+) -> HashMap<String, session_data::Metadata> {
     let targets: Vec<_> = sessions
         .iter()
         .filter(|s| s.provider == Provider::Antigravity)
@@ -29,67 +34,43 @@ pub fn read(sessions: &[&Session]) -> HashMap<String, session_data::Metadata> {
     if native.is_none() && profiles.is_none() {
         return HashMap::new();
     }
-    let mut cmd = Command::new("/usr/sbin/lsof");
-    cmd.args([
-        "-a",
-        "-p",
-        &targets
-            .iter()
-            .map(|s| s.pid.to_string())
-            .collect::<Vec<_>>()
-            .join(","),
-        "-Fpfan",
-    ]);
-    let Ok(output) = command::output(cmd, Duration::from_secs(2)) else {
-        return HashMap::new();
-    };
-    let shown = conversations(&output, native.as_deref(), profiles.as_deref());
     targets
         .into_iter()
         .filter_map(|s| {
-            let [(root, conversation)] = shown.get(&s.pid)?.as_slice() else {
+            let opened = process::writable_files(s.pid, s.started)?;
+            let (root, conversation) = only_conversation(
+                opened.iter().map(|file| file.path.as_path()),
+                native.as_deref(),
+                profiles.as_deref(),
+            )?;
+            let directory = root.join("brain").join(&conversation);
+            let transcript =
+                std::fs::canonicalize(directory.join(".system_generated/logs/transcript.jsonl"))
+                    .ok()?;
+            if !transcript.starts_with(&directory) {
                 return None;
-            };
-            let transcript = root
-                .join("brain")
-                .join(conversation)
-                .join(".system_generated/logs/transcript.jsonl");
-            let text = session_data::tail(&transcript)?;
-            let metadata = session_data::parse(&text, Provider::Antigravity, conversation);
+            }
+            let metadata = cache.read(
+                &transcript,
+                None,
+                Provider::Antigravity,
+                &conversation,
+                |text| session_data::parse(text, Provider::Antigravity, &conversation),
+            )?;
             Some((s.id.clone(), metadata))
         })
         .collect()
 }
 
-/// The conversations each PID holds a writable presence lock for, from `lsof -Fpfan` output.
-/// Two locks under one PID do not say which conversation is on screen, so the caller binds
-/// only a single one.
-fn conversations(
-    output: &str,
+/// Two distinct writable presence locks leave the active conversation ambiguous.
+fn only_conversation<'a>(
+    paths: impl Iterator<Item = &'a Path>,
     native: Option<&Path>,
     profiles: Option<&Path>,
-) -> HashMap<u32, Vec<(PathBuf, String)>> {
-    let mut shown: HashMap<u32, Vec<(PathBuf, String)>> = HashMap::new();
-    let mut pid = None;
-    let mut writable = false;
-    for line in output.lines() {
-        if let Some(value) = line.strip_prefix('p') {
-            pid = value.parse::<u32>().ok();
-            writable = false;
-        } else if line.starts_with('f') {
-            writable = false;
-        } else if let Some(value) = line.strip_prefix('a') {
-            writable = value == "w" || value == "u";
-        } else if let (Some(pid), Some(value), true) = (pid, line.strip_prefix('n'), writable)
-            && let Some(conversation) = presence_lock(Path::new(value), native, profiles)
-        {
-            let ids = shown.entry(pid).or_default();
-            if !ids.contains(&conversation) {
-                ids.push(conversation);
-            }
-        }
-    }
-    shown
+) -> Option<(PathBuf, String)> {
+    let mut matches = paths.filter_map(|file| presence_lock(file, native, profiles));
+    let first = matches.next()?;
+    matches.all(|other| other == first).then_some(first)
 }
 
 fn presence_lock(
@@ -140,27 +121,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_writable_presence_lock_names_the_conversation() {
+    fn only_a_single_presence_lock_names_the_conversation() {
         let root = Path::new("/Users/me/.gemini/antigravity-cli");
         let id = "61c12e25-0a39-48f9-be84-33f837dce041";
         let other = "e939662f-e855-4dac-bc94-0b884c2c97a6";
-        let output = format!(
-            "p100\nf3\nar\nn{root}/presence\nf9\nau\nn{root}/presence/{id}.lock\nf10\naw\nn{root}/log/cli.log\n\
-             p200\nf4\nar\nn{root}/presence/{other}.lock\nf5\nau\nn{root}/presence/../../x.lock\n\
-             p300\nf4\nau\nn{root}/presence/{id}.lock\nf5\nau\nn{root}/presence/{other}.lock\n",
-            root = root.display()
-        );
-        let shown = conversations(&output, Some(root), None);
-        assert_eq!(shown[&100], [(root.to_owned(), id.to_owned())]);
-        assert!(
-            !shown.contains_key(&200),
-            "A read-only lock and a non-UUID name bind nothing"
-        );
+        let valid = root.join(format!("presence/{id}.lock"));
+        let other = root.join(format!("presence/{other}.lock"));
+        let log = root.join("log/cli.log");
+        let invalid = root.join("presence/placeholder.lock");
+        let bind = |files: &[&PathBuf]| {
+            only_conversation(files.iter().map(|file| file.as_path()), Some(root), None)
+        };
         assert_eq!(
-            shown[&300].len(),
-            2,
-            "Two locks are left for the caller to refuse"
+            bind(&[&valid, &log, &valid]),
+            Some((root.to_owned(), id.to_owned()))
         );
+        assert_eq!(bind(&[&invalid, &log]), None);
+        assert_eq!(bind(&[&valid, &other]), None);
     }
 
     #[test]

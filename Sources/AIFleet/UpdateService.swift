@@ -107,6 +107,10 @@ final class UpdateService: ObservableObject {
 enum ReleaseUpdater {
     private static let repository = "RoTorEx/ai-fleet"
     private static let bundleIdentifier = "dev.ai-fleet"
+    private static let maximumArchiveBytes = 64 * 1_048_576
+    private static let maximumChecksumBytes = 4096
+    private static let maximumExpandedBytes = 192 * 1_048_576
+    private static let maximumEntries = 4096
 
     struct Download: Sendable {
         let version: String
@@ -151,11 +155,10 @@ enum ReleaseUpdater {
         request.setValue("AI-Fleet/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
         let response: URLResponse
-        do { (_, response) = try await session.data(for: request) }
+        do { (_, response) = try await session.data(for: request, delegate: ReleaseRedirects()) }
         catch { throw UpdateError.requestFailed("Update check", error.localizedDescription) }
         try validate(response, operation: "Update check")
-        guard let final = response.url, final.scheme == "https", final.host == "github.com",
-              final.path.hasPrefix("/\(repository)/releases/tag/v") else { throw UpdateError.invalidRelease }
+        guard let final = response.url, isReleasePage(final) else { throw UpdateError.invalidRelease }
         let tag = final.lastPathComponent
         let version = String(tag.dropFirst())
         guard tag.hasPrefix("v"), isSemanticVersion(version),
@@ -170,12 +173,14 @@ enum ReleaseUpdater {
     static func download(_ release: Release) async throws -> Download {
         let workspaceURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("AI-Fleet-Update-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
 
         do {
-            async let archiveURL = download(release.archive, to: workspaceURL)
-            async let checksumURL = download(release.checksum, to: workspaceURL)
-            return try await Download(
+            let checksumURL = try await download(release.checksum, to: workspaceURL, limit: maximumChecksumBytes)
+            _ = try checksum(at: checksumURL)
+            let archiveURL = try await download(release.archive, to: workspaceURL, limit: maximumArchiveBytes)
+            return Download(
                 version: release.version,
                 workspaceURL: workspaceURL,
                 archiveURL: archiveURL,
@@ -188,27 +193,32 @@ enum ReleaseUpdater {
     }
 
     static func prepare(_ download: Download) throws -> URL {
-        let expectedChecksum = try String(contentsOf: download.checksumURL, encoding: .utf8)
-            .split(whereSeparator: { $0.isWhitespace })
-            .first
-            .map(String.init)
-        guard let expectedChecksum,
-              expectedChecksum.count == 64,
-              expectedChecksum.allSatisfy({ $0.isHexDigit }) else {
-            throw UpdateError.invalidChecksum
-        }
-        guard try sha256(of: download.archiveURL) == expectedChecksum.lowercased() else {
+        let expected = try checksum(at: download.checksumURL)
+        try checkSize(download.archiveURL, limit: maximumArchiveBytes)
+        guard try sha256(of: download.archiveURL) == expected else {
             throw UpdateError.checksumMismatch
         }
+        let zipInfo = LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/usr/bin/zipinfo"),
+                                              arguments: ["-t", download.archiveURL.path], timeout: 10,
+                                              environment: ["LC_ALL": "C"])
+        guard let zipInfo, zipInfo.exitCode == 0,
+              let summary = String(data: zipInfo.data, encoding: .utf8),
+              archiveFits(summary) else { throw UpdateError.invalidArchive }
 
         let extractionURL = download.workspaceURL.appendingPathComponent("extracted", isDirectory: true)
-        try FileManager.default.createDirectory(at: extractionURL, withIntermediateDirectories: true)
-        try run("/usr/bin/ditto", arguments: ["-x", "-k", download.archiveURL.path, extractionURL.path])
+        try FileManager.default.createDirectory(at: extractionURL, withIntermediateDirectories: false)
+        // Keep bsdtar's path and symlink protections enabled for archive extraction.
+        try run("/usr/bin/tar", arguments: ["-x", "--no-same-owner", "--mac-metadata", "-f",
+                                            download.archiveURL.path, "-C", extractionURL.path])
 
         let applicationURL = extractionURL.appendingPathComponent("AIFleet.app", isDirectory: true)
         let plistURL = applicationURL.appendingPathComponent("Contents/Info.plist")
-        let plistData = try Data(contentsOf: plistURL)
-        guard let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil)
+        guard applicationURL.resolvingSymlinksInPath() == extractionURL.resolvingSymlinksInPath()
+            .appendingPathComponent("AIFleet.app", isDirectory: true),
+              plistURL.resolvingSymlinksInPath() == applicationURL.resolvingSymlinksInPath()
+                  .appendingPathComponent("Contents/Info.plist"),
+              let plistData = ProviderFile.read(plistURL, limit: 65_536),
+              let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil)
             as? [String: Any],
               plist["CFBundleIdentifier"] as? String == bundleIdentifier,
               plist["CFBundleShortVersionString"] as? String == download.version else {
@@ -233,19 +243,58 @@ enum ReleaseUpdater {
         AppSemanticVersion(version) != nil
     }
 
-    private static func download(_ asset: Asset, to directory: URL) async throws -> URL {
+    static func isReleasePage(_ url: URL) -> Bool {
+        https(url) && url.host == "github.com" && url.path.hasPrefix("/\(repository)/releases/tag/v")
+    }
+
+    static func isAssetURL(_ url: URL, original: URL) -> Bool {
+        guard https(url) else { return false }
+        if url.host == "github.com" { return url == original }
+        return ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(url.host ?? "")
+    }
+
+    private static func https(_ url: URL) -> Bool {
+        url.scheme == "https" && url.user == nil && url.password == nil && (url.port == nil || url.port == 443)
+    }
+
+    static func archiveFits(_ summary: String) -> Bool {
+        let fields = summary.split(whereSeparator: \.isWhitespace)
+        guard fields.count >= 5, let count = Int(fields[0]), (1...maximumEntries).contains(count),
+              fields[1] == "file," || fields[1] == "files,",
+              let size = Int(fields[2]), (1...maximumExpandedBytes).contains(size),
+              fields[3] == "bytes", fields[4] == "uncompressed," else { return false }
+        return true
+    }
+
+    private static func checksum(at url: URL) throws -> String {
+        guard let text = ProviderFile.text(url, limit: maximumChecksumBytes),
+              let field = text.split(whereSeparator: \.isWhitespace).first, field.count == 64,
+              field.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }) else {
+            throw UpdateError.invalidChecksum
+        }
+        return field.lowercased()
+    }
+
+    fileprivate static func checkSize(_ url: URL, limit: Int) throws {
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard info.isRegularFile == true, let size = info.fileSize, (1...limit).contains(size) else {
+            throw UpdateError.assetSize
+        }
+    }
+
+    private static func download(_ asset: Asset, to directory: URL, limit: Int) async throws -> URL {
         var request = URLRequest(url: asset.browserDownloadURL)
         request.setValue("AI-Fleet/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 60
-        let temporaryURL: URL
-        let response: URLResponse
-        do { (temporaryURL, response) = try await URLSession.shared.download(for: request) }
-        catch { throw UpdateError.requestFailed("Release download", error.localizedDescription) }
-        try validate(response, operation: "Release download")
-
+        request.timeoutInterval = 20
         let destination = directory.appendingPathComponent(asset.name)
-        try FileManager.default.moveItem(at: temporaryURL, to: destination)
-        return destination
+        return try await withCheckedThrowingContinuation { continuation in
+            let delegate = ReleaseAssetDownload(original: asset.browserDownloadURL, destination: destination,
+                                                limit: limit, continuation: continuation)
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForResource = 90
+            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            session.downloadTask(with: request).resume()
+        }
     }
 
     static func validate(_ response: URLResponse, operation: String) throws {
@@ -275,6 +324,60 @@ enum ReleaseUpdater {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw UpdateError.validationFailed(detail)
         }
+    }
+}
+
+private final class ReleaseRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map(ReleaseUpdater.isReleasePage) == true ? request : nil)
+    }
+}
+
+/// URLSession serializes the download delegate callbacks for this session.
+private final class ReleaseAssetDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let original: URL
+    private let destination: URL
+    private let limit: Int
+    private let continuation: CheckedContinuation<URL, Error>
+    private var result: Result<URL, Error>?
+
+    init(original: URL, destination: URL, limit: Int, continuation: CheckedContinuation<URL, Error>) {
+        self.original = original
+        self.destination = destination
+        self.limit = limit
+        self.continuation = continuation
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map { ReleaseUpdater.isAssetURL($0, original: original) } == true ? request : nil)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > limit || totalBytesExpectedToWrite > limit {
+            result = .failure(UpdateError.assetSize)
+            downloadTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard result == nil else { return }
+        result = Result {
+            guard let response = downloadTask.response, let url = response.url,
+                  ReleaseUpdater.isAssetURL(url, original: original) else { throw UpdateError.invalidRelease }
+            try ReleaseUpdater.validate(response, operation: "Release download")
+            try ReleaseUpdater.checkSize(location, limit: limit)
+            try FileManager.default.moveItem(at: location, to: destination)
+            return destination
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        session.finishTasksAndInvalidate()
+        let reason = error?.localizedDescription ?? "The download did not produce a file."
+        continuation.resume(with: result ?? .failure(UpdateError.requestFailed("Release download", reason)))
     }
 }
 
@@ -315,6 +418,8 @@ private enum UpdateError: LocalizedError {
     case requestFailed(String, String)
     case invalidChecksum
     case checksumMismatch
+    case assetSize
+    case invalidArchive
     case invalidApplicationBundle
     case validationFailed(String?)
 
@@ -338,6 +443,10 @@ private enum UpdateError: LocalizedError {
             return "The release checksum is invalid."
         case .checksumMismatch:
             return "The downloaded release failed checksum verification."
+        case .assetSize:
+            return "The release asset is empty or exceeds its size limit."
+        case .invalidArchive:
+            return "The release archive is invalid or exceeds its extraction limits."
         case .invalidApplicationBundle:
             return "The downloaded application bundle is invalid."
         case .validationFailed(let detail):

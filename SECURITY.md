@@ -12,19 +12,11 @@ other providers remove monitored credentials locally without launching their CLI
 limitations. Ordinary status polling does not remove credentials. Tokens are
 not logged or shown in the UI.
 
-AI Fleet also reads local Codex session JSONL files under `~/.codex/sessions`
-and `~/.codex/archived_sessions`, and Claude Code transcripts under
-`~/.claude/projects` (including nested subagent logs)
-to extract numeric token-usage metadata for the Statistics window. Statistics does
-not display prompt, response, diff, or file content from those logs.
-
 The optional Kimi API key fallback lives at
-`~/Library/Application Support/AI Fleet/config.json`. The Statistics window also
-caches the latest numeric usage snapshot at
-`~/Library/Application Support/AI Fleet/usage-analytics-cache.json`. AI Fleet
-restricts that directory to mode `0700` and those files to mode `0600` when it
-reads or writes them. Never copy real credentials, auth files, local usage
-caches, or environment files into this repository.
+`~/Library/Application Support/AI Fleet/config.json`. AI Fleet uses mode `0700`
+for its configuration directory and `0600` for saved credentials. Quota
+requests use the provider's HTTPS endpoint with bounded response bodies. Keep
+real credentials, auth files and environment files outside this repository.
 
 ## Independent Codex profiles
 
@@ -44,9 +36,19 @@ uses only the shared home, avoiding parallel refresh consumers. See
 Agents reads a bounded tail of the iTerm2 screen and process-bound local
 provider metadata through its bundled session engine. The screen API uses a local
 Unix socket and a single-use authorization kept in the engine's memory.
-Request/answer text stays in memory. Jump only selects a
+Codex and Antigravity file ownership comes from macOS process descriptors.
+The engine only reads bounded tails of regular transcripts and caches parsed
+metadata while the file version and binding still match. Request and answer
+text stays in memory. Jump only selects a
 freshly validated existing pane. It never types into terminals. See
 [business/agents.md](business/agents.md) for data and lifecycle boundaries.
+
+## Updates
+
+The GitHub repository is the release trust source. The updater and terminal
+installer verify the SHA-256 digest of the named archive, enforce size limits
+and check the bundle identity, version and code signature before replacement.
+Archive extraction uses macOS tar's path and symlink protections.
 
 ## Public-source check
 

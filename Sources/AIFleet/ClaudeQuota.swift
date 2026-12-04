@@ -56,7 +56,7 @@ struct ClaudeQuotaCredential {
             }
         }
         var failure = Resolution(credential: nil, detail: "Limits access unavailable")
-        if let data = try? Data(contentsOf: directory.appendingPathComponent(".credentials.json")) {
+        if let data = ProviderFile.read(directory.appendingPathComponent(".credentials.json")) {
             var result = decodeResolution(data)
             result.source = .file
             if result.credential != nil { return result }
@@ -151,8 +151,7 @@ final class ClaudeQuotaAuthorization {
 }
 
 enum ClaudeQuota {
-    private static let liveSession = URLSession(configuration: .ephemeral, delegate: ClaudeQuotaRedirectGuard(),
-                                               delegateQueue: nil)
+    private static let liveSession = URLSession.quotaSession(delegate: ClaudeQuotaRedirectGuard())
     static func unavailable(_ detail: String, state: ProviderStatus.State = .offline, reason: ProviderStatus.QuotaFailure = .unavailable) -> ProviderStatus {
         ProviderStatus(id: "claude", name: "Claude", state: state, detail: detail, lastUpdated: Date(),
                        quotaState: state == .noKey ? .unknown : .unavailable, quotaFailure: reason)
@@ -293,15 +292,15 @@ enum ClaudeQuota {
                 var inventory = request
                 inventory.url = URL(string: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1")!
                 inventory.setValue("claude-cli/\(cliVersion) (external, cli)", forHTTPHeaderField: "User-Agent")
-                let result = try await session.data(for: inventory)
+                let result = try await session.quotaData(for: inventory)
                 if let code = (result.1 as? HTTPURLResponse)?.statusCode, code == 400 || code == 403 {
                     // Some deployments reject the optional reset query. Retain the normal quota read.
-                    (data, response) = try await session.data(for: request)
+                    (data, response) = try await session.quotaData(for: request)
                 } else {
                     (data, response) = result
                 }
             } else {
-                (data, response) = try await session.data(for: request)
+                (data, response) = try await session.quotaData(for: request)
             }
             guard let http = response as? HTTPURLResponse else { return Result(status: unavailable("Quota unavailable")) }
             switch http.statusCode {
