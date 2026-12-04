@@ -268,7 +268,8 @@ enum QwenAuthReader {
             while text.hasSuffix("/") { text.removeLast() }
             return text
         }
-        let pinned = (model?["baseUrl"] as? String).map(normalized)
+        let configuredURL = (model?["baseUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pinned = configuredURL.isEmpty ? nil : normalized(configuredURL)
         return entries.first { entry in
             entry["id"] as? String == name && (pinned == nil || (entry["baseUrl"] as? String).map(normalized) == pinned)
         }

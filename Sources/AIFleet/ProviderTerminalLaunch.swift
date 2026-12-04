@@ -314,7 +314,12 @@ final class ProviderLaunchStore: ObservableObject {
             throw ProviderTerminalLaunch.Failure.invalidProfile
         }
         let email = ConnectionIdentity.normalize(account.email)
-        let canUseNative = ["claude", AntigravityProfile.providerID].contains(providerID) ? !email.isEmpty : connection.isNativeDefault
+        let canUseNative: Bool
+        switch providerID {
+        case "claude", AntigravityProfile.providerID: canUseNative = !email.isEmpty
+        case ProviderCatalog.qwen.id: canUseNative = connection.configDirectory == nil
+        default: canUseNative = connection.isNativeDefault
+        }
         if var saved = profile(providerID, accountID: account.id) {
             let savedEmail = ConnectionIdentity.normalize(saved.email)
             guard (!saved.native || canUseNative), savedEmail.isEmpty || savedEmail == email else {
@@ -457,7 +462,8 @@ final class ProviderLaunchStore: ObservableObject {
         // Qwen has one native login and no Switch: sign-in happens inside Qwen Code.
         if providerID == "qwen" {
             messageIsError = false
-            message = "Start qwen in your terminal and use /auth to connect your Qwen account or API provider."
+            message = (suppliedStatus ?? StatusService.shared).qwen.authentication == .signedIn
+                ? nil : "Start qwen in your terminal and use /auth to connect your Qwen account or API provider."
             return
         }
         do {

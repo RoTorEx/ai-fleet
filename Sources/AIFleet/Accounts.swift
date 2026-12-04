@@ -346,7 +346,16 @@ final class AccountStore: ObservableObject {
         }
         let email = status.account?.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if email.isEmpty {
-            return accounts.first { $0.connection(for: status.providerID)?.isNativeDefault == true }?.id
+            let native = accounts.first { $0.connection(for: status.providerID)?.isNativeDefault == true }
+            if status.providerID == ProviderCatalog.qwen.id, native?.badge.isEmpty ?? true {
+                // Qwen has one native login. A single explicit link supplies its Fleet label.
+                let linked = visibleAccounts.filter { account in
+                    guard let connection = account.connection(for: status.providerID) else { return false }
+                    return connection.globalAssociation == true && connection.configDirectory == nil
+                }
+                if linked.count == 1 { return linked.first?.id }
+            }
+            return native?.id
         }
         let matches = accounts.filter { $0.email.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare(email) == .orderedSame }

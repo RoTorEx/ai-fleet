@@ -110,7 +110,10 @@ and provider association. Duplicate email labels are ambiguous: no badge is
 marked current and no row is given that quota. The provider summary still shows
 the native status. With no reported email, status belongs to the native-default
 connection’s existing owner as a label fallback, without claiming verified
-identity. Historical manual selections do not determine status or login.
+identity. The single native Qwen login can use an explicit connection to one
+labelled account as its scope. If several labelled accounts connect Qwen, the
+unassigned native link retains the status until the connection is unambiguous.
+Historical manual selections do not determine status or login.
 
 Authentication and limit measurement remain independent internally. Each menu
 row has exactly one leading mark. Provider rows and legend marks use one

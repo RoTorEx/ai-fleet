@@ -65,6 +65,36 @@ final class GlobalAccountsTests: XCTestCase {
     }
 
     @MainActor
+    func testExplicitQwenLinkUsesTheNativeLoginOnlyForAnUnambiguousScope() throws {
+        let suite = TestDefaults.suite("qwen-scope")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let accounts = AccountStore(defaults: defaults)
+        let service = StatusService(session: URLSession(configuration: .ephemeral))
+        let account = accounts.add(email: "plan@example.test")
+        let other = accounts.add(email: "other@example.test")
+        let status = ProviderStatus(id: "qwen", name: "Qwen", state: .ok, detail: "70% left", lastUpdated: .now,
+                                    remainingPercent: 70, windowLabel: "1m")
+
+        service.applyGlobalStatuses([status], accounts: accounts)
+        XCTAssertEqual(service.globalAccountIDs["qwen"], FleetAccount.defaultID)
+
+        accounts.attachGlobal("qwen", to: account.id)
+        service.applyGlobalStatuses([status], accounts: accounts)
+        let linked = try XCTUnwrap(accounts.visibleAccounts.first { $0.id == account.id })
+        let connection = try XCTUnwrap(linked.connection(for: "qwen"))
+        let launches = ProviderLaunchStore(defaults: defaults)
+        XCTAssertTrue(try launches.terminalProfile(for: linked, providerID: "qwen").native)
+        XCTAssertEqual(service.globalAccountIDs["qwen"], account.id)
+        XCTAssertEqual(service.subscriptions.first { $0.id == connection.statusID }?.remainingPercent, 70)
+
+        accounts.attachGlobal("qwen", to: other.id)
+        service.applyGlobalStatuses([status], accounts: accounts)
+        XCTAssertEqual(service.globalAccountIDs["qwen"], FleetAccount.defaultID)
+        XCTAssertNil(service.subscriptions.first { $0.id == connection.statusID }?.remainingPercent)
+    }
+
+    @MainActor
     func testRemovedAntigravityLoginStaysDetachedUntilExplicitImport() throws {
         let suite = TestDefaults.suite("antigravity-import")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

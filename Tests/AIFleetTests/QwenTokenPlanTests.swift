@@ -145,6 +145,22 @@ final class QwenTokenPlanTests: XCTestCase {
         XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: keyed))
     }
 
+    func testBlankBaseURLUsesTheConfiguredModelRouteForLoginAndQuota() throws {
+        for baseURL in ["", " \t\n"] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "security": ["auth": ["selectedType": "openai"]],
+                "model": ["name": "qwen4-max", "baseUrl": baseURL],
+                "env": ["PLAN_KEY": "fixture"],
+                "modelProviders": ["openai": [
+                    ["id": "other", "baseUrl": "https://dashscope.aliyuncs.com/v1", "envKey": "PAYG_KEY"],
+                    ["id": "qwen4-max", "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1", "envKey": "PLAN_KEY"]
+                ]]
+            ])
+            XCTAssertEqual(QwenAuthReader.decodeSettings(data), .signedIn)
+            XCTAssertTrue(QwenTokenPlan.isTokenPlan(settings: data))
+        }
+    }
+
     func testNodeScriptRunsThroughResolvedNodeWithoutChangingPath() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -71,7 +71,7 @@ Qwen Code's API key does not expose its plan quota, and qwen.ai subscriptions
 have no quota source, so only an Alibaba Model Studio Token Plan reports one.
 Fleet treats Qwen as a Token Plan when the route Qwen Code uses calls a
 `token-plan.*.aliyuncs.com` endpoint: in `~/.qwen/settings.json`, the
-API-key provider entry whose id is `model.name` and, when `model.baseUrl` is set,
+API-key provider entry whose id is `model.name` and, when `model.baseUrl` is nonblank,
 whose base URL matches it (Qwen's picker tells same-named models on different
 endpoints apart that way). An unmatched model is not a Token Plan. Login state
 uses the same route, so the key checked is the key of the endpoint read. It then runs the Bailian CLI's read-only
