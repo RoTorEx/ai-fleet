@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-12-04
+
 - Remove Gemini CLI from provider settings, account actions, quota checks, Agents and Processes. Antigravity continues to show quotas for its Gemini model pool.
 
 ## [2.0.7] - 2026-12-03
