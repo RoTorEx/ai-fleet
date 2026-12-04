@@ -157,30 +157,31 @@ final class CodexProcessesService: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var notice: String?
     private var timer: Timer?
-    private var scan: Task<Void, Never>?
-
     func start() {
-        refresh()
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard self?.timer === timer else { return }
+                self?.refresh()
+            }
         }
+        timer?.tolerance = 0.3
     }
 
     func stopMonitoring() {
         timer?.invalidate(); timer = nil
-        scan?.cancel(); scan = nil
-        refreshing = false
     }
 
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
-        scan = Task {
+        Task {
             let result = await Task.detached(priority: .utility) { Result { try CodexProcessControl.allInventory() } }.value
-            guard !Task.isCancelled else { return }
             switch result {
-            case .success(let processes): self.processes = processes; error = nil
+            case .success(let processes):
+                if self.processes != processes { self.processes = processes }
+                if error != nil { error = nil }
             case .failure(let failure): error = failure.localizedDescription
             }
             refreshing = false

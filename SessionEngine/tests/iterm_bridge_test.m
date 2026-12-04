@@ -50,12 +50,11 @@
 - (NSString *)id { return self.identifier; }
 - (NSString *)tty { return @"/dev/tty"; }
 - (NSString *)name { return @"Terminal session"; }
-- (NSString *)variableNamed:(NSString *)name { return [name isEqualToString:@"pid"] ? @"42" : nil; }
-- (NSString *)contents {
+- (NSString *)variableNamed:(NSString *)name {
     if (self.stalled) {
         @throw [NSException exceptionWithName:FleetEventError reason:nil userInfo:@{@"code": @(-1712)}];
     }
-    return @"Fixture screen";
+    return [name isEqualToString:@"pid"] ? @"42" : nil;
 }
 @end
 
@@ -88,7 +87,6 @@
 @end
 
 @implementation TestApplication
-- (BOOL)frontmost { return NO; }
 @end
 
 static BOOL testBatchedReads(void) {
@@ -97,10 +95,11 @@ static BOOL testBatchedReads(void) {
     TestTab *gone = [TestTab new];
     gone.disappeared = YES;
     NSMutableArray *tabs = [NSMutableArray arrayWithObject:gone];
+    TestSession *first = nil;
     for (NSUInteger index = 0; index < 30; index++) {
         TestSession *session = [TestSession new];
         session.identifier = [NSString stringWithFormat:@"pane-%lu", index];
-        session.stalled = index == 0;
+        if (index == 0) first = session;
         TestTab *tab = [TestTab new];
         tab.panes = [[TestElements alloc] initWithItems:@[session]];
         [tabs addObject:tab];
@@ -116,10 +115,11 @@ static BOOL testBatchedReads(void) {
     NSArray *panes = page[@"panes"];
     if (panes.count != 30 || page[@"next"] || ![page[@"incomplete"] boolValue]) return NO;
     if (![panes.firstObject[@"tab_index"] isEqual:@1] || ![panes.lastObject[@"tab_index"] isEqual:@30]) return NO;
-    NSDictionary *sample = observe((id)app, panes, now() + 5);
-    NSArray *texts = sample[@"texts"];
-    return texts.count == 30 && [sample[@"stalled"] boolValue] && texts.firstObject == NSNull.null
-        && [texts.lastObject isEqual:@"Fixture screen"];
+    first.stalled = YES;
+    NSDictionary *retry = listPanes((id)app, @{@"devices": devices}, now() + 5);
+    NSArray *remaining = retry[@"panes"];
+    return remaining.count == 29 && [retry[@"incomplete"] boolValue]
+        && [remaining.firstObject[@"tab_index"] isEqual:@2] && [remaining.lastObject[@"tab_index"] isEqual:@30];
 }
 
 int main(void) {

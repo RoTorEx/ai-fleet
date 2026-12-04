@@ -215,6 +215,47 @@ final class QwenTokenPlanTests: XCTestCase {
                        "Another API provider using the same model ID is not plan usage")
     }
 
+    func testJournalContinuesAnAppendAndReplacesARotatedFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let start = ISO8601DateFormatter().date(from: "2026-12-01T00:00:00Z")!
+        let current = directory.appendingPathComponent("token-usage-2026-12.jsonl")
+        let older = directory.appendingPathComponent("token-usage-2026-10.jsonl")
+        func line(_ tokens: Int) -> String {
+            #"{"timestamp":"2026-12-02T10:00:00Z","authType":"openai","model":"plan","totalTokens":\#(tokens)}"#
+        }
+        func total() -> Int {
+            QwenTokenPlan.localTokens(since: start, authType: "openai", models: ["plan"], directory: directory)
+        }
+        try line(500).write(to: older, atomically: true, encoding: .utf8)
+        try line(10).write(to: current, atomically: true, encoding: .utf8)
+        XCTAssertEqual(total(), 10)
+        let appending = try FileHandle(forWritingTo: current)
+        defer { try? appending.close() }
+        try appending.seekToEnd()
+        try appending.write(contentsOf: Data(("\n" + line(20)).dropLast().utf8))
+        XCTAssertEqual(total(), 10)
+        try appending.write(contentsOf: Data("}\n".utf8))
+        XCTAssertEqual(total(), 30)
+        XCTAssertEqual(total(), 30)
+        try line(40).write(to: current, atomically: true, encoding: .utf8)
+        XCTAssertEqual(total(), 40)
+        try FileManager.default.removeItem(at: current)
+        XCTAssertEqual(total(), 0)
+    }
+
+    func testImpreciseAndExhaustedReadingsSkipTheJournal() {
+        for used in [0.005, 1] {
+            let data = Data(#"{"per1MonthPercentage":\#(used),"per1MonthResetTime":1798646400000}"#.utf8)
+            let status = QwenTokenPlan.decode(data, exitCode: 0) { _ in
+                XCTFail("Unusable fraction must not read the journal")
+                return 100
+            }
+            XCTAssertNil(status.limitWindows.first?.estimatedTokensLeft)
+        }
+    }
+
     func testEstimateTextStaysShortForTheValueColumn() {
         XCTAssertEqual(estimatedTokensText(157_180_000), "≈157M")
         XCTAssertEqual(estimatedTokensText(1_240_000_000), "≈1.2B")

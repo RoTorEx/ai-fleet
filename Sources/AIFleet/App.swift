@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var toggleHotKey: GlobalHotKey?
     private var hotkeyObserver: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
+    private var terminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -67,7 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProviderLaunchStore.shared.installShellIntegration()
         StatisticsRemoval.purge()
         CodexMonitoringStore.shared.synchronizeAccounts(AccountStore.shared)
-        CodexMonitoringStore.shared.start(pollEvery: quotaInterval)
+        settings.$codexEnabled
+            .removeDuplicates()
+            .sink { [weak self] enabled in
+                guard self?.terminating == false else { return }
+                let interval = TimeInterval(AppSettings.shared.quotaPollMinutes * 60)
+                CodexMonitoringStore.shared.setQuotaPolling(enabled: enabled, every: interval)
+            }
+            .store(in: &cancellables)
 
         let statusBarController = StatusBarController(
             service: StatusService.shared,
@@ -126,15 +134,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A Claude token exchange already sent must be saved before the app exits, or the account
-    /// would need a new sign-in. Waits briefly for it; nothing new starts meanwhile.
+    /// would need a new sign-in. Stop polling while already submitted exchanges finish.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateLater }
+        terminating = true
+        statusBarController?.stopAgentMonitoring()
+        StatusService.shared.stop()
+        CodexMonitoringStore.shared.stop()
         Task { @MainActor in
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await ClaudeTokenRefresh.closeAndWait() }
-                group.addTask { try? await Task.sleep(nanoseconds: 45_000_000_000) }
-                await group.next()
-                group.cancelAll()
-            }
+            await ClaudeTokenRefresh.closeAndWait()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

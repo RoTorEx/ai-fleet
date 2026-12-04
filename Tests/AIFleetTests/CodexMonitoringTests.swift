@@ -274,7 +274,12 @@ final class CodexMonitoringTests: XCTestCase {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data(marker.utf8).write(to: directory.appendingPathComponent("auth.json"))
         }
-        store.refresh(force: true)
+        store.setQuotaPolling(enabled: false, every: 300)
+        store.refresh()
+        XCTAssertFalse(store.refreshing)
+        XCTAssertTrue(measured.isEmpty)
+        store.setQuotaPolling(enabled: true, every: 300)
+        defer { store.stop() }
         for _ in 0..<200 where store.refreshing { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(Set(measured), Set([first.id, second.id]))
         XCTAssertEqual(store.results[first.id]?.status.remainingPercent, 80)

@@ -289,6 +289,52 @@ final class AgentSessionsTests: XCTestCase {
     }
 
     @MainActor
+    func testReopeningWaitsForThePreviousEngineToExit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("engine")
+        let log = directory.appendingPathComponent("lifecycle")
+        let release = directory.appendingPathComponent("release")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")" || exit 1
+        printf 'start\n' >> lifecycle
+        if IFS= read -r request; then
+            printf 'read\n' >> lifecycle
+            while ! test -f release; do sleep 0.02; done
+        fi
+        while IFS= read -r request; do :; done
+        printf 'exit\n' >> lifecycle
+        """# + "\n"
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        func events() -> [String] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        let service = AgentSessionsService(executableURL: executable)
+        defer {
+            if !FileManager.default.fileExists(atPath: release.path) {
+                try? Data().write(to: release)
+            }
+            service.stop()
+        }
+        service.start()
+        for _ in 0..<100 where events().count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(events(), ["start", "read"])
+        service.stop()
+        service.start()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(events(), ["start", "read"])
+        try Data().write(to: release)
+        for _ in 0..<100 where events().count < 5 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(events(), ["start", "read", "exit", "start", "read"])
+        service.stop()
+        for _ in 0..<100 where events().count < 6 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(events().last, "exit")
+    }
+
+    @MainActor
     func testSessionAlertsKeepReadingAfterMenuCloses() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -424,9 +470,13 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertFalse(service.isLinking)
         XCTAssertEqual(service.warning, "Some panes timed out.")
         XCTAssertEqual(service.sessions.count, 2)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertEqual(service.observedAt, Date(timeIntervalSince1970: 1800000001),
+                       "A partial read must not bypass the configured poll interval")
+        service.setPollingInterval(1)
         let completed = Date(timeIntervalSince1970: 1800000002)
         for _ in 0..<300 where service.observedAt != completed { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(service.observedAt, completed, "Finish the current pass without waiting for the next regular poll")
+        XCTAssertEqual(service.observedAt, completed)
         XCTAssertNil(service.warning)
     }
 

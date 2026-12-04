@@ -13,7 +13,7 @@ struct AIFleetMenuView: View {
     @State private var openingIntegration = false
     @State private var integrationError: String?
     @State private var optionsFrame: CGRect = .zero
-    // Owned here so the Processes tab shows its count; scans only while the menu is open.
+    // Keep the most recent count in the tab strip even when another tab is selected.
     @StateObject private var processes = CodexProcessesService()
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
@@ -24,15 +24,13 @@ struct AIFleetMenuView: View {
             global: service.status(for:), statusForConnection: service.status(for:), codex: codexProfiles)
     }
 
-    private var monitoringSummary: MonitoringSummary { MonitoringSummary(rows: connections, monitoring: service.isMonitoring) }
-
-    private var providers: [ProviderStatus] { connections.map(\.status) }
-
-    private var lowestConnectionID: String? { lowestCurrentQuotaConnectionID(in: connections) }
-
     var body: some View {
+        let connections = self.connections
+        let monitoringSummary = MonitoringSummary(rows: connections, monitoring: service.isMonitoring)
+        let notes = fleetStatusNotes(connections: connections, accounts: accounts,
+                                     codexProfiles: codexProfiles, providerLaunch: providerLaunch)
         VStack(alignment: .leading, spacing: 0) {
-            header
+            header(connections: connections, attention: attentionColor(notes))
 
             // Bookmark tabs: the active tab and its page are one shape.
             MenuTabBar(screen: screen, tabs: [
@@ -48,7 +46,7 @@ struct AIFleetMenuView: View {
                 MenuRowsViewport(maxHeight: tabBudget) {
                     switch screen.tab {
                     case .providers:
-                        providerRows.padding(.horizontal, 10)
+                        providerRows(connections).padding(.horizontal, 10)
                     case .agents:
                         MenuAgentsSection(service: agents)
                     case .processes:
@@ -61,18 +59,25 @@ struct AIFleetMenuView: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
-            footer
+            footer(connections)
         }
         .padding(.top, 12)
         .padding(.bottom, 10)
         .frame(width: FleetMenuLayout.width)
-        .onAppear { processes.start() }
+        .onAppear {
+            if screen.tab == .processes { processes.start() }
+            else { processes.refresh() }
+        }
+        .onChange(of: screen.tab) { tab in
+            if tab == .processes { processes.start() }
+            else { processes.stopMonitoring() }
+        }
         .onDisappear { processes.stopMonitoring() }
         .overlay(alignment: .topLeading) {
             if isLegendShown {
                 VStack(alignment: .leading, spacing: 9) {
-                    if !statusNotes.isEmpty {
-                        StatusNotesSection(notes: statusNotes)
+                    if !notes.isEmpty {
+                        StatusNotesSection(notes: notes)
                         Rectangle().fill(FleetPalette.divider).frame(height: 1)
                     }
                     LegendSection()
@@ -97,9 +102,9 @@ struct AIFleetMenuView: View {
         return max(160, screenHeight * 0.8 - chrome)
     }
 
-    private var providerRows: some View {
-        let connections = self.connections
+    private func providerRows(_ connections: [MenuAccountConnection]) -> some View {
         let rows = menuRowsAvailableFirst(connections, hideSignedOut: settings.hideSignedOutAccounts)
+        let lowestID = lowestCurrentQuotaConnectionID(in: connections)
         return VStack(alignment: .leading, spacing: 10) {
             if rows.isEmpty && !connections.isEmpty {
                 Text("Signed-out accounts are hidden.")
@@ -109,51 +114,42 @@ struct AIFleetMenuView: View {
                     .padding(8)
             }
             ForEach(rows) { entry in
-                ProviderLimitRow(entry: entry, mark: mark(for: entry), openSettings: openSettings)
+                ProviderLimitRow(entry: entry, mark: menuConnectionMark(entry, lowestID: lowestID), openSettings: openSettings)
             }
         }
     }
 
-    /// Both arrows identify a signed-in account selected for the next provider command.
-    private func mark(for entry: MenuAccountConnection) -> String {
-        menuConnectionMark(entry, lowestID: lowestConnectionID)
-    }
-
     /// ⓘ glows vermilion for errors and amber for warnings; info-only notes keep it still.
-    private var attentionColor: Color? {
-        switch MenuStatusNote.attention(in: statusNotes) {
+    private func attentionColor(_ notes: [MenuStatusNote]) -> Color? {
+        switch MenuStatusNote.attention(in: notes) {
         case .error: return FleetPalette.danger
         case .warning: return FleetPalette.warning
         default: return nil
         }
     }
 
-    /// Account notes worth reading, shown at the top of the ⓘ card instead of under rows.
-    private var statusNotes: [MenuStatusNote] {
-        fleetStatusNotes(connections: connections, accounts: accounts,
-                         codexProfiles: codexProfiles, providerLaunch: providerLaunch)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func header(connections: [MenuAccountConnection], attention: Color?) -> some View {
+        let operationStatus = self.operationStatus
+        let monitoringColor = service.isMonitoring ? FleetPalette.ready : FleetPalette.faint
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 Circle()
-                    .fill(statusDotColor)
+                    .fill(operationStatus.failed ? FleetPalette.warning : monitoringColor)
                     .frame(width: 7, height: 7)
                 Text(operationStatus.title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(operationStatus.failed ? FleetPalette.warning : FleetPalette.value)
                     .lineLimit(1)
-                InfoIndicator(attention: attentionColor, highlighted: isLegendShown)
+                InfoIndicator(attention: attention, highlighted: isLegendShown)
                     .frame(width: 18, height: 18)
                     .contentShape(Rectangle())
                     .onHover { isLegendShown = $0 }
-                    .accessibilityLabel(attentionColor == nil ? "Legend" : "Status needs attention")
+                    .accessibilityLabel(attention == nil ? "Legend" : "Status needs attention")
                 Spacer(minLength: 8)
                 HeaderIconButton(systemName: "arrow.clockwise", help: "Refresh (⌘R)", spinning: isRefreshing) {
                     refresh()
                 }
-                optionsMenu
+                optionsMenu(connections)
             }
             if let detail = operationStatus.detail {
                 HStack(spacing: 8) {
@@ -184,8 +180,8 @@ struct AIFleetMenuView: View {
         .padding(.horizontal, 16)
     }
 
-    private var optionsMenu: some View {
-        HeaderIconButton(systemName: "ellipsis.circle", help: "Options", action: showOptions)
+    private func optionsMenu(_ connections: [MenuAccountConnection]) -> some View {
+        HeaderIconButton(systemName: "ellipsis.circle", help: "Options") { showOptions(connections) }
             .background(GeometryReader { geometry in
                 Color.clear
                     .onAppear { optionsFrame = geometry.frame(in: .global) }
@@ -193,7 +189,7 @@ struct AIFleetMenuView: View {
             })
     }
 
-    private func showOptions() {
+    private func showOptions(_ connections: [MenuAccountConnection]) {
         let antigravity = connections.first { $0.status.providerID == AntigravityProfile.providerID && $0.isCurrentCLI == true }
         let menu = optionsActions(antigravity: antigravity)
         withExtendedLifetime(menu) { menu.popUp(below: optionsFrame) }
@@ -233,9 +229,9 @@ struct AIFleetMenuView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(_ connections: [MenuAccountConnection]) -> some View {
         HStack {
-            Text("Last refresh: \(lastUpdateText)")
+            Text("Last refresh: \(lastUpdateText(connections))")
             Spacer()
             Text(versionText)
         }
@@ -248,11 +244,6 @@ struct AIFleetMenuView: View {
 
     private func refresh() {
         service.refreshAll()
-    }
-
-    private var statusDotColor: Color {
-        if operationStatus.failed { return FleetPalette.warning }
-        return service.isMonitoring ? FleetPalette.ready : FleetPalette.faint
     }
 
     private var operationStatus: MenuOperationStatus {
@@ -280,8 +271,8 @@ struct AIFleetMenuView: View {
         return MenuOperationStatus(title: service.isMonitoring ? "Active" : "Paused", detail: status.title)
     }
 
-    private var lastUpdateText: String {
-        guard let updated = providers.compactMap(\.lastUpdated).max() else {
+    private func lastUpdateText(_ connections: [MenuAccountConnection]) -> String {
+        guard let updated = connections.compactMap({ $0.status.lastUpdated }).max() else {
             return "—"
         }
         return updated.formatted(date: .omitted, time: .standard)

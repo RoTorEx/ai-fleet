@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Qwen Code on an Alibaba Model Studio Token Plan key. The plan's monthly quota is not exposed
@@ -141,24 +142,10 @@ enum QwenTokenPlan {
     /// its monthly usage journals (`~/.qwen/usage/token-usage-YYYY-MM.jsonl`).
     static func localTokens(since start: Date, authType: String, models: Set<String>,
                             directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen/usage")) -> Int {
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var total = 0
-        for file in files where file.lastPathComponent.hasPrefix("token-usage-") && file.pathExtension == "jsonl" {
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            for line in text.split(whereSeparator: \.isNewline) {
-                guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                      record["authType"] as? String == authType,
-                      let model = record["model"] as? String, models.contains(model),
-                      let stamp = record["timestamp"] as? String,
-                      let time = parser.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp), time >= start,
-                      let tokens = (record["totalTokens"] as? NSNumber)?.intValue, tokens > 0 else { continue }
-                total += tokens
-            }
-        }
-        return total
+        usageJournal.tokens(since: start, authType: authType, models: models, directory: directory)
     }
+
+    private static let usageJournal = QwenUsageJournal()
 
     /// `{"per1MonthPercentage":0.0196,"per1MonthResetTime":1798646400000,"hasQuotaData":true}`:
     /// the percentage is the used fraction (the CLI's text output reads "2% used").
@@ -183,12 +170,158 @@ enum QwenTokenPlan {
         let remaining = (1 - min(1, max(0, used))) * 100
         let reset = (root["per1MonthResetTime"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
         var window = ProviderLimitWindow(id: "monthly", label: "1m", remainingPercent: remaining, resetAt: reset)
-        if let reset, let tokensSince {
+        if used >= 0.01, used < 1, let reset, let tokensSince {
             window.estimatedTokensLeft = estimateTokensLeft(localTokens: tokensSince(cycleStart(reset: reset)), usedFraction: used)
         }
         return ProviderStatus(id: "qwen", name: "Qwen", state: remaining <= 10 ? .limited : .ok,
                               detail: "\(quotaPercent(remaining)) left", lastUpdated: now,
                               remainingPercent: remaining, windowLabel: window.label, resetAt: reset,
                               limitWindows: [window], authentication: .signedIn)
+    }
+}
+
+private final class QwenUsageJournal: @unchecked Sendable {
+    private struct Query: Equatable {
+        let start: Date
+        let authType: String
+        let models: Set<String>
+        let directory: URL
+    }
+
+    private struct FileVersion: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: UInt64
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+
+        init?(_ handle: FileHandle) {
+            var value = stat()
+            guard fstat(handle.fileDescriptor, &value) == 0, value.st_size >= 0 else { return nil }
+            device = value.st_dev
+            inode = value.st_ino
+            size = UInt64(value.st_size)
+            modifiedSeconds = value.st_mtimespec.tv_sec
+            modifiedNanoseconds = value.st_mtimespec.tv_nsec
+        }
+    }
+
+    private struct Cursor {
+        let version: FileVersion
+        var offset: UInt64 = 0
+        var total = 0
+        var lastLine = 0
+        var skippingLine = false
+    }
+
+    private let lock = NSLock()
+    private var query: Query?
+    private var cursors: [URL: Cursor] = [:]
+    private let fractionalDate = ISO8601DateFormatter()
+    private let wholeDate = ISO8601DateFormatter()
+    private let month = DateFormatter()
+    private let chunkSize = 64 * 1024
+    private let maxLineSize = 256 * 1024
+
+    init() {
+        fractionalDate.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        month.locale = Locale(identifier: "en_US_POSIX")
+        month.timeZone = TimeZone(secondsFromGMT: 0)
+        month.dateFormat = "yyyy-MM"
+    }
+
+    func tokens(since start: Date, authType: String, models: Set<String>, directory: URL) -> Int {
+        guard !models.isEmpty else { return 0 }
+        let current = Query(start: start, authType: authType, models: models, directory: directory)
+        return lock.withLock {
+            if query != current {
+                query = current
+                cursors.removeAll()
+            }
+            let prefix = "token-usage-"
+            // A journal month may follow local time. At the boundary, retain the previous UTC day.
+            let firstMonth = month.string(from: start.addingTimeInterval(-86_400))
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+            var next: [URL: Cursor] = [:]
+            var total = 0
+            for file in files where file.lastPathComponent.hasPrefix(prefix) && file.pathExtension == "jsonl" {
+                let name = String(file.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
+                if name.range(of: #"^[0-9]{4}-(0[1-9]|1[0-2])$"#, options: .regularExpression) != nil,
+                   name < firstMonth { continue }
+                guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                      let cursor = try? read(file, previous: cursors[file], query: current) else { continue }
+                next[file] = cursor
+                total = Self.add(total, Self.add(cursor.total, cursor.lastLine))
+            }
+            cursors = next
+            return total
+        }
+    }
+
+    private func read(_ file: URL, previous: Cursor?, query: Query) throws -> Cursor? {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        guard let version = FileVersion(handle) else { return nil }
+        if previous?.version == version { return previous }
+        var cursor = Cursor(version: version)
+        if let previous, previous.version.device == version.device, previous.version.inode == version.inode,
+           previous.version.size < version.size {
+            cursor.offset = previous.offset
+            cursor.total = previous.total
+            cursor.skippingLine = previous.skippingLine
+        }
+        try handle.seek(toOffset: cursor.offset)
+        var position = cursor.offset
+        var pending = Data()
+        var skippingLine = cursor.skippingLine
+        while position < version.size {
+            let count = Int(min(UInt64(chunkSize), version.size - position))
+            guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else { return nil }
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 0x0A) {
+                let part = chunk[start..<newline]
+                if !skippingLine, pending.count + part.count <= maxLineSize {
+                    pending.append(part)
+                    cursor.total = Self.add(cursor.total, tokens(in: pending, query: query))
+                }
+                pending.removeAll(keepingCapacity: true)
+                skippingLine = false
+                start = newline + 1
+                cursor.offset = position + UInt64(start - chunk.startIndex)
+                cursor.skippingLine = false
+            }
+            let rest = chunk[start...]
+            if !skippingLine, pending.count + rest.count <= maxLineSize {
+                pending.append(rest)
+            } else {
+                skippingLine = true
+                pending.removeAll(keepingCapacity: true)
+            }
+            position += UInt64(chunk.count)
+        }
+        if skippingLine {
+            cursor.offset = position
+            cursor.skippingLine = true
+        } else {
+            // A complete final record can be read before its newline arrives. Commit it once that line ends.
+            cursor.lastLine = tokens(in: pending, query: query)
+        }
+        return cursor
+    }
+
+    private func tokens(in line: Data, query: Query) -> Int {
+        guard !line.isEmpty, let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              record["authType"] as? String == query.authType,
+              let model = record["model"] as? String, query.models.contains(model),
+              let stamp = record["timestamp"] as? String,
+              let time = fractionalDate.date(from: stamp) ?? wholeDate.date(from: stamp), time >= query.start,
+              let tokens = (record["totalTokens"] as? NSNumber)?.intValue, tokens > 0 else { return 0 }
+        return tokens
+    }
+
+    private static func add(_ lhs: Int, _ rhs: Int) -> Int {
+        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? Int.max : sum
     }
 }

@@ -102,3 +102,10 @@ the reset; the journal records the model but not the endpoint, so a model also
 configured on another endpoint is left out) by the used fraction: left ≈ local tokens ×
 (1 − used) / used. It ignores other devices and per-model weights. Below 1% used
 the rounded fraction is too coarse, and the estimate is omitted.
+Fleet skips monthly journals older than the estimate's interval and reuses the
+totals for unchanged files. It reads only appended records from a growing
+journal. Exhausted plans also skip the estimate.
+
+Automatic Kimi checks share the configured quota interval across the menu and
+background timer. Manual refresh keeps its own request and honors provider
+cooldown. Hiding Codex stops the timer for saved Codex quota profiles.

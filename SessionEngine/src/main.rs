@@ -1,4 +1,4 @@
-//! Private JSON-lines bridge. No network, terminal writes, or daemon installation.
+//! Private JSON-lines bridge. Terminal activity comes from the local iTerm2 socket.
 mod activity;
 mod antigravity_metadata;
 mod codex_metadata;
@@ -87,13 +87,7 @@ fn apply(
             && progress.native_metadata
             && !snapshot.metadata.contains_key(id)
         {
-            progress.native_metadata = false;
-            progress.requested_at = None;
-            progress.updated_at = None;
-            progress.question = None;
-            progress.pending_tool = None;
-            progress.pending_tool_id = None;
-            progress.question_id = None;
+            clear_metadata(progress);
         }
     }
     let mut activity_states = HashMap::new();
@@ -110,21 +104,39 @@ fn apply(
         );
     }
     for (id, metadata) in snapshot.metadata {
-        if let Some(p) = states.get_mut(&id) {
-            p.native_metadata = true;
-            p.model = metadata.model.or(p.model.take());
-            p.reasoning = metadata.reasoning.or(p.reasoning.take());
-            p.updated_at = metadata.updated_at;
-            p.requested_at = metadata.requested_at;
-            p.request = metadata.request.or(p.request.take());
-            p.last_message = metadata.last_message;
-            p.question = metadata.question;
-            p.pending_tool = metadata.pending_tool;
-            p.pending_tool_id = metadata.pending_tool_id;
-            p.question_id = metadata.question_id;
-        }
+        let p = states.entry(id).or_default();
+        p.native_metadata = true;
+        p.model = metadata.model.or(p.model.take());
+        p.reasoning = metadata.reasoning.or(p.reasoning.take());
+        p.updated_at = metadata.updated_at;
+        p.requested_at = metadata.requested_at;
+        p.request = metadata.request.or(p.request.take());
+        p.last_message = metadata.last_message;
+        p.question = metadata.question;
+        p.pending_tool = metadata.pending_tool;
+        p.pending_tool_id = metadata.pending_tool_id;
+        p.question_id = metadata.question_id;
+    }
+    // A user can open an unchanged pane without generating a screen update.
+    if let Some(focused) = snapshot.focused
+        && let Some(session) = sessions
+            .iter()
+            .find(|s| s.location.as_ref().is_some_and(|p| p.id == focused))
+        && let Some(progress) = states.get_mut(&session.id)
+    {
+        progress.acknowledge();
     }
     activity_states
+}
+
+fn clear_metadata(progress: &mut activity::Progress) {
+    progress.native_metadata = false;
+    progress.requested_at = None;
+    progress.updated_at = None;
+    progress.question = None;
+    progress.pending_tool = None;
+    progress.pending_tool_id = None;
+    progress.question_id = None;
 }
 
 fn observe_activity(
@@ -140,98 +152,14 @@ fn observe_activity(
     state
 }
 
-struct ActivityRead {
-    snapshot: activity::Snapshot,
-    working_starts: HashMap<String, SystemTime>,
-    sampled_at: SystemTime,
-    remaining: bool,
-    stalled: bool,
-    missing: bool,
-}
-
-fn read_activity(
-    sessions: &[model::Session],
-    last_samples: &HashMap<String, (Instant, SystemTime)>,
-    round_started: Instant,
-) -> anyhow::Result<ActivityRead> {
-    let table = process::scan()?;
-    let agents = process::agents(&table);
-    let (mut valid, invalid): (Vec<_>, Vec<_>) = sessions
-        .iter()
-        .filter(|session| session.location.is_some())
-        .partition(|s| model::valid_link(s, s.location.as_ref().unwrap(), &agents, &table));
-    // An interrupted pass yields at the deadline. Visit the least recently
-    // sampled panes first next time, including ones that have never been read.
-    valid.sort_by_key(|s| last_samples.get(&s.id).map(|&(instant, _)| instant));
-    let remaining = valid.partition_point(|session| {
-        last_samples
-            .get(&session.id)
-            .is_none_or(|&(instant, _)| instant < round_started)
-    });
-    let panes: Vec<_> = valid[..remaining]
-        .iter()
-        .filter_map(|s| s.location.clone())
-        .collect();
-    let observed = iterm::observe(&panes)?;
-    let sampled_at = SystemTime::now();
-    let read = valid
-        .iter()
-        .zip(&observed.texts)
-        .filter(|(_, text)| text.is_some());
-    let sampled: HashSet<_> = read.clone().map(|(s, _)| s.id.as_str()).collect();
-    let claude: Vec<_> = read
-        .clone()
-        .map(|(&s, _)| s)
-        .filter(|s| s.provider == process::Provider::Claude)
-        .collect();
-    let sampled_sessions: Vec<_> = read.map(|(&s, _)| s).collect();
-    let mut metadata = crate::session_data::read(&claude);
-    metadata.extend(codex_metadata::read(&valid, &observed.titles, &sampled));
-    metadata.extend(antigravity_metadata::read(&sampled_sessions));
-    // Reject identity reuse during the file read.
-    let mut working_starts = HashMap::new();
-    let sessions = valid
-        .iter()
-        .zip(&observed.texts)
-        .enumerate()
-        .map(|(index, (session, text))| {
-            let id = session.id.clone();
-            if !process::matches_identity(session.pid, session.started) {
-                metadata.remove(&id);
-                return (id, None);
-            }
-            let observation = text.as_deref().map(|text| {
-                let title = observed.titles.get(index).and_then(|t| t.as_deref());
-                let bound = metadata.get(&id);
-                let message = bound.and_then(|m| m.last_message.as_deref());
-                let question = bound.is_some_and(|m| m.question.is_some());
-                let observation = activity::Observation::parse(text, session.provider)
-                    .with_transcript(message, question)
-                    .with_title(title, session.provider);
-                if observation.state == activity::State::Working
-                    && let Some(start) =
-                        working_elapsed(text).and_then(|d| sampled_at.checked_sub(d))
-                {
-                    working_starts.insert(id.clone(), start);
-                }
-                observation
-            });
-            (id, observation)
-        })
-        .chain(invalid.into_iter().map(|s| (s.id.clone(), None)))
-        .collect();
-    Ok(ActivityRead {
-        snapshot: activity::Snapshot {
-            sessions,
-            focused: observed.focused,
-            metadata,
-        },
-        working_starts,
-        sampled_at,
-        remaining: observed.texts.len() < remaining,
-        stalled: observed.stalled,
-        missing: observed.missing,
-    })
+fn reads_activity(provider: process::Provider) -> bool {
+    matches!(
+        provider,
+        process::Provider::Codex
+            | process::Provider::Claude
+            | process::Provider::Kimi
+            | process::Provider::Antigravity
+    )
 }
 
 fn working_elapsed(text: &str) -> Option<Duration> {
@@ -298,7 +226,9 @@ struct ActivityCache {
     working_starts: HashMap<String, SystemTime>,
     observed_work: HashMap<String, SystemTime>,
     last_read: Option<Instant>,
-    round_started: Option<Instant>,
+    reader: iterm::screen::Reader,
+    metadata: HashMap<String, session_data::Metadata>,
+    metadata_at: Option<Instant>,
     warning: Option<String>,
 }
 
@@ -315,53 +245,118 @@ impl ActivityCache {
             .retain(|id, _| linked.contains(id.as_str()));
         self.observed_work
             .retain(|id, _| linked.contains(id.as_str()));
+        self.metadata.retain(|id, _| linked.contains(id.as_str()));
     }
 
     fn sample(
         &mut self,
         sessions: &[model::Session],
         collector: &mut model::Collector,
+        force: bool,
+        changed: bool,
     ) -> HashMap<String, &'static str> {
-        if sessions.iter().all(|session| session.location.is_none()) {
-            self.last_read = Some(Instant::now());
-            self.round_started = None;
-            self.warning = None;
-            return HashMap::new();
-        }
-        let round_started = *self.round_started.get_or_insert_with(Instant::now);
-        let result = read_activity(sessions, &self.samples, round_started);
-        let finished = Instant::now();
-        self.last_read = Some(finished);
-        let batch = match result {
-            Ok(batch) => batch,
-            Err(error) => {
-                self.round_started = None;
-                self.warning = Some(format!("iTerm2 activity unavailable: {error}"));
-                self.working_starts.clear();
-                self.observed_work.clear();
-                return HashMap::new();
-            }
-        };
+        // Collector already checked TTY and ancestry using this refresh's
+        // process table. A second full enumeration would repeat that work.
+        let linked: Vec<_> = sessions
+            .iter()
+            .filter(|s| reads_activity(s.provider) && s.location.is_some())
+            .collect();
+        let panes: Vec<_> = linked.iter().filter_map(|s| s.location.as_ref()).collect();
+        let mut batch = self.reader.sample(&panes);
         if batch.missing {
             collector.rediscover();
         }
-        self.round_started = batch.remaining.then_some(round_started);
-        self.warning = batch
-            .stalled
-            .then(|| "Some iTerm2 activity reads timed out.".into());
-        for (id, _) in &batch.snapshot.sessions {
+        self.warning = batch.warning.map(str::to_owned);
+        let sampled_at = SystemTime::now();
+        let sampled_instant = Instant::now();
+        let titles: Vec<_> = panes.iter().map(|p| batch.titles.remove(&p.id)).collect();
+        let mut fresh_metadata = HashMap::new();
+        if force
+            || changed
+            || self
+                .metadata_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(8))
+        {
+            let claude: Vec<_> = linked
+                .iter()
+                .copied()
+                .filter(|s| s.provider == process::Provider::Claude)
+                .collect();
+            if !claude.is_empty() {
+                fresh_metadata.extend(session_data::read(&claude));
+            }
+            fresh_metadata.extend(codex_metadata::read(&linked, &titles));
+            fresh_metadata.extend(antigravity_metadata::read(&linked));
+            fresh_metadata.retain(|id, _| {
+                linked
+                    .iter()
+                    .any(|s| s.id == *id && process::matches_identity(s.pid, s.started))
+            });
+            for id in self.metadata.keys() {
+                if !fresh_metadata.contains_key(id)
+                    && let Some(progress) = self.states.get_mut(id)
+                {
+                    clear_metadata(progress);
+                }
+            }
+            self.metadata.clone_from(&fresh_metadata);
+            self.metadata_at = Some(Instant::now());
+        }
+
+        let mut observations = Vec::new();
+        for ((session, pane), title) in linked.iter().zip(panes).zip(titles) {
+            let Some(text) = batch.texts.remove(&pane.id) else {
+                continue;
+            };
+            if !process::matches_identity(session.pid, session.started) {
+                self.metadata.remove(&session.id);
+                fresh_metadata.remove(&session.id);
+                self.samples.remove(&session.id);
+                self.states.remove(&session.id);
+                self.working_starts.remove(&session.id);
+                self.observed_work.remove(&session.id);
+                continue;
+            }
+            let id = &session.id;
+            let bound = self.metadata.get(id);
+            let observation = activity::Observation::parse(&text, session.provider)
+                .with_transcript(
+                    bound.and_then(|m| m.last_message.as_deref()),
+                    bound.is_some_and(|m| m.question.is_some()),
+                )
+                .with_title(title.as_deref(), session.provider);
+            if let Some(metadata) = bound {
+                fresh_metadata
+                    .entry(id.clone())
+                    .or_insert_with(|| metadata.clone());
+            }
             let previous = self
                 .samples
-                .insert(id.clone(), (finished, batch.sampled_at));
-            if previous
-                .is_some_and(|(time, _)| finished.duration_since(time) > Duration::from_secs(15))
-            {
+                .insert(id.clone(), (sampled_instant, sampled_at));
+            if previous.is_some_and(|(time, _)| {
+                sampled_instant.duration_since(time) > Duration::from_secs(15)
+            }) {
                 self.observed_work.remove(id);
             }
             self.working_starts.remove(id);
+            if observation.state == activity::State::Working
+                && let Some(start) = working_elapsed(&text).and_then(|d| sampled_at.checked_sub(d))
+            {
+                self.working_starts.insert(id.clone(), start);
+            }
+            observations.push((id.clone(), Some(observation)));
         }
-        self.working_starts.extend(batch.working_starts);
-        apply(batch.snapshot, sessions, &mut self.states)
+        self.last_read = Some(Instant::now());
+        let focused = (!linked.is_empty()).then(iterm::focused).flatten();
+        apply(
+            activity::Snapshot {
+                sessions: observations,
+                focused,
+                metadata: fresh_metadata,
+            },
+            sessions,
+            &mut self.states,
+        )
     }
 
     fn rows(
@@ -451,7 +446,6 @@ fn main() {
                     activity.retain_linked(&found);
                     let should_sample = request.force
                         || changed
-                        || activity.round_started.is_some()
                         || activity
                             .last_read
                             .is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
@@ -473,7 +467,7 @@ fn main() {
                         );
                     }
                     let fresh = if should_sample {
-                        activity.sample(&found, &mut collector)
+                        activity.sample(&found, &mut collector, request.force, changed)
                     } else {
                         HashMap::new()
                     };
@@ -483,7 +477,7 @@ fn main() {
                         "observedAt": timestamp(Some(SystemTime::now())),
                         "warning": collector.warning().or(activity.warning.as_deref()),
                         "linking": collector.linking(),
-                        "continueRefresh": collector.linking() || activity.round_started.is_some(),
+                        "continueRefresh": collector.linking(),
                     }))
                 })();
                 if result.is_err() {

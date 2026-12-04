@@ -30,8 +30,10 @@ indicators. Its list scrolls when the menu reaches 80% of the visible screen.
 Click a row to open its exact iTerm2 window/tab/split; the overview stays open.
 Escape or an outside click closes it. The engine ships inside the app; installed
 releases need no separate tool or Rust toolchain. Source
-builds also need the current stable Rust toolchain. iTerm2 access may require
-macOS Automation permission; project metadata may require Documents access.
+builds also need the current stable Rust toolchain. iTerm2 discovery and Jump
+use macOS Automation permission. For activity, enable **Settings → General →
+Magic → Enable Python API** in iTerm2. Fleet uses this local API directly.
+Project metadata may require Documents access.
 
 Only local interactive sessions in iTerm2 are supported. Codex/Claude retain
 verified activity and transcript parsing. Kimi Code has its own parser for

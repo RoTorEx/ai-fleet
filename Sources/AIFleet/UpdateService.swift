@@ -266,17 +266,12 @@ enum ReleaseUpdater {
     }
 
     private static func run(_ executable: String, arguments: [String]) throws {
-        let process = Process()
-        let errorPipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errorPipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let data = try? errorPipe.fileHandleForReading.readToEnd()
-            let detail = data.flatMap { String(data: $0, encoding: .utf8) }?
+        guard let result = LocalCommandReader.readWithError(executableURL: URL(fileURLWithPath: executable),
+                                                              arguments: arguments, timeout: 60) else {
+            throw UpdateError.validationFailed("The system tool did not finish.")
+        }
+        guard result.exitCode == 0 else {
+            let detail = String(data: result.error, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw UpdateError.validationFailed(detail)
         }

@@ -8,7 +8,8 @@ Tabs split the full width and look like bookmarks: the active tab and its page
 are one shape. Click a tab or press ← / →, which wrap around; the last tab is
 remembered across openings and restarts. An amber dot on Agents flags a session waiting for approval or
 an answer. The session engine runs while the menu is open or agent session
-alerts are enabled. Processes rescans while the menu is open so its tab shows a count. The menu grows up to
+alerts are enabled. Processes reads the count when the menu opens and rescans
+while its tab is selected. The menu grows up to
 80% of the screen's visible height; past that only the active tab scrolls, with
 a terminal-style overlay scroller. No Command-A registration remains.
 
@@ -88,8 +89,8 @@ notifications, described under Lifecycle and defaults.
 ## Lifecycle and defaults
 
 One private fleet-session-engine ships inside Contents/MacOS. Protocol-1 JSON
-lines travel over pipes with request IDs. Commands are refresh and jump; no shell,
-external CLI lookup, sockets or daemon installation are needed.
+lines travel over pipes with request IDs. Commands are refresh and jump. The
+engine connects directly to iTerm2's local API socket for activity.
 
 General → Monitoring sets the inventory interval from 1 to 10 seconds in
 whole-second steps. The 2-second default keeps discovery responsive. Inventory
@@ -103,29 +104,29 @@ reading activity. While discovery is in progress, unmatched rows say
 appear above the list and in Logs.
 
 Window and Git mapping is cached for 30 seconds and refreshed on new identities
-or manual refresh. Discovery and activity each have a 5-second budget for
-starting further pane reads. Discovery resumes at the next unread location.
-A vanished tab or a timed-out pane preserves
-other successful locations and any prior links still supported by process
-evidence. A complete discovery replaces that cache. Activity is sampled at
-most every 5 seconds, immediately on new observation, manual refresh or
-inventory change. When a pass runs out of time, activity continues with the
-least recently sampled panes first and visits each pane once per pass.
-Unfinished passes continue after 1 second so a long regular polling interval
-doesn't delay the remaining panels. This yields time between batches while
-keeping work within a pass sequential. Short events
-between reads may be missed. One pane's unavailable activity stays Unknown for
-that sample. Fleet reads local iTerm2 panes through native Apple Events using
-its existing Automation access and narrows discovery to TTYs of observed
-agents, including those started interactively through tools such as Lens when
-they inherit that TTY. Jump keeps an independent worker and revalidates the
-exact pane before selecting it.
+or manual refresh. Discovery uses a five-second budget, narrows Apple Events to
+the TTYs of observed agents, and resumes at the next poll. When a tab vanishes
+or a lookup times out, Fleet keeps the successful locations and any prior links
+still supported by process evidence. A failed discovery retries on a regular
+poll after a five-second pause. A complete discovery replaces the cache.
+Jump uses its own worker and revalidates the exact pane before selecting it.
+
+Activity is checked on observation start, manual refresh, and inventory
+changes, with at least five seconds between ordinary reads. Fleet requests
+the last 24 lines from iTerm2's authenticated local API and limits the
+resulting text to 8 KiB per pane. It handles up to 48 panes in a two-second
+batch after connecting and prioritizes panes it attempted least recently.
+Qwen and Grok require no pane text. Provider metadata has its own cadence and
+requires a verified process binding. Short screen events can fall between polls.
+If the iTerm2 API is unavailable, process inventory and Jump remain available.
+New panes show Unknown and cached activity ages until observation recovers.
 
 Visible Agents keeps updating after loss of keyboard focus; the standalone TUI's
 60-second user-idle sleep does not apply here. Closing the menu with alerts off,
 turning alerts off with the menu closed, or quitting sends EOF. Workers finish
-bounded in-flight work. Scans never overlap in Swift. A
-pending scan or pane activity older than 15 seconds is marked stale. An unconfirmed Jump after 8 seconds
+bounded in-flight work. A replacement engine waits for the previous worker to
+exit. A pending scan or pane activity older than 15 seconds is marked stale.
+An unconfirmed Jump after 8 seconds
 becomes retryable. Those deadlines bound UI uncertainty rather than establish
 process death. Replies must match request ID and connection generation. Failed
 scans retain and mark the last snapshot stale; activity animations stop.
@@ -325,8 +326,8 @@ launch executable, so an update cannot hide a process still using an unlinked
 old binary. Permission failures never use that fallback. Prompts and environment
 are not exported or logged; only executable/initial runtime arguments are retained
 for process recognition. UID and start identity are checked around collection. The visible list
-refreshes every 3 seconds to show exits/restarts promptly without a permanent scan.
-The timer stops when the menu closes.
+refreshes every 3 seconds while Processes is selected to show exits and restarts.
+Changing tabs or closing the menu stops the timer.
 
 Each row offers Stop (SIGTERM) and Force Quit (SIGKILL), with confirmation naming
 the selected PIDs and the effect on conversations/tools. Stop all background

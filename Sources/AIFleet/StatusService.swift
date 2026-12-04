@@ -29,6 +29,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     @Published var notificationsEnabled = false
 
     private var timer: Timer?
+    private var quotaInterval: TimeInterval = 60
     private var task: Task<Void, Never>?
     private let session: URLSession
     private let codexQuotaPoller: QuotaRequestPoller
@@ -77,7 +78,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         session = URLSession(configuration: .ephemeral)
         connectionCheck = nil
         codexQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.codex, reuseInterval: QuotaRequestPoller.codexReuseInterval)
-        kimiQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.kimi, reuseInterval: 0)
+        kimiQuotaPoller = QuotaRequestPoller(provider: ProviderCatalog.kimi, reuseInterval: 60)
         accountSignOutAlerts = AccountSignOutAlerts(defaults: .standard, home: FileManager.default.homeDirectoryForCurrentUser)
         super.init()
     }
@@ -87,7 +88,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         self.connectionCheck = connectionCheck
         codexQuotaPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.codex,
                                              reuseInterval: QuotaRequestPoller.codexReuseInterval)
-        kimiQuotaPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.kimi, reuseInterval: 0)
+        kimiQuotaPoller = QuotaRequestPoller(defaults: nil, provider: ProviderCatalog.kimi, reuseInterval: 60)
         accountSignOutAlerts = nil
         super.init()
     }
@@ -185,6 +186,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     func start(pollEvery interval: TimeInterval) {
         guard !isMonitoring else { return }
         isMonitoring = true
+        quotaInterval = interval
         if notificationsAvailable {
             configureNotifications()
         }
@@ -194,6 +196,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     func scheduleQuotaChecks(every interval: TimeInterval) {
         guard isMonitoring else { return }
+        quotaInterval = interval
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
             Task { @MainActor in
@@ -284,11 +287,10 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             let connections = ProviderCatalog.all.filter { !$0.executableNames.isEmpty }.map { ProviderConnection.global($0.id) }
                 + AccountStore.shared.visibleAccounts.compactMap { $0.connection(for: GLMCodingPlan.providerID) }
             var results: [ProviderStatus] = []
-            await withTaskGroup(of: ProviderStatus.self) { group in
-                for connection in connections {
-                    group.addTask { await self.checkConnection(connection, manualRequestID: manualRequestID) }
-                }
-                for await result in group { results.append(result) }
+            await QuotaRefreshBatch.run(connections, measure: {
+                await self.checkConnection($0, manualRequestID: manualRequestID)
+            }) { _, result in
+                results.append(result)
             }
             guard !Task.isCancelled else { return }
             let accounts = AccountStore.shared
@@ -453,8 +455,8 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
         guard let provider = ProviderCatalog.definition(for: connection.providerID) else {
             return connection.status(from: LocalProviderAuth.unknown.status(for: ProviderCatalog.claude))
         }
-        guard ProviderCatalog.isInstalled(provider) else { return connection.status(from: Self.notInstalledStatus(for: provider)) }
         guard AppSettings.shared.isEnabled(provider.id) else { return connection.status(from: Self.disabledStatus(for: provider)) }
+        guard ProviderCatalog.isInstalled(provider) else { return connection.status(from: Self.notInstalledStatus(for: provider)) }
         let result: ProviderStatus
         switch provider.id {
         case GLMCodingPlan.providerID: result = await GLMCodingPlan.check(connection, manualRequestID: manualRequestID)
@@ -799,7 +801,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
            let credential = [auth.refreshToken, auth.accessToken].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
             let source = kimiEnvironment(connection).usagesURL.absoluteString + "\u{0}" + credential
             let key = SHA256.hash(data: Data(source.utf8)).description
-            let result = await kimiQuotaPoller.status(key: key, manualRequestID: manualRequestID) {
+            let result = await kimiQuotaPoller.status(key: key, manualRequestID: manualRequestID, automaticInterval: quotaInterval) {
                 await self.checkKimiCode(auth: auth, connection: connection)
             }
             if result.state != .noKey {
@@ -812,7 +814,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             return Self.unavailableStatus(for: ProviderCatalog.kimi)
         }
         let digest = SHA256.hash(data: Data(("balance\u{0}" + key).utf8)).description
-        return await kimiQuotaPoller.status(key: digest, manualRequestID: manualRequestID) {
+        return await kimiQuotaPoller.status(key: digest, manualRequestID: manualRequestID, automaticInterval: quotaInterval) {
             await self.fetchKimiBalance(key: key)
         }
     }

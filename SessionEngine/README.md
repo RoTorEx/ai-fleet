@@ -14,7 +14,8 @@ All of it is Fleet code and is changed here directly:
 | `src/main.rs` | JSON-lines protocol, scan and Jump workers, row assembly |
 | `src/process.rs`, `src/command.rs` | provider process discovery and identity |
 | `src/model.rs` | sessions, pane linkage, Jump validation |
-| `src/iterm.rs`, `src/iterm_bridge.m` | native iTerm2 pane discovery, screen and title samples, Jump |
+| `src/iterm.rs`, `src/iterm_bridge.m` | native iTerm2 pane discovery, focus, API authorization, Jump |
+| `src/iterm_api.rs` | bounded screen and title reads over iTerm2's local WebSocket |
 | `src/content.rs`, `src/activity.rs` | screen parsing, state and reply/attention tracking |
 | `src/session_data.rs`, `src/codex_metadata.rs`, `src/antigravity_metadata.rs` | transcript binding, messages and pending questions |
 
@@ -38,10 +39,14 @@ With `progressive: true`, a refresh may emit interim `inventory` responses
 with the same request ID before its final `snapshot`. Inventory responses
 carry no fresh activity. A nonfatal `warning` describes unavailable iTerm2
 data, `linking` indicates a discovery pass still in progress, and
-`continueRefresh` indicates that another refresh should finish pending pane
-reads before the next regular poll.
+`continueRefresh` indicates a discovery pass that can resume on the next poll.
 EOF joins workers and drops their helpers. There is no accepted terminal text or
 shell command. Product/lifecycle contract: business/agents.md in the parent.
+
+The API client uses the peer PID and a single-use Apple Events cookie to
+connect to iTerm2. It issues request-driven reads using the
+[iTerm2 v3.7.9 protocol](https://github.com/gnachman/iTerm2/blob/v3.7.9/proto/api.proto).
+Each screen request specifies a 24-line tail before iTerm2 constructs the reply.
 
 Additive row dataVersion 1 exposes process identity, activity sample time,
 provider message/request times and a work-time source. The complete meanings,

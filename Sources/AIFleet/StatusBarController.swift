@@ -265,7 +265,7 @@ final class StatusBarController: NSObject {
                        CodexMonitoringStore.shared.objectWillChange, ProviderLaunchStore.shared.objectWillChange,
                        AppSettings.shared.objectWillChange]
         attentionObservation = Publishers.MergeMany(changes)
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(25), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateAttention(service: service) }
         updateAttention(service: service)
 
