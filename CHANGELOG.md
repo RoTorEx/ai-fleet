@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.11] - 2026-12-09
+
 - Show when a newer provider CLI is available: a blue arrow on that provider's rows and a dot on the options button. Update it from the row's menu or from **CLI Updates** in the options menu. Homebrew formulae update at once and keep the previous version for running sessions; casks and npm packages wait until the sessions using their files end.
 - Offer **Launch Antigravity in Terminal** in the options menu only for a separate Fleet profile, not for the native login that plain `agy` already opens.
 
