@@ -302,7 +302,7 @@ private struct ConnectionRow: View {
                                                      confirmTerminalSetup: confirmTerminalSwitchSetup)
                     }
                     .help(connection.providerID == AntigravityProfile.providerID
-                          ? "Select the default account for Antigravity launches from AI Fleet."
+                          ? "Make this account the login that agy uses."
                           : "Select the default account for ordinary \(name) commands.")
                 }
                 if connection.providerID == GLMCodingPlan.providerID {

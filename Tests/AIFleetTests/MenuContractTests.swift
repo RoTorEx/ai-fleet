@@ -65,28 +65,6 @@ final class MenuContractTests: XCTestCase {
         let actions = ProviderLimitRow(entry: entry, mark: "", openSettings: {}).accountActions().makeMenu().items
         XCTAssertTrue(actions.contains { $0.title == "Switch to Antigravity (β)" })
         XCTAssertTrue(actions.contains { $0.title == "Launch in Terminal" })
-        let view = AIFleetMenuView(openSettings: {}, openLogs: {},
-                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
-        var current = entry
-        current.isCurrentCLI = true
-        XCTAssertEqual(view.optionsActions(antigravity: current).makeMenu().items.first?.title,
-                       "Launch Antigravity (β) in Terminal")
-    }
-
-    @MainActor
-    func testOptionsOmitAntigravityLaunchForTheNativeLogin() {
-        // Plain `agy` already opens the native login, so the options menu adds nothing for it.
-        let connection = ProviderConnection.global("antigravity")
-        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Personal", email: "native@example.test",
-                                   connections: [connection])
-        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
-                                    lastUpdated: .now, authentication: .signedIn)
-        let entry = MenuAccountConnection(account: account, connection: connection, status: status,
-                                          isSelected: true, isCurrentCLI: true)
-        let view = AIFleetMenuView(openSettings: {}, openLogs: {},
-                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
-        XCTAssertEqual(view.optionsActions(antigravity: entry).makeMenu().items.map(\.title),
-                       ["Integrations", "Logs", "Settings…", "Quit"])
     }
 
     @MainActor

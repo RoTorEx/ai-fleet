@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Make Antigravity Switch change the login plain `agy` uses in every terminal. Fleet keeps the replaced login in its own account first and never replaces a login that no Fleet account holds. The options menu no longer has a separate Antigravity launch item.
+
 - Make the CLI update marks quieter: a small gray arrow and dot, and a faint clock while a requested update waits for running sessions.
 - Keep a failed CLI update visible as `Retry … · failed` with its error instead of letting a later success hide it, and never run an update check during an install.
 - Let sessions left on an already removed cask version stop delaying the next update of that cask.

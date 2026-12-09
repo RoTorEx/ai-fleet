@@ -42,12 +42,26 @@ module owns sign-in state and quota.
   expected email. A failed, cancelled or wrong-account sign-in keeps the
   preceding connection. Older CLIs can sign in interactively with `agy` and
   import their native login.
-- **Switch** selects the account for the next **Launch Antigravity in Terminal**
-  in Fleet's options menu. The item appears only for a separate Fleet profile;
-  the native login is what plain `agy` already opens. **Launch in Terminal** on a row opens that account
-  without changing the selection. Both check the login before starting the
-  installed CLI. Running sessions retain their credentials. Direct `agy`
-  commands use the native login in Keychain.
+- **Switch** makes the chosen account the native login, so plain `agy` in any
+  terminal opens it. The CLI has no environment variable that selects a
+  profile, and Fleet adds no wrapper, so Switch replaces the Keychain item
+  (service `gemini`, account `antigravity`) with that account's login:
+  1. Fleet reads the current item. The login it holds is saved first into its
+     owner's Fleet file profile, which Fleet creates when that account only had
+     the native login. A login that belongs to no Fleet account is never
+     replaced; Switch asks to connect it first.
+  2. Fleet writes the chosen account's saved login with `security -i`, which
+     reads the command from standard input so the token never appears in the
+     process list, and `-U`, which keeps the item the CLI created. It reads the
+     item back and accepts only the expected email.
+  3. Every account now has its own file profile. Quota for each comes from
+     that profile; the Keychain item is the copy plain `agy` uses.
+  Sessions already running keep the login they started with. An account
+  without a saved login must use **Sign in with Google** first. A Fleet store
+  for any home other than the user's own keeps the item in memory, so tests
+  never touch the real login.
+- **Launch in Terminal** on a row opens that account without changing the
+  selection. It checks the login before starting the installed CLI.
 - **Sign out** clears only the selected Fleet file login after earlier quota
   reads finish and the profile has no live Fleet session. For an imported
   native login it opens Antigravity's `/logout` flow in the configured terminal.

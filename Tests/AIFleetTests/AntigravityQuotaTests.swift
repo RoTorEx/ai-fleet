@@ -172,7 +172,7 @@ final class AntigravityQuotaTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchKeepsTwoAntigravityProfilesAndOnlySetsFleetDefault() throws {
+    func testSwitchMovesEachAccountLoginIntoTheNativeLoginAndKeepsBothProfiles() throws {
         let suite = TestDefaults.suite("antigravity-launch")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { TestDefaults.remove(suite, from: defaults) }
@@ -187,6 +187,11 @@ final class AntigravityQuotaTests: XCTestCase {
             ProviderLaunchProfile(providerID: "antigravity", accountID: $0.id, email: $0.email,
                                   native: false, credentialHomeID: UUID().uuidString)
         }
+        for (account, profile) in zip(accounts, profiles) {
+            try ProviderTerminalLaunch.prepare(profile, home: home)
+            let login = #"{"token":{"access_token":"a","refresh_token":"r-\#(account.email)"},"id_token_email":"\#(account.email)"}"#
+            try AntigravityNativeLogin.save(Data(login.utf8), to: ProviderTerminalLaunch.directory(profile, home: home))
+        }
         defaults.set(try JSONEncoder().encode(profiles), forKey: ProviderTerminalLaunch.defaultsKey)
         let store = ProviderLaunchStore(defaults: defaults, home: home)
         let environment = ["PATH": home.path, "GEMINI_API_KEY": "fixture"]
@@ -195,9 +200,12 @@ final class AntigravityQuotaTests: XCTestCase {
             let identity = ProviderAccountIdentity(email: account.email, organizationID: nil, organizationName: nil, subscriptionType: nil)
             let observed = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
                                           lastUpdated: .now, account: identity, authentication: .signedIn)
-            store.switchAccount(account, providerID: "antigravity", global: observed, observed: observed,
+            store.switchAccount(account, providerID: "antigravity", global: observed, observed: observed, accounts: accounts,
                                 environment: environment, confirmTerminalSetup: { XCTFail("Fleet uses its own launch action"); return false })
+            XCTAssertFalse(store.messageIsError, store.message ?? "")
             XCTAssertEqual(store.selected["antigravity"], account.id)
+            // Plain agy now reads this account's login.
+            XCTAssertEqual(try store.antigravityKeychain.read().flatMap(AntigravityNativeLogin.email), account.email)
             let plan = try ProviderTerminalLaunch.plan("antigravity", arguments: [], home: home,
                 environment: environment, explicitProfile: try store.terminalProfile(for: account, providerID: "antigravity"))
             let directory = try XCTUnwrap(plan.directory)

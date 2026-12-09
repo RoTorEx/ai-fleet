@@ -295,8 +295,23 @@ final class ProviderLaunchStore: ObservableObject {
     private let defaults: UserDefaults
     private let home: URL
 
+    /// The Keychain login plain `agy` reads. A store for any other home (tests, previews) keeps
+    /// it in memory, so it can never read or replace the real login.
+    struct NativeLoginStore {
+        var read: () throws -> Data?
+        var write: (Data) throws -> Void
+    }
+    var antigravityKeychain: NativeLoginStore
+
     init(defaults: UserDefaults = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.defaults = defaults; self.home = home
+        if home.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path {
+            antigravityKeychain = NativeLoginStore(read: AntigravityNativeLogin.read, write: AntigravityNativeLogin.write)
+        } else {
+            final class Box { var login: Data? }
+            let box = Box()
+            antigravityKeychain = NativeLoginStore(read: { box.login }, write: { box.login = $0 })
+        }
         let storedProfiles = defaults.data(forKey: ProviderTerminalLaunch.defaultsKey)
             .flatMap { try? JSONDecoder().decode([ProviderLaunchProfile].self, from: $0) } ?? []
         profiles = storedProfiles.filter { ProviderTerminalLaunch.providers.contains($0.providerID) }
@@ -361,6 +376,52 @@ final class ProviderLaunchStore: ObservableObject {
         }
     }
 
+    /// Puts the chosen account's login into the Keychain item that plain `agy` reads. The login
+    /// it replaces is first saved in its owner's Fleet profile, which is created when the owner
+    /// only had the native login, so every account can be switched back to later.
+    func switchAntigravityLogin(to account: FleetAccount,
+                                accounts suppliedAccounts: [FleetAccount]? = nil) throws {
+        let providerID = AntigravityProfile.providerID
+        let accounts = suppliedAccounts ?? AccountStore.shared.accounts
+        let target = ConnectionIdentity.normalize(account.email)
+        let current = try antigravityKeychain.read()
+        let currentEmail = current.flatMap(AntigravityNativeLogin.email)
+        if let current, let currentEmail, currentEmail != target {
+            guard let owner = accounts.first(where: {
+                ConnectionIdentity.normalize($0.email) == currentEmail && $0.connection(for: providerID) != nil
+            }) else {
+                throw AntigravityNativeLogin.Failure(errorDescription:
+                    "agy is signed in as \(currentEmail), which no AI Fleet account holds. Connect it in Settings → Accounts first so Switch can keep that login.")
+            }
+            if let saved = profile(providerID, accountID: owner.id), !saved.native {
+                try AntigravityNativeLogin.save(current, to: ProviderTerminalLaunch.directory(saved, home: home))
+            } else {
+                let created = ProviderLaunchProfile(providerID: providerID, accountID: owner.id, email: currentEmail,
+                                                    native: false, credentialHomeID: UUID().uuidString)
+                let directory = try ProviderTerminalLaunch.directory(created, home: home)
+                try ProviderTerminalLaunch.prepare(created, home: home)
+                try AntigravityNativeLogin.save(current, to: directory)
+                profiles.removeAll { $0.providerID == providerID && $0.accountID == owner.id }
+                profiles.append(created)
+                save()
+            }
+        }
+        if currentEmail != target {
+            guard let saved = profile(providerID, accountID: account.id), !saved.native else {
+                throw AntigravityNativeLogin.Failure(errorDescription:
+                    "\(account.email) has no saved Antigravity login. Use Sign in with Google for this account first.")
+            }
+            let json = try AntigravityNativeLogin.load(from: ProviderTerminalLaunch.directory(saved, home: home))
+            guard AntigravityNativeLogin.email(json) == target else {
+                throw AntigravityNativeLogin.Failure(errorDescription:
+                    "The saved login for this account belongs to another Google account. Sign in with Google again.")
+            }
+            try antigravityKeychain.write(json)
+        }
+        selected[providerID] = account.id
+        save()
+    }
+
     func installShellIntegration() {
         do { try ShellLaunchEnvironment.install(home: home) }
         catch { message = "Terminal switching: \(error.localizedDescription)"; messageIsError = true }
@@ -374,6 +435,7 @@ final class ProviderLaunchStore: ObservableObject {
 
     func switchAccount(_ account: FleetAccount, providerID: String, global: ProviderStatus,
                        observed: ProviderStatus? = nil,
+                       accounts: [FleetAccount]? = nil,
                        environment: [String: String] = ProcessInfo.processInfo.environment,
                        confirmTerminalSetup: (() -> Bool)? = nil) {
         guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
@@ -387,11 +449,10 @@ final class ProviderLaunchStore: ObservableObject {
                       identity.email == ConnectionIdentity.normalize(account.email) else {
                     throw ProviderTerminalLaunch.Failure.invalidProfile
                 }
-                let profile = try terminalProfile(for: account, providerID: providerID)
-                try ProviderTerminalLaunch.validateCredentialPaths(profile, home: home)
-                selected[providerID] = account.id
-                save()
-                message = "Account selected for the next Antigravity launch from AI Fleet."
+                try switchAntigravityLogin(to: account, accounts: accounts)
+                message = "agy now uses \(account.email). Sessions already running keep the login they started with."
+                messageIsError = false
+                StatusService.shared.refresh()
                 return
             }
             if !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
@@ -594,7 +655,7 @@ final class ProviderLaunchStore: ObservableObject {
                        let source = connection(profile, accounts: accounts.accounts) {
                         statusService.applyScopedStatus(status, connection: source, expectedEmail: identity.email, presentation: original)
                     }
-                    message = "Sign-in finished. Use Switch to choose the default for Antigravity launches from AI Fleet."
+                    message = "Sign-in finished. Use Switch to make agy use this account."
                 } catch {
                     message = error.localizedDescription
                     messageIsError = !operation.isCancelled

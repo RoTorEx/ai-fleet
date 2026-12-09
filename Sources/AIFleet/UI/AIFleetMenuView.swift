@@ -209,12 +209,11 @@ struct AIFleetMenuView: View {
     }
 
     private func showOptions(_ connections: [MenuAccountConnection]) {
-        let antigravity = connections.first { $0.status.providerID == AntigravityProfile.providerID && $0.isCurrentCLI == true }
-        let menu = optionsActions(antigravity: antigravity, updates: visibleUpdates)
+        let menu = optionsActions(updates: visibleUpdates)
         withExtendedLifetime(menu) { menu.popUp(below: optionsFrame) }
     }
 
-    func optionsActions(antigravity: MenuAccountConnection? = nil, updates: [VendorUpdate] = []) -> ActionMenu {
+    func optionsActions(updates: [VendorUpdate] = []) -> ActionMenu {
         let integrations = FleetIntegrations.Integration.allCases.map { integration in
             ActionMenu.Item(title: integration.rawValue, enabled: integration.executable != nil) {
                 openIntegration(integration)
@@ -236,14 +235,6 @@ struct AIFleetMenuView: View {
                 children.append(.init(title: "Update All", enabled: !open.isEmpty) { store.install(open) })
             }
             items.insert(.init(title: "CLI Updates (\(updates.count))", children: children) {}, at: 0)
-        }
-        // The native login is what plain `agy` already opens, so only a separate Fleet profile
-        // chosen with Switch earns a launch item here.
-        if let antigravity, !antigravity.account.badge.isEmpty, !antigravity.connection.isNativeDefault {
-            items.insert(.init(title: "Launch Antigravity (\(antigravity.account.badge)) in Terminal",
-                enabled: antigravity.status.authentication == .signedIn && !providerLaunch.busy) {
-                    Task { await providerLaunch.launchInTerminal(accountID: antigravity.account.id, connection: antigravity.connection) }
-                }, at: 0)
         }
         return ActionMenu(items: items)
     }

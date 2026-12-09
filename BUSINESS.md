@@ -65,9 +65,10 @@ bill users.
   for five-hour and weekly quotas. The default Gemini pool shows the period
   alone. Other pools show their model family in parentheses. Fleet can start
   Google's browser sign-in through the CLI's Agent Client Protocol. Fleet checks
-  the CLI's file-backed storage before using an isolated login. Switch chooses
-  the default for Antigravity launches from Fleet. Ordinary `agy` commands use
-  the native login. Launch in Terminal opens the chosen account's verified login.
+  the CLI's file-backed storage before using an isolated login. Switch makes
+  the chosen account the native Keychain login, so ordinary `agy` commands
+  open it; the replaced login is kept in its owner's Fleet profile first.
+  Launch in Terminal opens the chosen account's verified login.
   Remove disconnects the link until the next explicit import or sign-in.
   [Antigravity](business/antigravity.md) owns these rules.
 - GLM shows Z.ai Coding Plan quota for each explicitly linked API key. Its
@@ -144,9 +145,7 @@ bill users.
   needed. Each integration stays disabled when its executable is unavailable.
   The native Options menu contains the Integrations submenu, Logs,
   Settings… and Quit in that order. A **CLI Updates** submenu leads it while
-  a provider CLI has a newer version; see [Provider CLI updates](business/provider-updates.md).
-  **Launch Antigravity in Terminal** leads it only while Switch has chosen a
-  separate Fleet Antigravity profile; plain `agy` already opens the native login. Only Settings and Quit display keyboard shortcuts in
+  a provider CLI has a newer version; see [Provider CLI updates](business/provider-updates.md). Only Settings and Quit display keyboard shortcuts in
   this menu. Logs shows current app issues.
   The menu grows to 80% of the screen's visible
   height, after which only the active tab scrolls (header, tabs and footer never scroll). The menu has no command that updates AI Fleet itself. The footer shows
