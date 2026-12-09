@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Auto-dismiss all agent notifications (`✅`, `💬`, `✋`, `⛔`) as soon as you view the session's iTerm2 pane (checked on every poll, not only every 5s screen read), and expire all agent alerts after **Auto-clear agent alerts** (default **10 min**).
+- Auto-clear quota, sign-out, legacy `aifleet-drain-*`, and test notifications via a periodic delivered-notification TTL sweeper (**Auto-clear quota alerts**, default **30 min**), add 2% hysteresis to quota threshold re-arming, and clear delivered agent banners when agent alerts are turned off.
+
 ## [2.1.0] - 2026-12-09
 
 - Add 1-click **Switch** button on hover in the Providers menu with toast confirmation, plus the `ai-fleet` CLI switcher in `ai-fleet.zsh` (`ai-fleet status`, `ai-fleet use <provider> <account>`, shorthand `ai-fleet <provider> <account>`) that updates the current shell immediately and syncs with the running app.

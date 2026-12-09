@@ -63,9 +63,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.agents.notifyOnReplyReady = enabled
             }
             .store(in: &cancellables)
-        settings.$agentReplyTTLMinutes
+        settings.$agentAlertTTLMinutes
             .sink { [weak self] minutes in
-                self?.agents.replyTTL = TimeInterval(minutes * 60)
+                self?.agents.alertTTL = TimeInterval(minutes * 60)
+                NotificationService.shared.sweepExpiredNotifications()
+            }
+            .store(in: &cancellables)
+        settings.$quotaAlertTTLMinutes
+            .dropFirst()
+            .sink { _ in
+                NotificationService.shared.sweepExpiredNotifications()
             }
             .store(in: &cancellables)
         ProviderLaunchStore.shared.installShellIntegration()

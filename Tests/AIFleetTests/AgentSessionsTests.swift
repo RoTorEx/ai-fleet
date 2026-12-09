@@ -229,19 +229,23 @@ final class AgentSessionsTests: XCTestCase {
     }
 
     func testAlertStaysUntilItsSessionIsOpenedMovesOnOrEnds() throws {
-        func state(_ state: String, id: String = "7-10") throws -> [AgentSession] {
-            let row = #"{"id":"\#(id)","provider":"codex","project":"/work","title":"Codex","state":"\#(state)","explanation":"","location":null}"#
+        func state(_ state: String, id: String = "7-10", focused: Bool = false) throws -> [AgentSession] {
+            let row = #"{"id":"\#(id)","provider":"codex","project":"/work","title":"Codex","state":"\#(state)","explanation":"","location":null,"focused":\#(focused)}"#
             return [try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))]
         }
-        let done = try alert(.replyReady), question = try alert(.question)
+        let done = try alert(.replyReady), question = try alert(.question), approval = try alert(.approval), blocked = try alert(.blocked)
         XCTAssertTrue(done.isCurrent(in: try state("New reply")))
         XCTAssertFalse(done.isCurrent(in: try state("Opened")), "Viewing the pane ends a Done alert")
         XCTAssertFalse(done.isCurrent(in: try state("Working")), "So does new work")
         XCTAssertFalse(done.isCurrent(in: try state("New reply", id: "9-1")), "And the session ending")
-        XCTAssertTrue(question.isCurrent(in: try state("Question")), "A question waits however often it is viewed")
+        XCTAssertTrue(question.isCurrent(in: try state("Question")), "An unfocused question waits")
+        XCTAssertFalse(question.isCurrent(in: try state("Question", focused: true)), "Viewing the pane clears a Question alert")
+        XCTAssertFalse(approval.isCurrent(in: try state("Approval", focused: true)), "Viewing the pane clears an Approval alert")
+        XCTAssertFalse(blocked.isCurrent(in: try state("Blocked", focused: true)), "Viewing the pane clears a Blocked alert")
         XCTAssertFalse(question.isCurrent(in: try state("Working")))
         for unproven in ["Unknown", "Untracked"] {
             XCTAssertTrue(question.isCurrent(in: try state(unproven)), "\(unproven) is no evidence the user acted")
+            XCTAssertFalse(question.isCurrent(in: try state(unproven, focused: true)), "Viewing the pane clears even when activity is \(unproven)")
         }
     }
 
@@ -558,7 +562,7 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertFalse(service.isLoading)
     }
 
-    func testIdleRetiresReplyAlertsAndReplyTTLExpiresOnlyReplies() throws {
+    func testIdleRetiresReplyAlertsAndTTLExpiresAllAgentAlerts() throws {
         let firedAt = Date(timeIntervalSince1970: 1000)
         func session(state: String) throws -> AgentSession {
             let row = #"{"id":"7-10","provider":"qwen","project":"/work/project","title":"Qwen","state":"\#(state)","explanation":"","location":{"id":"pane","window":"Work","tab_index":0,"pane_index":0}}"#
@@ -568,14 +572,16 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertTrue(replyAlert.isCurrent(in: [try session(state: "New reply")]))
         XCTAssertFalse(replyAlert.isCurrent(in: [try session(state: "Idle")]), "Idle state must retire replyReady banners")
         XCTAssertFalse(replyAlert.isCurrent(in: [try session(state: "Opened")]))
-        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(599), replyTTL: 600))
-        XCTAssertTrue(replyAlert.isExpired(at: firedAt.addingTimeInterval(600), replyTTL: 600))
-        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(3600), replyTTL: 0), "TTL 0 means never expire")
+        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(599), ttl: 600))
+        XCTAssertTrue(replyAlert.isExpired(at: firedAt.addingTimeInterval(600), ttl: 600))
+        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(3600), ttl: 0), "TTL 0 means never expire")
 
         for reason in [AgentNotificationReason.approval, .question, .blocked] {
             let urgent = AgentAlert(id: "u", session: try session(state: reason.rawValue), reason: reason, date: firedAt)
-            XCTAssertFalse(urgent.isExpired(at: firedAt.addingTimeInterval(3600), replyTTL: 600),
-                           "Needs-you alerts must never auto-expire on the short reply TTL")
+            XCTAssertFalse(urgent.isExpired(at: firedAt.addingTimeInterval(599), ttl: 600))
+            XCTAssertTrue(urgent.isExpired(at: firedAt.addingTimeInterval(600), ttl: 600),
+                          "All agent alerts expire after the agent TTL so Notification Center stays clean")
+            XCTAssertFalse(urgent.isExpired(at: firedAt.addingTimeInterval(3600), ttl: 0))
         }
     }
 
@@ -613,10 +619,32 @@ final class AgentSessionsTests: XCTestCase {
         defer { TestDefaults.remove(suite, from: defaults) }
         let settings = AppSettings(defaults: defaults)
         XCTAssertTrue(settings.agentNotifyOnReplyReady)
-        XCTAssertEqual(settings.agentReplyTTLMinutes, 10)
+        XCTAssertEqual(settings.agentAlertTTLMinutes, 10)
+        XCTAssertEqual(settings.quotaAlertTTLMinutes, 30)
 
         XCTAssertEqual(NotificationService.quotaIdentifier(scope: "codex:1", windowID: "5h"), "aifleet-quota-codex:1-5h")
         let scope = AccountLoginScope(provider: "claude", directory: nil)
         XCTAssertEqual(NotificationService.signOutIdentifier(scope: scope), "aifleet-signout-\(scope.key)")
+
+        let now = Date(timeIntervalSince1970: 10_000)
+        let delivered: [(identifier: String, date: Date)] = [
+            ("aifleet-agent-fresh", now.addingTimeInterval(-599)),
+            ("aifleet-agent-expired", now.addingTimeInterval(-600)),
+            ("aifleet-quota-fresh", now.addingTimeInterval(-1799)),
+            ("aifleet-quota-expired", now.addingTimeInterval(-1800)),
+            ("aifleet-signout-expired", now.addingTimeInterval(-1800)),
+            ("aifleet-drain-legacy", now.addingTimeInterval(-1800)),
+            ("aifleet-test-expired", now.addingTimeInterval(-300)),
+            ("other-app-id", now.addingTimeInterval(-9999))
+        ]
+        XCTAssertEqual(
+            NotificationService.expiredNotificationIdentifiers(delivered: delivered, now: now, agentTTL: 600, quotaTTL: 1800),
+            ["aifleet-agent-expired", "aifleet-quota-expired", "aifleet-signout-expired", "aifleet-drain-legacy", "aifleet-test-expired"]
+        )
+        XCTAssertEqual(
+            NotificationService.expiredNotificationIdentifiers(delivered: delivered, now: now, agentTTL: 0, quotaTTL: 0),
+            ["aifleet-drain-legacy", "aifleet-test-expired"],
+            "Never disables agent and quota TTLs while still sweeping legacy drain and test banners"
+        )
     }
 }

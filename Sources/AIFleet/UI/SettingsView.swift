@@ -101,12 +101,12 @@ struct SettingsView: View {
                     Text("Turn off to receive only Approval, Question and Blocked alerts. Short turns under 15s are skipped.")
                 }
                 .disabled(!settings.agentNotificationsEnabled)
-                Picker("Auto-clear reply alerts", selection: $settings.agentReplyTTLMinutes) {
-                    ForEach(AppSettings.replyTTLOptions, id: \.self) { minutes in
+                Picker("Auto-clear agent alerts", selection: $settings.agentAlertTTLMinutes) {
+                    ForEach(AppSettings.agentTTLOptions, id: \.self) { minutes in
                         Text(minutes == 0 ? "Never" : "After \(minutes) min").tag(minutes)
                     }
                 }
-                .disabled(!settings.agentNotificationsEnabled || !settings.agentNotifyOnReplyReady)
+                .disabled(!settings.agentNotificationsEnabled)
                 Toggle(isOn: $settings.agentNotificationsShowText) {
                     Text("Show message text in alerts")
                     Text("Adds your request and the agent's reply to each alert. macOS stores notification text and can show it on the lock screen and while sharing your screen.")
@@ -116,6 +116,11 @@ struct SettingsView: View {
                     notificationSound(event)
                 }
                 quotaThresholds
+                Picker("Auto-clear quota alerts", selection: $settings.quotaAlertTTLMinutes) {
+                    ForEach(AppSettings.quotaTTLOptions, id: \.self) { minutes in
+                        Text(Self.ttlLabel(minutes)).tag(minutes)
+                    }
+                }
                 LabeledContent("Permission") {
                     HStack(spacing: 8) {
                         Text(service.notificationStatusText)
@@ -133,6 +138,12 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private static func ttlLabel(_ minutes: Int) -> String {
+        if minutes == 0 { return "Never" }
+        if minutes % 60 == 0 { return "After \(minutes / 60) h" }
+        return "After \(minutes) min"
     }
 
     private func pollingInterval(_ title: String, unit: String, selection: Binding<Int>) -> some View {

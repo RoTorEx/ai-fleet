@@ -22,6 +22,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
     var onNotificationAction: ((FleetNotificationAction) -> Void)?
 
     private let accountSignOutAlerts: AccountSignOutAlerts?
+    private var expirySweepTimer: Timer?
 
     init(defaults: UserDefaults?, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         accountSignOutAlerts = defaults.map { AccountSignOutAlerts(defaults: $0, home: home) }
@@ -46,6 +47,19 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
                 self?.refreshSettings()
             }
         }
+        startExpirySweeper()
+    }
+
+    private func startExpirySweeper() {
+        sweepExpiredNotifications()
+        guard expirySweepTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.sweepExpiredNotifications()
+            }
+        }
+        timer.tolerance = 10
+        expirySweepTimer = timer
     }
 
     func refreshSettings() {
@@ -95,8 +109,13 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
 
                 let identifier = Self.quotaIdentifier(scope: provider.notificationScope, windowID: window.id)
                 if remaining > previousRemaining {
-                    // Re-arm thresholds that this quota-window reset moved back above.
-                    notifiedThresholds = Set(thresholds.filter { remaining <= Double($0).nextUp })
+                    // Re-arm thresholds that a real reset/recovery moved clearly above (2% hysteresis
+                    // prevents rolling-window ±1% jitter from re-firing the same threshold repeatedly).
+                    let rearmed = thresholds.filter { threshold in
+                        let target = Double(threshold)
+                        return remaining >= 100 ? target < 100 : remaining >= target + 2
+                    }
+                    notifiedThresholds.subtract(rearmed)
                     defaults.set(Array(notifiedThresholds).sorted(by: >), forKey: notifiedThresholdsKey)
                     if notifiedThresholds.isEmpty {
                         removeDeliveredNotifications(identifiers: [identifier])
@@ -127,6 +146,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
                 defaults.set(remaining, forKey: lastRemainingKey)
             }
         }
+        sweepExpiredNotifications()
     }
 
     private func notificationName(for status: ProviderStatus) -> String {
@@ -207,6 +227,66 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
             }
             guard !stale.isEmpty else { return }
             center.removeDeliveredNotifications(withIdentifiers: stale)
+        }
+    }
+
+    /// Removes every delivered `aifleet-agent-*` banner (used when the user disables agent alerts).
+    func removeAllAgentNotifications() {
+        guard notificationsAvailable else { return }
+        let prefix = "aifleet-agent-"
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
+            guard !ids.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
+    /// Withdraws delivered notifications whose age reached their configured TTL, including banners
+    /// left over across app restarts and legacy `aifleet-drain-*` UUID quota banners.
+    func sweepExpiredNotifications(now: Date = Date()) {
+        guard notificationsAvailable else { return }
+        let settings = AppSettings.shared
+        let agentTTL = TimeInterval(settings.agentAlertTTLMinutes * 60)
+        let quotaTTL = TimeInterval(settings.quotaAlertTTLMinutes * 60)
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let entries = delivered.map { (identifier: $0.request.identifier, date: $0.date) }
+            let stale = Self.expiredNotificationIdentifiers(
+                delivered: entries,
+                now: now,
+                agentTTL: agentTTL,
+                quotaTTL: quotaTTL
+            )
+            guard !stale.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: stale)
+        }
+    }
+
+    nonisolated static func expiredNotificationIdentifiers(
+        delivered: [(identifier: String, date: Date)],
+        now: Date,
+        agentTTL: TimeInterval,
+        quotaTTL: TimeInterval,
+        testTTL: TimeInterval = 5 * 60
+    ) -> [String] {
+        delivered.compactMap { entry in
+            let age = now.timeIntervalSince(entry.date)
+            let id = entry.identifier
+            if id.hasPrefix("aifleet-agent-") {
+                return agentTTL > 0 && age >= agentTTL ? id : nil
+            }
+            if id.hasPrefix("aifleet-quota-") || id.hasPrefix("aifleet-signout-") {
+                return quotaTTL > 0 && age >= quotaTTL ? id : nil
+            }
+            if id.hasPrefix("aifleet-drain-") {
+                let limit = quotaTTL > 0 ? quotaTTL : 30 * 60
+                return age >= limit ? id : nil
+            }
+            if id.hasPrefix("aifleet-test-") {
+                return testTTL > 0 && age >= testTTL ? id : nil
+            }
+            return nil
         }
     }
 

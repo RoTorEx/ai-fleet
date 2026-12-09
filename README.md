@@ -222,11 +222,12 @@ a type glyph (✋ approval, 💬 question, ⛔ blocked, ✅ reply ready), the pr
 the title and the session name on the next line. The text reads as a short dialogue or redacted
 approval/question preview, ending with the window and tab. Click an alert to jump straight to that
 exact iTerm2 pane, switching Spaces and moving the pointer onto the window's display if needed.
-Alerts disappear automatically once you open the session, the agent returns to idle or starts new work,
-or after the configured **Auto-clear reply alerts** timeout (default **10 min** for `✅` replies;
-urgent `✋`/`💬`/`⛔` alerts stay until resolved). Fast turns under 15 seconds skip `✅` banners,
-quota and sign-out banners replace previous banners in place and clear on reset/re-login, and you can
-toggle **Notify when a reply finishes** or **Show message text in alerts** independently in Settings.
+Alerts disappear automatically once you view the session's pane in iTerm2, the agent returns
+to idle or starts new work, or after the configured **Auto-clear agent alerts** timeout
+(default **10 min** for all agent alerts). Quota and sign-out banners replace previous banners
+in place, withdraw on reset/re-login, and auto-clear after **Auto-clear quota alerts**
+(default **30 min**). Fast turns under 15 seconds skip `✅` banners, and you can toggle
+**Notify when a reply finishes** or **Show message text in alerts** independently in Settings.
 
 In **Settings → General → Notifications**, choose or preview a shared sound
 for Reply ready, Needs you and Quota warning. Silent keeps that event's banner

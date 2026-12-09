@@ -252,13 +252,24 @@ impl ActivityCache {
         self.metadata.retain(|id, _| linked.contains(id.as_str()));
     }
 
+    fn acknowledge_focused(&mut self, sessions: &[model::Session], focused: Option<&str>) {
+        let Some(focused) = focused else { return };
+        if let Some(session) = sessions
+            .iter()
+            .find(|s| s.location.as_ref().is_some_and(|p| p.id == focused))
+            && let Some(progress) = self.states.get_mut(&session.id)
+        {
+            progress.acknowledge();
+        }
+    }
+
     fn sample(
         &mut self,
         sessions: &[model::Session],
         collector: &mut model::Collector,
         force: bool,
         changed: bool,
-    ) -> HashMap<String, &'static str> {
+    ) -> (HashMap<String, &'static str>, Option<String>) {
         // Collector already checked TTY and ancestry using this refresh's
         // process table. A second full enumeration would repeat that work.
         let linked: Vec<_> = sessions
@@ -360,21 +371,23 @@ impl ActivityCache {
         }
         self.last_read = Some(Instant::now());
         let focused = (!linked.is_empty()).then(iterm::focused).flatten();
-        apply(
+        let fresh = apply(
             activity::Snapshot {
                 sessions: observations,
-                focused,
+                focused: focused.clone(),
                 metadata: fresh_metadata,
             },
             sessions,
             &mut self.states,
-        )
+        );
+        (fresh, focused)
     }
 
     fn rows(
         &mut self,
         sessions: &[model::Session],
         fresh: &HashMap<String, &'static str>,
+        focused: Option<&str>,
     ) -> Vec<Value> {
         let empty = activity::Progress::default();
         sessions
@@ -386,6 +399,9 @@ impl ActivityCache {
                     .filter(|_| s.location.is_some())
                     .unwrap_or(&empty);
                 let mut value = row(s, progress);
+                value["focused"] = json!(focused.is_some_and(|pane_id| {
+                    s.location.as_ref().is_some_and(|p| p.id == pane_id)
+                }));
                 let sampled_at = self
                     .samples
                     .get(&s.id)
@@ -443,7 +459,7 @@ fn main() {
                                 request.request_id,
                                 json!({
                                     "kind": "inventory",
-                                    "sessions": activity.rows(&preview, &HashMap::new()),
+                                    "sessions": activity.rows(&preview, &HashMap::new(), None),
                                     "observedAt": timestamp(Some(SystemTime::now())),
                                     "linking": true,
                                 }),
@@ -472,21 +488,27 @@ fn main() {
                             request.request_id,
                             json!({
                                 "kind": "inventory",
-                                "sessions": activity.rows(&found, &HashMap::new()),
+                                "sessions": activity.rows(&found, &HashMap::new(), None),
                                 "observedAt": timestamp(Some(SystemTime::now())),
                                 "warning": collector.warning(),
                                 "linking": collector.linking(),
                             }),
                         );
                     }
-                    let fresh = if should_sample {
+                    let (fresh, focused) = if should_sample {
                         activity.sample(&found, &mut collector, request.force, changed)
                     } else {
-                        HashMap::new()
+                        let focused = found
+                            .iter()
+                            .any(|s| s.location.is_some())
+                            .then(iterm::focused)
+                            .flatten();
+                        activity.acknowledge_focused(&found, focused.as_deref());
+                        (HashMap::new(), focused)
                     };
                     Ok(json!({
                         "kind": "snapshot",
-                        "sessions": activity.rows(&found, &fresh),
+                        "sessions": activity.rows(&found, &fresh, focused.as_deref()),
                         "observedAt": timestamp(Some(SystemTime::now())),
                         "warning": collector.warning().or(activity.warning.as_deref()),
                         "linking": collector.linking(),
@@ -730,5 +752,77 @@ mod bridge_tests {
         assert_eq!(row(&session, &observed)["requestedAt"], json!(30.0));
         assert_eq!(row(&session, &observed)["lastMessageAt"], json!(60.0));
         assert!(value.get("percent").is_none());
+    }
+
+    #[test]
+    fn focused_pane_is_flagged_and_acknowledged_between_screen_samples() {
+        let pane = iterm::Pane {
+            id: "pane-1".into(),
+            tty: "/dev/ttys001".into(),
+            root_pid: 1,
+            window_id: 1,
+            window: "Work".into(),
+            window_named: false,
+            tab: "Tab".into(),
+            tab_index: 0,
+            pane_index: 0,
+            name: "Claude".into(),
+        };
+        let session = model::Session {
+            id: "1-2".into(),
+            pid: 1,
+            started: 2,
+            provider: process::Provider::Claude,
+            cwd: None,
+            project: "/project".into(),
+            status: "Live",
+            location: Some(pane),
+            link_reason: None,
+        };
+        let mut cache = ActivityCache::default();
+        let mut progress = activity::Progress::default();
+        progress.observe(
+            Some(&activity::Observation {
+                state: activity::State::Working,
+                answer: None,
+                attention: activity::Attention::None,
+                request: None,
+                model: None,
+                reasoning: None,
+                last_message: None,
+                approval: None,
+                settling: false,
+            }),
+            false,
+        );
+        progress.observe(
+            Some(&activity::Observation {
+                state: activity::State::Idle,
+                answer: Some(1),
+                attention: activity::Attention::None,
+                request: None,
+                model: None,
+                reasoning: None,
+                last_message: Some("Done.".into()),
+                approval: None,
+                settling: false,
+            }),
+            false,
+        );
+        assert_eq!(progress.label(), "New reply");
+        cache.states.insert(session.id.clone(), progress);
+
+        let unfocused = cache.rows(std::slice::from_ref(&session), &HashMap::new(), None);
+        assert_eq!(unfocused[0]["focused"], json!(false));
+        assert_eq!(unfocused[0]["state"], json!("New reply"));
+
+        cache.acknowledge_focused(std::slice::from_ref(&session), Some("pane-1"));
+        let focused = cache.rows(
+            std::slice::from_ref(&session),
+            &HashMap::new(),
+            Some("pane-1"),
+        );
+        assert_eq!(focused[0]["focused"], json!(true));
+        assert_eq!(focused[0]["state"], json!("Opened"));
     }
 }

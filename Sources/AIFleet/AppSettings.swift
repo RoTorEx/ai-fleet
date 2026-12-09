@@ -37,7 +37,8 @@ func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     static let pollingIntervalRange = 1...10
-    static let replyTTLOptions = [5, 10, 30, 0]
+    static let agentTTLOptions = [5, 10, 30, 0]
+    static let quotaTTLOptions = [10, 30, 60, 0]
 
     private let defaults: UserDefaults
 
@@ -69,9 +70,13 @@ final class AppSettings: ObservableObject {
     @Published var agentNotifyOnReplyReady: Bool {
         didSet { defaults.set(agentNotifyOnReplyReady, forKey: "notify.agentSessions.replyReady") }
     }
-    /// Minutes before an unopened `✅ Reply ready` notification is automatically withdrawn (0 = never).
-    @Published var agentReplyTTLMinutes: Int {
-        didSet { defaults.set(agentReplyTTLMinutes, forKey: "notify.agentSessions.replyTTLMinutes") }
+    /// Minutes before any unopened agent alert (`✅`, `💬`, `✋`, `⛔`) is automatically withdrawn (0 = never).
+    @Published var agentAlertTTLMinutes: Int {
+        didSet { defaults.set(agentAlertTTLMinutes, forKey: "notify.agentSessions.replyTTLMinutes") }
+    }
+    /// Minutes before delivered quota and sign-out notifications are automatically withdrawn (0 = never).
+    @Published var quotaAlertTTLMinutes: Int {
+        didSet { defaults.set(quotaAlertTTLMinutes, forKey: "notify.quota.ttlMinutes") }
     }
     /// On by default: without the text an alert says only that something happened. macOS stores
     /// notification text and can show it on the lock screen, so the switch stays.
@@ -118,8 +123,10 @@ final class AppSettings: ObservableObject {
 
         agentNotificationsEnabled = defaults.bool(forKey: "notify.agentSessions.enabled")
         agentNotifyOnReplyReady = defaults.object(forKey: "notify.agentSessions.replyReady") as? Bool ?? true
-        let storedTTL = defaults.object(forKey: "notify.agentSessions.replyTTLMinutes") as? Int ?? 10
-        agentReplyTTLMinutes = Self.replyTTLOptions.contains(storedTTL) ? storedTTL : 10
+        let storedAgentTTL = defaults.object(forKey: "notify.agentSessions.replyTTLMinutes") as? Int ?? 10
+        agentAlertTTLMinutes = Self.agentTTLOptions.contains(storedAgentTTL) ? storedAgentTTL : 10
+        let storedQuotaTTL = defaults.object(forKey: "notify.quota.ttlMinutes") as? Int ?? 30
+        quotaAlertTTLMinutes = Self.quotaTTLOptions.contains(storedQuotaTTL) ? storedQuotaTTL : 30
         agentNotificationsShowText = defaults.object(forKey: "notify.agentSessions.showText") as? Bool ?? true
         notificationSoundIDs = defaults.dictionary(forKey: "notify.soundSelections") as? [String: String] ?? [:]
         menuClosesOnOutsideClick = defaults.object(forKey: "menu.closesOnOutsideClick") as? Bool ?? true

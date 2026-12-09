@@ -264,15 +264,15 @@ user did not type, such as background-task notices, messages from other sessions
 and the summary continuing a compacted conversation, are not requests. The request comes from the bounded tail of the transcript, so a long
 turn can leave it unavailable; the reply is then shown alone.
 
-An alert lasts only while it is still true. Fleet withdraws it from the screen
-and Notification Center once a later scan shows that the session was opened (its
-pane was current while iTerm2 was frontmost), started new work, raised a
-different request, or ended. A question or blocker therefore stays however often
-it is viewed, until the agent moves on. Unknown and Untracked states prove
-nothing and keep the alert. An alert is judged from the scan after the one that
-fired it, so a reply landing in the pane being watched still sounds and then
-leaves. Alerts delivered before a Fleet restart are not tracked and stay in
-Notification Center until dismissed.
+An alert lasts only while it is still true and unread. Fleet withdraws it from the screen
+and Notification Center once a later scan shows that the user focused its pane in iTerm2
+(its pane is current while iTerm2 is frontmost), or the session started new work, returned
+to idle, raised a different request, or ended. Unknown and Untracked states prove nothing
+and keep the alert while unfocused. Every agent alert (`✅`, `💬`, `✋`, `⛔`) also expires
+after the configured **Auto-clear agent alerts** TTL (default **10 minutes**), and quota and
+sign-out alerts expire after **Auto-clear quota alerts** (default **30 minutes**), swept from
+Notification Center even across restarts. An alert is judged from the scan after the one that
+fired it, so a reply landing in the pane being watched still sounds and then leaves.
 
 Clicking an alert selects that exact iTerm2 window, tab and pane by session ID.
 It then brings that window's Space forward, even when macOS is set not to switch

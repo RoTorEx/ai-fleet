@@ -275,12 +275,17 @@ final class StatusBarController: NSObject {
         agents.onOrphanPrune = { activeSessionIDs in
             NotificationService.shared.pruneOrphanedAgentNotifications(activeSessionIDs: activeSessionIDs)
         }
+        var wasAgentNotificationsEnabled = AppSettings.shared.agentNotificationsEnabled
         agentNotificationObservation = AppSettings.shared.$agentNotificationsEnabled
             .removeDuplicates()
             .sink { [weak self, weak service] enabled in
                 self?.agents.setNotificationsEnabled(enabled) { alert in
                     service?.sendAgentNotification(alert)
                 }
+                if !enabled && wasAgentNotificationsEnabled {
+                    NotificationService.shared.removeAllAgentNotifications()
+                }
+                wasAgentNotificationsEnabled = enabled
             }
 
         sizeObservation = hostingController.observe(\.preferredContentSize) { [weak self] _, _ in

@@ -31,6 +31,8 @@ struct AgentSession: Decodable, Identifiable, Equatable {
     /// and its provider ID: an alert tells a request without text yet, and the next request, by them.
     var waitingText: String? = nil
     var waitingID: String? = nil
+    /// Whether the session's iTerm2 pane is currently focused in the frontmost iTerm2 window.
+    var focused: Bool? = nil
     let updatedAt: Double?
     let activityObservedAt: Double?
     let dataVersion: Int?
@@ -325,8 +327,8 @@ final class AgentSessionsService: ObservableObject {
     var onOrphanPrune: ((Set<String>) -> Void)?
     /// Whether `✅ Reply ready` alerts are delivered (Approval / Question / Blocked always deliver when enabled).
     var notifyOnReplyReady = true
-    /// Seconds before an unopened `✅ Reply ready` alert is automatically withdrawn (0 = never).
-    var replyTTL: TimeInterval = 10 * 60
+    /// Seconds before any unopened agent alert (`✅`, `💬`, `✋`, `⛔`) is automatically withdrawn (0 = never).
+    var alertTTL: TimeInterval = 10 * 60
     /// Minimum work duration (seconds) before a finished turn sends a `✅ Reply ready` banner.
     var minimumReplyTurnDuration: TimeInterval = AgentNotificationTracker.defaultMinimumReplyTurnDuration
     private var prunedOrphansForConnection = false
@@ -373,6 +375,7 @@ final class AgentSessionsService: ObservableObject {
         deliver: @escaping (AgentAlert) -> Void = { _ in }
     ) {
         notificationHandler = enabled ? deliver : nil
+        if !enabled { alerts.removeAll() }
         resetNotificationTracking()
         if enabled { startObservation() }
         else if !isObserving { stopObservation() }
@@ -592,7 +595,7 @@ final class AgentSessionsService: ObservableObject {
                 // Alerts fired by this snapshot are judged from the next one, so a reply that lands in
                 // the pane being watched still sounds before it leaves.
                 let firing = Set(fired.map(\.0.id))
-                let over = alerts.filter { !$0.isCurrent(in: sessions) || $0.isExpired(at: now, replyTTL: replyTTL) }.map(\.session.id)
+                let over = alerts.filter { !$0.isCurrent(in: sessions) || $0.isExpired(at: now, ttl: alertTTL) }.map(\.session.id)
                 if !over.isEmpty || !firing.isEmpty {
                     alerts.removeAll { over.contains($0.session.id) || firing.contains($0.session.id) }
                 }
