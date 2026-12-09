@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-10
+
 - Auto-dismiss all agent notifications (`✅`, `💬`, `✋`, `⛔`) as soon as you view the session's iTerm2 pane (checked on every poll, not only every 5s screen read), and expire all agent alerts after **Auto-clear agent alerts** (default **10 min**).
 - Auto-clear quota, sign-out, legacy `aifleet-drain-*`, and test notifications via a periodic delivered-notification TTL sweeper (**Auto-clear quota alerts**, default **30 min**), add 2% hysteresis to quota threshold re-arming, and clear delivered agent banners when agent alerts are turned off.
 
