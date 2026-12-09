@@ -35,10 +35,10 @@ use macOS Automation permission. For activity, enable **Settings → General →
 Magic → Enable Python API** in iTerm2. Fleet uses this local API directly.
 Project metadata may require Documents access.
 
-Only local interactive sessions in iTerm2 are supported. Codex/Claude retain
-verified activity and transcript parsing. Kimi Code has its own parser for
-busy, approval, finished and error screens; an unreadable screen stays Unknown. Qwen and Grok remain
-Unknown, with their own filter rather than an invented Idle state. CLI updates
+Only local interactive sessions in iTerm2 are supported. Codex, Claude, Kimi, Qwen and Antigravity
+all report live status (Working, Approval, Question, Blocked, New reply, Idle) and redacted
+approval/question context from their bound transcripts and screens. Grok remains discovery-only
+with its own Unknown filter rather than an invented Idle state. CLI updates
 that unlink an old executable no longer hide its still-running sessions.
 Activity indicators do not claim a task-completion percentage.
 See [Agents](business/agents.md).
@@ -135,13 +135,8 @@ to retain each account's remaining quota while using another. Running terminal
 sessions keep their current authorization. **Sign out** clears only the selected
 account's saved Codex login, and is refused while its Fleet sessions are running.
 
-Use **Save current login** to retain an already authenticated Codex account.
-For providers with shell integration, **Switch** changes the default for new ordinary commands, including
-`codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal**
-opens one session with that account and preserves the default. Codex and Claude use the policy selected in Settings → General: Next launch
-only (default), Wait for exit, Stop gracefully, or Force quit. Stopping policies
-show the affected PIDs and require confirmation. Unverified account ownership
-requires manual review in Processes. See [Switch recovery](business/switch-recovery.md).
+Use **Switch** (either the 1-click **Switch** button on hover in the menu, the account dropdown, or the `ai-fleet` CLI) to change the default for new ordinary commands, including `codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal** opens one session with that account and preserves the default. Switching is always **Next launch only**: running sessions keep the credentials they started with. To stop or force-quit running processes manually, use the **Processes** tab.
+
 AI Fleet never changes `PATH`, shell startup files or provider executables:
 `codex`, `claude` and the other commands always run the vendor installation.
 Switch reaches terminals only through each CLI's documented home variable
@@ -149,6 +144,15 @@ Switch reaches terminals only through each CLI's documented home variable
 
 ```sh
 [[ ! -r "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh" ]] || source "$HOME/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh"
+```
+
+Sourcing `ai-fleet.zsh` also provides the `ai-fleet` CLI helper directly in your shell:
+
+```sh
+ai-fleet status                # show current and linked accounts per provider
+ai-fleet use codex b           # switch Codex to β and update current shell immediately
+ai-fleet claude a              # shorthand for `ai-fleet use claude a`
+ai-fleet agy work@example.com  # switch Antigravity Keychain login by email or badge
 ```
 
 Before each prompt the hook exports the selected accounts' homes and unsets
@@ -159,15 +163,10 @@ saved but terminals keep the native default; Launch in Terminal still works.
 Credentials stay account-specific while history, settings, instructions and
 skills remain shared. Each Codex home has its own background server.
 
-On launch, AI Fleet 1.7.12 removes the command shims and the `~/.zlogin` PATH
-line that 1.7.11 created. Only files carrying Fleet's own marker and that exact
-line are removed.
-
 **Processes** lists recognized Codex, Claude, Kimi, Qwen, Antigravity and Grok
 processes, including detached servers and helpers. Use
 **Stop**, **Force Quit**, or **Stop all background processes…** after reviewing
-the confirmation. The app verifies process identity and checks exit. Account
-selection follows the chosen Switch policy; stopping requires confirmation.
+the confirmation. The app verifies process identity and checks exit.
 
 The menu shows each account's remaining 5h/7d limits in aligned columns. One
 mark leads a row when it says something: → a signed-in current account,
@@ -187,9 +186,9 @@ Monitoring, Quota (normal/low/critical), Access (ready/sign in/unavailable),
 Marks and Keys.
 A wrong browser email is reported instead of showing another account's quota.
 
-Claude and Kimi use the same **Switch** behavior. The next ordinary provider
-command uses the selected account and next-launch-only mode keeps running sessions.
-Claude also follows the configured stop policy. Sign in is separate. New profiles
+Claude and Kimi use the same **Switch** behavior: the next ordinary provider
+command uses the selected account and running sessions keep the login they started with.
+Sign in is separate. New profiles
 need their own native login. Complete Qwen sign-in inside its CLI. Explicit directory/API-key/remote
 invocations keep their native scope. See [Provider switching](business/provider-switching.md)
 for adapter boundaries and verification coverage. Provider visibility
@@ -218,15 +217,16 @@ Notifications name the account, threshold and quota window, for example
 window and becomes eligible again after that window resets above it. When reset
 data is available, the body includes both forms: `Resets in 2h 14m · Aug 24 at 06:00`.
 
-**Agent session alerts** follow the same scheme: a type glyph (✋ approval,
-💬 question, ⛔ blocked, ✅ done), the provider and the project in the title and
-the session name on the next line. The text reads as a short dialogue: `👤:` a
-line of your request, `🤖:` the start of the agent's reply. The last line says
-where: the window if you named it, and the tab. Open a banner
-with its chevron to read up to ten lines. Click an alert to open that exact
-iTerm2 pane. An alert disappears by itself once you open its session or the
-agent starts new work. **Show message text in alerts** is on by default; turn
-it off to keep session text out of macOS notifications.
+**Agent session alerts** follow the same scheme across Codex, Claude, Kimi, Qwen and Antigravity:
+a type glyph (✋ approval, 💬 question, ⛔ blocked, ✅ reply ready), the provider and the project in
+the title and the session name on the next line. The text reads as a short dialogue or redacted
+approval/question preview, ending with the window and tab. Click an alert to jump straight to that
+exact iTerm2 pane, switching Spaces and moving the pointer onto the window's display if needed.
+Alerts disappear automatically once you open the session, the agent returns to idle or starts new work,
+or after the configured **Auto-clear reply alerts** timeout (default **10 min** for `✅` replies;
+urgent `✋`/`💬`/`⛔` alerts stay until resolved). Fast turns under 15 seconds skip `✅` banners,
+quota and sign-out banners replace previous banners in place and clear on reset/re-login, and you can
+toggle **Notify when a reply finishes** or **Show message text in alerts** independently in Settings.
 
 In **Settings → General → Notifications**, choose or preview a shared sound
 for Reply ready, Needs you and Quota warning. Silent keeps that event's banner
@@ -259,8 +259,7 @@ CLI under that account. The action uses the same terminal setting and keeps the
 default account for future commands.
 
 AI Fleet keeps no usage statistics: no token history, quota history, cost
-estimates or statistics window. Version 2.0 deletes what earlier versions stored
-for them on its first launch. **Options → Logs** lists current app issues. See
+estimates or statistics window. **Options → Logs** lists current app issues. See
 [Provider quota](business/provider-quota.md).
 
 ## Quit
@@ -288,13 +287,6 @@ sh /tmp/ai-fleet-install.sh
 The default destination is `~/Applications/AIFleet.app`. Pass `--system` to
 select `/Applications` when the current user can write there, or
 `--version MAJOR.MINOR.PATCH` to install one exact release.
-
-Update failures appear in the top Status with a **Retry update…** action.
-Version checks use the public release redirect without a GitHub API token.
-Choose **Update…** in the menu to download the newest compatible release,
-verify its SHA-256 checksum, bundle identity, version, and code signature,
-replace the installed application, and relaunch it. Updates do not bypass macOS
-quarantine or Gatekeeper.
 
 Maintainers prepare a release locally and publish it through the tag-triggered
 GitHub Actions workflow:

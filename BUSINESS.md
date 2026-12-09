@@ -81,10 +81,8 @@ bill users.
   Switch changes the provider-wide default account used by ordinary CLI launches
   or, for Antigravity, by new launches from Fleet.
   The → marker identifies the default account for the next provider command after
-  terminal integration, or the standard credential account before setup. Selection changes the launch preference; next-launch-only mode retains running
-  sessions. Codex and Claude additionally support explicit stopping policies
-  described in [Switch recovery](business/switch-recovery.md).
-  Shared credential replacement remains a guarded internal recovery path.
+  terminal integration, or the standard credential account before setup. Selection changes the launch preference; switching is always next-launch-only so running
+  sessions keep the credentials they started with.
   Launch in Terminal is an independent action. It opens the selected row's CLI once
   in the configured terminal and preserves the global default account and running sessions.
   Independent saved Codex logins retain their
@@ -92,8 +90,7 @@ bill users.
   or change their shared CLI authorization. Claude, Kimi, Qwen and Antigravity use
   account-specific launch profiles under the [provider switching contract](business/provider-switching.md).
   Qwen offers one-off launches. Native browser login remains separate.
-  Shared Codex credential replacement stays blocked while Codex runs. Explicit,
-  confirmed Stop/Force Quit controls are available in the Processes tab,
+  Explicit, confirmed Stop/Force Quit controls are available in the Processes tab,
   independently of account selection.
   Management stays in Settings → Accounts: draggable account blocks in Greek-letter
   order with their providers, Add Account, and confirmed removal. Small parenthesized
@@ -212,19 +209,17 @@ bill users.
 
 ## Code map
 
-- Quota and notifications: `Sources/AIFleet/StatusService.swift`
-- Claude subscription usage: `Sources/AIFleet/ClaudeQuota.swift`
-- Antigravity model quota and Keychain sign-in: `Sources/AIFleet/AntigravityQuota.swift`
-- GLM Coding Plan quota and keys: `Sources/AIFleet/GLMCodingPlan.swift`
+- Status polling coordinator: `Sources/AIFleet/StatusService.swift`
+- Notifications & anti-clutter lifecycle: `Sources/AIFleet/NotificationService.swift`, `Sources/AIFleet/AgentAlerts.swift`, `Sources/AIFleet/AgentSessions.swift`, `Sources/AIFleet/WindowReveal.swift`
+- Kimi / Codex / Claude / Antigravity / Qwen / GLM quota clients: `Sources/AIFleet/KimiQuota.swift`, `CodexQuota.swift`, `ClaudeQuota.swift`, `AntigravityQuota.swift`, `QwenTokenPlan.swift`, `GLMCodingPlan.swift`
 - Local login detection: `Sources/AIFleet/LocalProviderAuth.swift`
-- Shared accounts, provider connections, and launch: `Sources/AIFleet/Accounts.swift`
+- Shared accounts, unified actions & CLI switcher: `Sources/AIFleet/Accounts.swift`, `ProviderActions.swift`, `FleetCLI.swift`, `ShellLaunchEnvironment.swift`
 - Next-launch provider selection and isolation: `Sources/AIFleet/ProviderTerminalLaunch.swift`
   and [Provider switching](business/provider-switching.md)
 - Claude configuration/Keychain selectors: `Sources/AIFleet/ClaudeProfiles.swift`
-- Account management inside Settings: `Sources/AIFleet/UI/AccountsSettingsView.swift`
-- Refresh preferences: `Sources/AIFleet/AppSettings.swift`
-- Removal of storage left by earlier statistics: `Sources/AIFleet/StatisticsRemoval.swift`
+- Refresh & notification preferences: `Sources/AIFleet/AppSettings.swift`
 - User interfaces: `Sources/AIFleet/UI/*`
+- Bundled Rust session engine: `SessionEngine/src/*`
 
 Warnings and errors replace the menu header's ⓘ with an amber or vermilion
 exclamation mark in a circle. The menu-bar Fleet icon also shows a static,
