@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-09
+
 - Add 1-click **Switch** button on hover in the Providers menu with toast confirmation, plus the `ai-fleet` CLI switcher in `ai-fleet.zsh` (`ai-fleet status`, `ai-fleet use <provider> <account>`, shorthand `ai-fleet <provider> <account>`) that updates the current shell immediately and syncs with the running app.
 - Simplify account switching to a single **Next launch only** mode: remove `Wait`, `Stop gracefully`, `Force quit`, retired 1.7.x shims, the unused in-app updater, and legacy statistics cleanup. Manual Stop and Force Quit remain in **Processes**.
 - Auto-checkpoint a uniquely matched native `~/.codex/auth.json` login during Codex Switch instead of requiring a manual Save Login step, and unify menu/Settings connection actions (restoring **Sign in again** for expired Claude credentials in the menu).
