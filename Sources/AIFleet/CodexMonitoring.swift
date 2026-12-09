@@ -239,8 +239,16 @@ final class CodexMonitoringStore: ObservableObject {
     func switchAccount(_ account: FleetAccount, interactive: Bool = true, confirmTerminalSetup: (() -> Bool)? = nil) {
         guard !refreshing, authenticatingID == nil else { return }
         do {
-            guard profile(for: account) != nil else { throw CodexCredentialSwitch.Failure.missingLogin }
             let home = FileManager.default.homeDirectoryForCurrentUser
+            if profile(for: account) == nil {
+                // Auto-checkpoint a uniquely matched native login instead of requiring a manual Save Login step.
+                let standard = home.appendingPathComponent(".codex")
+                if CodexTerminalLaunch.login(in: standard).holds(email: account.email, accountID: nil) {
+                    saveCurrentLogin(account)
+                    if let error { throw CodexSwitchError(message: error) }
+                }
+            }
+            guard profile(for: account) != nil else { throw CodexCredentialSwitch.Failure.missingLogin }
             if interactive, !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
             let (selection, directory) = try launchTarget(for: account, home: home)
             let transition = try ProviderTransitionLock(provider: "codex", home: home, exclusive: true)
@@ -558,3 +566,7 @@ final class CodexMonitoringStore: ObservableObject {
 
 
 private struct CodexMeasurementDeferred: Error {}
+private struct CodexSwitchError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}

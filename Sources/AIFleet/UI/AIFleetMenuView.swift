@@ -157,14 +157,9 @@ struct AIFleetMenuView: View {
                     Text(detail).font(.system(size: 11))
                         .foregroundColor(operationStatus.failed ? FleetPalette.warning : FleetPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if codexProfiles.authenticatingID != nil
-                        || accounts.signingInProviderID != nil || providerLaunch.signingIn != nil {
-                        Button("Cancel") {
-                            if codexProfiles.authenticatingID != nil { codexProfiles.cancelAuthentication() }
-                            else if accounts.signingInProviderID != nil { accounts.cancelProviderSignIn() }
-                            else { providerLaunch.cancelSignIn() }
-                        }
-                        .buttonStyle(.link).font(.system(size: 11))
+                    if FleetActions.isAuthenticating {
+                        Button("Cancel") { FleetActions.cancelActiveOperation() }
+                            .buttonStyle(.link).font(.system(size: 11))
                     }
                 }
                 .padding(.leading, 14)
@@ -272,23 +267,8 @@ struct AIFleetMenuView: View {
     private var vendorUpdateLine: (text: String, error: Bool)? { vendorUpdates.statusLine }
 
     private var operationStatus: MenuOperationStatus {
-        let active = codexProfiles.profiles.first { $0.id == codexProfiles.authenticatingID }
-        let badge = accounts.accounts.first { $0.id == active?.accountID }?.badge
-        let signing: String?
-        if let badge {
-            let verb = codexProfiles.authenticationAction == .logout ? "Signing out" : "Signing in"
-            signing = "\(verb) Codex (\(badge))…"
-        } else if let provider = service.signingOutProvider {
-            signing = "Signing out \(ProviderCatalog.definition(for: provider)?.name ?? provider)…"
-        } else if let provider = accounts.signingInProviderID {
-            signing = "Signing in \(ProviderCatalog.definition(for: provider)?.name ?? provider)…"
-        } else if let pending = providerLaunch.signingIn {
-            let name = ProviderCatalog.definition(for: pending.providerID)?.name ?? pending.providerID
-            let badge = accounts.accounts.first { $0.id == pending.accountID }?.badge
-            signing = "Signing in \(name)\(badge.map { " (\($0))" } ?? "")…"
-        } else {
-            signing = nil
-        }
+        let signing = FleetActions.activeOperationTitle(accounts: accounts, codex: codexProfiles,
+                                                        launch: providerLaunch, service: service)
         let status = MenuOperationStatus.resolve(refreshing: false, signingIn: signing, monitoring: service.isMonitoring)
         // Sign-in progress belongs on the detail line; the header title stays Active/Paused.
         guard signing != nil else { return status }
@@ -741,10 +721,7 @@ struct ProviderLimitRow: View {
         return lines
     }
 
-    private var actionsBusy: Bool {
-        providerLaunch.busy || service.signingOutProvider != nil
-            || accounts.signingInProviderID != nil || codexProfiles.authenticatingID != nil
-    }
+    private var actionsBusy: Bool { FleetActions.isBusy }
 
     /// The native menu acts on the provider and account from this row.
     private func showActions() {
@@ -787,100 +764,74 @@ struct ProviderLimitRow: View {
             }
             items.append(nil)
         }
-        if entry.isSetup {
+        let policy = ConnectionActionPolicy.resolve(account: entry.account, connection: entry.connection,
+                                                    status: status, isCurrentCLI: entry.isCurrentCLI,
+                                                    isSetup: entry.isSetup, codex: codexProfiles,
+                                                    launch: providerLaunch, service: service)
+        let actionDisabled = busy || (entry.usesAccountLogin && codexProfiles.refreshing)
+        switch policy.primaryAuth {
+        case .setup:
             items.append(.init(title: "Set up connection", enabled: !busy) {
                 SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
             })
-        } else if status.providerID == GLMCodingPlan.providerID {
+        case .setAPIKey(let canRemoveKey):
             items.append(.init(title: "Set API key…", enabled: !busy) {
                 SettingsNavigation.shared.editCodingPlan(for: entry.account.id); openSettings()
             })
-            if status.lastUpdated != nil {
+            if canRemoveKey {
                 items.append(.init(title: "Remove API key", enabled: !busy) {
-                    providerLaunch.signOut(entry.account, providerID: status.providerID)
+                    FleetActions.signOut(entry.account, providerID: status.providerID)
                 })
             }
-        } else if entry.usesAccountLogin {
-            let profile = codexProfiles.profile(for: entry.account)
-            if let profile, status.authentication == .signedIn {
-                items.append(.init(title: "Sign out", enabled: !busy && !codexProfiles.refreshing) {
-                    codexProfiles.signOut(profile)
-                })
-            } else {
-                items.append(.init(title: "Sign in", enabled: !busy && !codexProfiles.refreshing) {
-                    if entry.account.badge.isEmpty {
-                        SettingsNavigation.shared.addAccount(for: "codex"); openSettings()
-                    } else { codexProfiles.signIn(codexProfiles.ensureProfile(for: entry.account)) }
-                })
-            }
-            if profile != nil && entry.canSwitch {
-                items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy && !codexProfiles.refreshing) {
-                    codexProfiles.switchAccount(entry.account, confirmTerminalSetup: confirmTerminalSwitchSetup)
-                })
-            }
-        } else {
-            let signOutFailed = service.signOutFailedProvider == status.providerID
-                && service.globalAccountIDs[status.providerID] == entry.account.id
-            if status.providerID == AntigravityProfile.providerID {
-                if status.authentication == .signedIn {
-                    items.append(.init(title: "Sign out", enabled: !busy) {
-                        providerLaunch.signOut(entry.account, providerID: status.providerID)
-                    })
+        case .signIn(let title):
+            items.append(.init(title: title, enabled: !actionDisabled) {
+                if entry.account.badge.isEmpty && (entry.usesAccountLogin || status.providerID == AntigravityProfile.providerID) {
+                    SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
                 } else {
-                    items.append(.init(title: "Sign in with Google", enabled: !busy) {
-                        if entry.account.badge.isEmpty {
-                            SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
-                        } else { providerLaunch.signIn(entry.account, providerID: status.providerID) }
-                    })
+                    FleetActions.signIn(entry.account, providerID: status.providerID)
                 }
-            } else if entry.isSelected || signOutFailed {
-                items.append(.init(title: "Sign out", enabled: !busy) {
-                    providerLaunch.signOut(entry.account, providerID: status.providerID)
-                })
-            } else {
-                items.append(.init(title: "Sign in", enabled: !busy) {
-                    providerLaunch.signIn(entry.account, providerID: status.providerID)
-                })
-            }
-            if ProviderTerminalLaunch.switchProviders.contains(status.providerID) && entry.canSwitch
-                && (status.providerID != AntigravityProfile.providerID || status.authentication == .signedIn) {
-                items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !busy) {
-                    if entry.account.badge.isEmpty {
-                        SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
-                    } else {
-                        providerLaunch.switchAccount(entry.account, providerID: status.providerID,
-                            global: service.status(for: status.providerID), observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup)
-                    }
-                })
-            }
+            })
+        case .signOut:
+            items.append(.init(title: "Sign out", enabled: !actionDisabled) {
+                FleetActions.signOut(entry.account, providerID: status.providerID)
+            })
+        case .signInAgainAndSignOut:
+            items.append(.init(title: "Sign in again", enabled: !actionDisabled) {
+                FleetActions.signIn(entry.account, providerID: status.providerID)
+            })
+            items.append(.init(title: "Sign out", enabled: !actionDisabled) {
+                FleetActions.signOut(entry.account, providerID: status.providerID)
+            })
+        }
+        if policy.canSwitch {
+            items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !actionDisabled) {
+                if entry.account.badge.isEmpty {
+                    SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
+                } else {
+                    _ = FleetActions.switchAccount(entry.account, providerID: status.providerID,
+                                                   observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup)
+                }
+            })
         }
         if !entry.isSetup {
             if AccountTerminalLaunch.supports(status.providerID) {
-                let canLaunch = !busy && status.authentication == .signedIn
-                    && (entry.usesAccountLogin || (try? providerLaunch.terminalProfile(for: entry.account, providerID: status.providerID)) != nil)
-                items.append(.init(title: "Launch in Terminal", enabled: canLaunch) {
+                items.append(.init(title: "Launch in Terminal", enabled: !busy && policy.canLaunch) {
                     Task { await providerLaunch.launchInTerminal(accountID: entry.account.id, connection: entry.connection) }
                 })
             }
-            items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing) {
-                if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
-            })
+            if policy.canRemove {
+                items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing) {
+                    if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
+                })
+            }
         }
         return ActionMenu(items: items)
     }
 
     private func removeConnection() {
-        guard !actionsBusy,
-              let account = accounts.accounts.first(where: { $0.id == entry.account.id }),
+        guard let account = accounts.accounts.first(where: { $0.id == entry.account.id }),
               account.connection(for: status.providerID)?.id == entry.connection.id else { return }
-        if status.providerID == "codex" {
-            guard codexProfiles.forgetAccount(account) else { return }
-        } else {
-            do { try providerLaunch.forgetProvider(status.providerID, accountID: account.id) }
-            catch { return }
-        }
-        accounts.detach(status.providerID, from: account.id)
-        service.refresh()
+        _ = FleetActions.disconnect(providerID: status.providerID, from: account)
     }
 }
 

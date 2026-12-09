@@ -62,7 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] enabled in
                 guard self?.terminating == false else { return }
                 let interval = TimeInterval(AppSettings.shared.quotaPollMinutes * 60)
-                CodexMonitoringStore.shared.setQuotaPolling(enabled: enabled, every: interval)
+                CodexMonitoringStore.shared.scheduleQuotaChecks(every: interval)
+                if enabled { CodexMonitoringStore.shared.refresh() }
             }
             .store(in: &cancellables)
 

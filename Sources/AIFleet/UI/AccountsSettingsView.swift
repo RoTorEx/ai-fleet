@@ -218,16 +218,17 @@ private struct ConnectionRow: View {
         isCodex ? codex.status(for: account, global: service.codex, accounts: store.visibleAccounts)
             : service.status(for: connection)
     }
-    private var canSwitch: Bool {
-        accountProviderRows(accounts: store.accounts, providerID: connection.providerID,
-            global: service.status(for: connection.providerID), statusForConnection: service.status(for:), codex: codex)
-            .first { $0.account.id == account.id }?.canSwitch ?? false
-    }
-    private var signedIn: Bool { status?.authentication == .signedIn }
-    private var sharedLogin: Bool { isCodex && codex.profile(for: account) == nil }
     private var busy: Bool {
-        providerLaunch.busy || codex.authenticatingID != nil || service.signingOutProvider != nil
-            || store.signingInProviderID != nil || (isCodex && codex.refreshing)
+        FleetActions.isBusy || (isCodex && codex.refreshing)
+    }
+    private var policy: ConnectionActionPolicy {
+        let resolvedStatus = status ?? LocalProviderAuth.unknown.status(for: ProviderCatalog.definition(for: connection.providerID) ?? ProviderCatalog.claude)
+        let row = accountProviderRows(accounts: store.accounts, providerID: connection.providerID,
+            global: service.status(for: connection.providerID), statusForConnection: service.status(for:), codex: codex)
+            .first { $0.account.id == account.id }
+        return ConnectionActionPolicy.resolve(account: account, connection: connection, status: resolvedStatus,
+                                              isCurrentCLI: row?.isCurrentCLI, isSetup: false,
+                                              codex: codex, launch: providerLaunch, service: service)
     }
 
     var body: some View {
@@ -265,62 +266,42 @@ private struct ConnectionRow: View {
         }
     }
 
+    private var signedIn: Bool { status?.authentication == .signedIn }
+    private var sharedLogin: Bool { isCodex && codex.profile(for: account) == nil }
+
     @ViewBuilder private var actions: some View {
+        let policy = self.policy
         HStack(spacing: 4) {
-            if isCodex {
-                if codex.profile(for: account) == nil,
-                   service.codex.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame {
-                    Button("Save Login") { codex.saveCurrentLogin(account) }
-                        .help("Keep the current terminal login for this account")
-                }
-                if codex.profile(for: account) != nil && canSwitch {
-                    Button(switchActionTitle(provider: "Codex", badge: account.badge)) {
-                        codex.switchAccount(account, confirmTerminalSetup: confirmTerminalSwitchSetup)
-                    }
-                    .help("Select the default account for ordinary codex commands.")
-                }
-                if let profile = codex.profile(for: account), signedIn {
-                    Button("Sign out") { codex.signOut(profile) }
-                } else {
-                    Button("Sign in") { codex.signIn(codex.ensureProfile(for: account)) }
-                }
-            } else {
-                if ProviderTerminalLaunch.switchProviders.contains(connection.providerID) && canSwitch
-                    && (connection.providerID != AntigravityProfile.providerID || signedIn) {
-                    Button(switchActionTitle(provider: name, badge: account.badge)) {
-                        providerLaunch.switchAccount(account, providerID: connection.providerID,
-                                                     global: service.status(for: connection.providerID),
-                                                     observed: status,
-                                                     confirmTerminalSetup: confirmTerminalSwitchSetup)
-                    }
-                    .help(connection.providerID == AntigravityProfile.providerID
-                          ? "Make this account the login that agy uses."
-                          : "Select the default account for ordinary \(name) commands.")
-                }
-                if connection.providerID == GLMCodingPlan.providerID {
-                    Button("Set API key…") { providerLaunch.signIn(account, providerID: connection.providerID) }
-                    if status?.lastUpdated != nil {
-                        Button("Remove API key") { providerLaunch.signOut(account, providerID: connection.providerID) }
-                    }
-                } else if connection.providerID == "antigravity" {
-                    if signedIn {
-                        Button("Sign out") { providerLaunch.signOut(account, providerID: connection.providerID) }
-                    } else {
-                        Button("Sign in with Google") { providerLaunch.signIn(account, providerID: connection.providerID) }
-                    }
-                } else if signedIn {
-                    // Expired limits access that renewal could not restore needs a new sign-in,
-                    // although the native login itself still exists.
-                    if status?.quotaFailure == .credentialsExpired {
-                        Button("Sign in again") { providerLaunch.signIn(account, providerID: connection.providerID) }
-                    }
-                    Button("Sign out") { providerLaunch.signOut(account, providerID: connection.providerID) }
-                } else {
-                    Button("Sign in") { providerLaunch.signIn(account, providerID: connection.providerID) }
-                }
+            if policy.canSaveCodexLogin {
+                Button("Save Login") { codex.saveCurrentLogin(account) }
+                    .help("Keep the current terminal login for this account")
             }
-            if signedIn, AccountTerminalLaunch.supports(connection.providerID),
-               isCodex || (try? providerLaunch.terminalProfile(for: account, providerID: connection.providerID)) != nil {
+            if policy.canSwitch {
+                Button(switchActionTitle(provider: name, badge: account.badge)) {
+                    _ = FleetActions.switchAccount(account, providerID: connection.providerID,
+                                                   observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup)
+                }
+                .help(connection.providerID == AntigravityProfile.providerID
+                      ? "Make this account the login that agy uses."
+                      : "Select the default account for ordinary \(name) commands.")
+            }
+            switch policy.primaryAuth {
+            case .setup:
+                EmptyView()
+            case .setAPIKey(let canRemoveKey):
+                Button("Set API key…") { FleetActions.signIn(account, providerID: connection.providerID) }
+                if canRemoveKey {
+                    Button("Remove API key") { FleetActions.signOut(account, providerID: connection.providerID) }
+                }
+            case .signIn(let title):
+                Button(title) { FleetActions.signIn(account, providerID: connection.providerID) }
+            case .signOut:
+                Button("Sign out") { FleetActions.signOut(account, providerID: connection.providerID) }
+            case .signInAgainAndSignOut:
+                Button("Sign in again") { FleetActions.signIn(account, providerID: connection.providerID) }
+                Button("Sign out") { FleetActions.signOut(account, providerID: connection.providerID) }
+            }
+            if policy.canLaunch {
                 Button("Launch in Terminal") {
                     Task { await providerLaunch.launchInTerminal(accountID: account.id, connection: connection) }
                 }
@@ -337,10 +318,7 @@ private struct ConnectionRow: View {
 
     private func disconnect() {
         guard !busy else { return }
-        if isCodex { guard codex.forgetAccount(account) else { return } }
-        else { do { try providerLaunch.forgetProvider(connection.providerID, accountID: account.id) } catch { return } }
-        store.detach(connection.providerID, from: account.id)
-        service.refresh()
+        _ = FleetActions.disconnect(providerID: connection.providerID, from: account)
     }
 }
 
