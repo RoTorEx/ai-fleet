@@ -61,6 +61,10 @@ final class VendorUpdateTests: XCTestCase {
         XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: codex, processes: processes, brewPrefix: "/opt/homebrew"), 1)
         XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: qwen, processes: processes, brewPrefix: "/opt/homebrew"), 1)
         XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: kimi, processes: processes, brewPrefix: "/opt/homebrew"), 0)
+        // Sessions left on a version Homebrew already removed lose nothing more.
+        let antigravity = VendorUpdate(providerID: "antigravity", package: .cask("antigravity-cli"),
+                                       installed: "1.5.27,2", latest: "1.5.30,3")
+        XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: antigravity, processes: processes, brewPrefix: "/opt/homebrew"), 0)
     }
 
     /// Set FLEET_TEST_LIVE_UPDATES=1 to ask the installed Homebrew and npm. Nothing is installed.

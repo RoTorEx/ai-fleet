@@ -197,7 +197,7 @@ struct AIFleetMenuView: View {
             // A new provider CLI version marks the options button until it is installed.
             .overlay(alignment: .topTrailing) {
                 if !updates.isEmpty {
-                    Circle().fill(FleetPalette.update).frame(width: 6, height: 6).offset(x: -1, y: 2)
+                    Circle().fill(FleetPalette.update).frame(width: 5, height: 5).offset(x: -2, y: 3)
                         .allowsHitTesting(false)
                 }
             }
@@ -279,12 +279,7 @@ struct AIFleetMenuView: View {
         vendorUpdates.checkIfStale()
     }
 
-    private var vendorUpdateLine: (text: String, error: Bool)? {
-        if let id = vendorUpdates.installing, let update = vendorUpdates.updates.first(where: { $0.id == id }) {
-            return ("Updating \(update.providerName) \(update.versions)… Running sessions keep working.", false)
-        }
-        return vendorUpdates.message.map { ($0, vendorUpdates.messageIsError) }
-    }
+    private var vendorUpdateLine: (text: String, error: Bool)? { vendorUpdates.statusLine }
 
     private var operationStatus: MenuOperationStatus {
         let active = codexProfiles.profiles.first { $0.id == codexProfiles.authenticatingID }
@@ -694,11 +689,7 @@ struct ProviderLimitRow: View {
                         Text("(\(entry.accountScope))")
                             .font(.system(size: 10, weight: .medium))
                         if let update = providerUpdates.first {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(FleetPalette.update)
-                                .help("\(update.providerName) \(update.versions) is available. Click to update.")
-                                .accessibilityLabel("Update available")
+                            updateMark(update)
                         }
                     }
                     .foregroundColor(color)
@@ -773,6 +764,25 @@ struct ProviderLimitRow: View {
     }
 
     private var providerUpdates: [VendorUpdate] { vendorUpdates.updates(for: status.providerID) }
+
+    /// A quiet arrow for an available CLI update; a clock while it waits for sessions.
+    @ViewBuilder private func updateMark(_ update: VendorUpdate) -> some View {
+        if let sessions = vendorUpdates.waitingSessions(for: status.providerID) {
+            Image(systemName: "clock")
+                .font(.system(size: 9, weight: .regular))
+                .foregroundColor(FleetPalette.faint)
+                .help(sessions > 0
+                      ? "\(update.providerName) \(update.versions) installs after \(sessions) running session\(sessions == 1 ? "" : "s") end."
+                      : "\(update.providerName) \(update.versions) is queued.")
+                .accessibilityLabel("Update waiting for sessions")
+        } else {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(FleetPalette.update)
+                .help("\(update.providerName) \(update.versions) is available. Click the name to update.")
+                .accessibilityLabel("Update available")
+        }
+    }
 
     func accountActions() -> ActionMenu {
         let busy = actionsBusy
@@ -1289,7 +1299,7 @@ enum FleetPalette {
     static let muted = Color.secondary
     static let faint = Color(nsColor: .tertiaryLabelColor)
     static let ready = Color(nsColor: .systemGreen)
-    static let update = Color(nsColor: .systemBlue)
+    static let update = Color.secondary
     // Selected option 03: Amber warnings and Vermilion critical states.
     static let warning = Color(nsColor: NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {

@@ -4,6 +4,11 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Make the CLI update marks quieter: a small gray arrow and dot, and a faint clock while a requested update waits for running sessions.
+- Keep a failed CLI update visible as `Retry … · failed` with its error instead of letting a later success hide it, and never run an update check during an install.
+- Let sessions left on an already removed cask version stop delaying the next update of that cask.
+- Give a CLI install up to four hours instead of 15 minutes, so Homebrew is never stopped while it rebuilds dependents of upgraded libraries.
+
 ## [2.0.11] - 2026-12-09
 
 - Show when a newer provider CLI is available: a blue arrow on that provider's rows and a dot on the options button. Update it from the row's menu or from **CLI Updates** in the options menu. Homebrew formulae update at once and keep the previous version for running sessions; casks and npm packages wait until the sessions using their files end.
