@@ -96,6 +96,17 @@ struct SettingsView: View {
                     Text("Agent session alerts")
                     Text("Get notified when a reply is ready or an agent needs your input, even with the menu closed.")
                 }
+                Toggle(isOn: $settings.agentNotifyOnReplyReady) {
+                    Text("Notify when a reply finishes")
+                    Text("Turn off to receive only Approval, Question and Blocked alerts. Short turns under 15s are skipped.")
+                }
+                .disabled(!settings.agentNotificationsEnabled)
+                Picker("Auto-clear reply alerts", selection: $settings.agentReplyTTLMinutes) {
+                    ForEach(AppSettings.replyTTLOptions, id: \.self) { minutes in
+                        Text(minutes == 0 ? "Never" : "After \(minutes) min").tag(minutes)
+                    }
+                }
+                .disabled(!settings.agentNotificationsEnabled || !settings.agentNotifyOnReplyReady)
                 Toggle(isOn: $settings.agentNotificationsShowText) {
                     Text("Show message text in alerts")
                     Text("Adds your request and the agent's reply to each alert. macOS stores notification text and can show it on the lock screen and while sharing your screen.")
@@ -118,7 +129,7 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
             } header: { Text("Notifications") } footer: {
-                Text("Fleet detects session alerts in Codex, Claude, Kimi and Antigravity in iTerm2. Quota warnings use reported account limits.")
+                Text("Fleet detects session alerts in Codex, Claude, Kimi, Qwen and Antigravity in iTerm2. Quota warnings use reported account limits.")
             }
         }
         .formStyle(.grouped)

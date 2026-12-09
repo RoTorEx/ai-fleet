@@ -141,6 +141,75 @@ fn claude_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
     matches.next().is_none().then(|| (path, id.to_owned()))
 }
 
+pub fn read_qwen(sessions: &[&Session], cache: &mut TranscriptCache) -> HashMap<String, Metadata> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return HashMap::new();
+    };
+    let roots = qwen_roots(&home);
+    sessions
+        .iter()
+        .filter(|s| s.provider == Provider::Qwen)
+        .filter_map(|s| {
+            let (path, id) = unique_binding(roots.iter().filter_map(|root| qwen_binding(s, root)))?;
+            let metadata = cache.read(&path, None, Provider::Qwen, &id, |text| {
+                parse(text, Provider::Qwen, &id)
+            })?;
+            Some((s.id.clone(), metadata))
+        })
+        .collect()
+}
+
+fn qwen_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = std::env::var_os("QWEN_HOME")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    roots.push(home.join(".qwen"));
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|r| seen.insert(r.clone()));
+    roots
+}
+
+fn qwen_binding(s: &Session, root: &Path) -> Option<(PathBuf, String)> {
+    let (registry, info) = open_regular(&root.join("sessions").join(format!("{}.json", s.pid)))?;
+    if info.len() > REGISTRATION_BYTES {
+        return None;
+    }
+    let mut text = Vec::new();
+    registry
+        .take(REGISTRATION_BYTES + 1)
+        .read_to_end(&mut text)
+        .ok()?;
+    if text.len() as u64 > REGISTRATION_BYTES {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&text).ok()?;
+    if v["pid"].as_u64()? != s.pid as u64 || v["kind"] != "tui" {
+        return None;
+    }
+    // Verify the session file belongs to this live process, not a recycled PID from earlier.
+    let started_ms = v["startedAt"].as_u64()?;
+    let proc_ms = s.started / 1_000;
+    if started_ms.abs_diff(proc_ms) > 60_000 {
+        return None;
+    }
+    let id = v["sessionId"].as_str()?;
+    if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return None;
+    }
+    let projects = fs::canonicalize(root.join("projects")).ok()?;
+    let mut matches = fs::read_dir(&projects).ok()?.flatten().filter_map(|entry| {
+        let candidate = entry.path().join("chats").join(format!("{id}.jsonl"));
+        if !candidate.is_file() {
+            return None;
+        }
+        let candidate = fs::canonicalize(candidate).ok()?;
+        candidate.starts_with(&projects).then_some(candidate)
+    });
+    let path = matches.next()?;
+    matches.next().is_none().then(|| (path, id.to_owned()))
+}
+
 pub fn open_regular(path: &Path) -> Option<(File, fs::Metadata)> {
     // Check the opened file and keep open() from waiting on a pipe.
     let file = OpenOptions::new()
@@ -462,6 +531,140 @@ fn redact_command(command: &str) -> Option<String> {
     Some(out.join(" "))
 }
 
+/// Redacts secrets and URL queries from screen-extracted text while tolerating prose punctuation
+/// (such as English contractions) that would fail strict shell-word quoting.
+pub fn redact_preview(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return String::new();
+            }
+            if let Some(redacted) = redact_command(trimmed) {
+                return redacted;
+            }
+            trimmed
+                .split_whitespace()
+                .map(|word| {
+                    if word.contains("://") {
+                        redact_url(word)
+                    } else if let Some((name, val)) = word.split_once('=')
+                        && !val.is_empty()
+                        && [
+                            "token",
+                            "secret",
+                            "password",
+                            "passwd",
+                            "auth",
+                            "credential",
+                            "key",
+                        ]
+                        .iter()
+                        .any(|w| name.to_lowercase().contains(w))
+                    {
+                        format!("{name}={HIDDEN}")
+                    } else if [
+                        "sk-",
+                        "sk_",
+                        "ghp_",
+                        "gho_",
+                        "ghs_",
+                        "ghu_",
+                        "github_pat_",
+                        "glpat-",
+                        "xoxb-",
+                        "xoxp_",
+                        "AKIA",
+                        "AIza",
+                    ]
+                    .iter()
+                    .any(|p| word.starts_with(p))
+                        || (word.starts_with("eyJ") && word.len() > 20)
+                    {
+                        HIDDEN.to_owned()
+                    } else {
+                        word.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(1024)
+        .collect()
+}
+
+fn qwen_parts_text(parts: &Value, skip_thought: bool) -> Option<String> {
+    let lines: Vec<_> = parts
+        .as_array()?
+        .iter()
+        .filter(|p| !skip_thought || p["thought"] != true)
+        .filter_map(|p| p["text"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n").chars().take(8192).collect())
+}
+
+fn qwen_tool_text(call: &Value) -> Option<String> {
+    let name = call["name"].as_str().filter(|n| !n.is_empty())?;
+    let args = &call["args"];
+    let file = |key: &str| {
+        args[key]
+            .as_str()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    let subject = match name {
+        "run_shell_command" | "bash" | "shell" => args["command"].as_str().and_then(redact_command),
+        "edit" | "write_file" | "read_file" | "replace" => {
+            file("file_path").or_else(|| file("path"))
+        }
+        "web_fetch" => args["url"].as_str().map(redact_url),
+        "web_search" => args["query"].as_str().map(str::to_owned),
+        _ => None,
+    }
+    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+    .filter(|s| !s.is_empty());
+    let text = subject.map_or_else(|| name.to_owned(), |s| format!("{name}: {s}"));
+    Some(text.chars().take(1024).collect())
+}
+
+fn codex_tool_text(payload: &Value) -> Option<String> {
+    let name = payload["name"]
+        .as_str()
+        .or_else(|| payload["tool_name"].as_str())
+        .filter(|n| !n.is_empty())?;
+    let args = payload["arguments"]
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .or_else(|| {
+            payload["input"]
+                .is_object()
+                .then(|| payload["input"].clone())
+        });
+    let subject = args
+        .as_ref()
+        .and_then(|a| {
+            if let Some(cmd) = a["cmd"].as_str().or_else(|| a["command"].as_str()) {
+                redact_command(cmd)
+            } else if let Some(path) = a["path"].as_str().or_else(|| a["file_path"].as_str()) {
+                Path::new(path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty());
+    let text = subject.map_or_else(|| name.to_owned(), |s| format!("{name}: {s}"));
+    Some(text.chars().take(1024).collect())
+}
+
 /// A Claude tool call as the one line its permission prompt is about: the tool, then the
 /// command, file, address or query it acts on.
 fn tool_text(call: &Value) -> Option<String> {
@@ -508,7 +711,7 @@ pub fn parse_records(
     let mut tools: Vec<(String, String)> = Vec::new();
     if !matches!(
         provider,
-        Provider::Codex | Provider::Claude | Provider::Antigravity
+        Provider::Codex | Provider::Claude | Provider::Antigravity | Provider::Qwen
     ) {
         return result;
     }
@@ -532,6 +735,24 @@ pub fn parse_records(
                         .or(result.reasoning);
                 }
                 let p = &v["payload"];
+                if v["type"] == "response_item" {
+                    match p["type"].as_str() {
+                        Some("function_call" | "custom_tool_call") => {
+                            if let Some(id) = p["call_id"].as_str()
+                                && let Some(label) = codex_tool_text(p)
+                            {
+                                tools.push((id.to_owned(), label));
+                            }
+                        }
+                        Some("function_call_output" | "custom_tool_call_output") => {
+                            if let Some(id) = p["call_id"].as_str() {
+                                tools.retain(|(existing, _)| existing != id);
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 if v["type"] != "event_msg" {
                     continue;
                 }
@@ -617,6 +838,45 @@ pub fn parse_records(
                 }
                 _ => answered = true,
             },
+            Provider::Qwen => {
+                let parts = &v["message"]["parts"];
+                match v["type"].as_str() {
+                    Some("user") if v["provenance"].as_str() != Some("system") => {
+                        request = qwen_parts_text(parts, false);
+                    }
+                    Some("assistant") => {
+                        result.model = v["model"].as_str().map(str::to_owned).or(result.model);
+                        message = qwen_parts_text(parts, true);
+                        for part in parts.as_array().into_iter().flatten() {
+                            let fc = &part["functionCall"];
+                            if !fc.is_object() {
+                                continue;
+                            }
+                            if fc["name"] == "ask_user_question" {
+                                if let Some(q) = question_text(&fc["args"]) {
+                                    asked = Some((fc["id"].as_str().map(str::to_owned), q));
+                                }
+                            } else if let Some(id) = fc["id"].as_str()
+                                && let Some(label) = qwen_tool_text(fc)
+                            {
+                                tools.push((id.to_owned(), label));
+                            }
+                        }
+                    }
+                    Some("tool_result") => {
+                        let results: Vec<_> = parts
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|p| p["functionResponse"]["id"].as_str())
+                            .collect();
+                        tools.retain(|(id, _)| !results.contains(&id.as_str()));
+                        answered = pending.is_some()
+                            && results.iter().any(|id| Some(*id) == pending.as_deref());
+                    }
+                    _ => {}
+                }
+            }
             _ => continue,
         }
         if request.is_some() || message.is_some() || asked.is_some() {
@@ -964,5 +1224,52 @@ incomplete json
         assert_eq!(data.updated_at, data.requested_at);
         assert_eq!(data.model.as_deref(), Some("gpt-6.1-sol"));
         assert_eq!(data.reasoning.as_deref(), Some("medium"));
+    }
+    #[test]
+    fn qwen_transcript_extracts_request_reply_question_and_pending_tool() {
+        let log = r#"
+{"type":"user","provenance":"real_user","timestamp":"2026-12-09T13:30:33.866Z","message":{"role":"user","parts":[{"text":"Fix the bug"}]}}
+{"type":"assistant","provenance":"assistant_output","model":"qwen4-max","timestamp":"2026-12-09T13:30:40.000Z","message":{"role":"model","parts":[{"text":"Internal thinking","thought":true},{"text":"Running tests now."},{"functionCall":{"id":"call_1","name":"run_shell_command","args":{"command":"npm test --token sk-secret123"}}}]}}
+"#;
+        let pending = parse(log, Provider::Qwen, "s1");
+        assert_eq!(pending.request.as_deref(), Some("Fix the bug"));
+        assert_eq!(pending.last_message.as_deref(), Some("Running tests now."));
+        assert_eq!(pending.model.as_deref(), Some("qwen4-max"));
+        assert_eq!(
+            pending.pending_tool.as_deref(),
+            Some("run_shell_command: npm test --token •••")
+        );
+        assert_eq!(pending.pending_tool_id.as_deref(), Some("call_1"));
+
+        let asked = format!(
+            "{log}\n{}\n{}",
+            r#"{"type":"tool_result","timestamp":"2026-12-09T13:30:45.000Z","message":{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"run_shell_command","response":{"output":"ok"}}}]}}"#,
+            r#"{"type":"assistant","provenance":"assistant_output","model":"qwen4-max","timestamp":"2026-12-09T13:30:50.000Z","message":{"role":"model","parts":[{"functionCall":{"id":"call_2","name":"ask_user_question","args":{"questions":[{"question":"Which branch?","options":[{"label":"main"},{"label":"dev"}]}]}}}]}}"#
+        );
+        let with_question = parse(&asked, Provider::Qwen, "s1");
+        assert!(with_question.pending_tool.is_none());
+        assert_eq!(
+            with_question.question.as_deref(),
+            Some("Which branch?\n• main\n• dev")
+        );
+        assert_eq!(with_question.question_id.as_deref(), Some("call_2"));
+    }
+    #[test]
+    fn codex_tracks_pending_tool_calls_until_output_arrives() {
+        let open = r#"
+{"type":"response_item","timestamp":"2026-10-21T13:16:11.335Z","payload":{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"git push origin main\"}"}}
+"#;
+        let data = parse(open, Provider::Codex, "s1");
+        assert_eq!(
+            data.pending_tool.as_deref(),
+            Some("exec_command: git push origin main")
+        );
+        assert_eq!(data.pending_tool_id.as_deref(), Some("c1"));
+
+        let done = format!(
+            "{open}\n{}",
+            r#"{"type":"response_item","timestamp":"2026-10-21T13:16:12.000Z","payload":{"type":"function_call_output","call_id":"c1","output":"ok"}}"#
+        );
+        assert!(parse(&done, Provider::Codex, "s1").pending_tool.is_none());
     }
 }

@@ -225,7 +225,12 @@ static NSInteger jump(SBApplication<FleetITermApplication> *app, NSDictionary *p
     [window select];
     [(id<FleetITermTab>)target[@"tab"] select];
     [(id<FleetITermSession>)target[@"session"] select];
-    [app activate];
+    // For notification clicks (`background`), do NOT activate iTerm2 here: activating before
+    // WindowReveal brings iTerm2 frontmost on whichever Space already holds an iTerm2 window,
+    // preventing WindowReveal from switching to the target window's Space.
+    if (!background) {
+        [app activate];
+    }
     NSTimeInterval confirmation = now() + 0.25;
     do {
         id<FleetITermWindow> checked = background ? window : [app currentWindow];

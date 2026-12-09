@@ -93,10 +93,14 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
                 let previousRemaining = (defaults.object(forKey: lastRemainingKey) as? NSNumber)?.doubleValue ?? 101
                 var notifiedThresholds = Set(defaults.array(forKey: notifiedThresholdsKey) as? [Int] ?? [])
 
+                let identifier = Self.quotaIdentifier(scope: provider.notificationScope, windowID: window.id)
                 if remaining > previousRemaining {
                     // Re-arm thresholds that this quota-window reset moved back above.
                     notifiedThresholds = Set(thresholds.filter { remaining <= Double($0).nextUp })
                     defaults.set(Array(notifiedThresholds).sorted(by: >), forKey: notifiedThresholdsKey)
+                    if notifiedThresholds.isEmpty {
+                        removeDeliveredNotifications(identifiers: [identifier])
+                    }
                 }
 
                 let crossedThresholds = thresholds.filter { threshold in
@@ -106,7 +110,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
                 if let threshold = crossedThresholds.min() {
                     let acceptedThresholds = Array(notifiedThresholds.union(crossedThresholds)).sorted(by: >)
                     send(
-                        identifier: "aifleet-drain-\(UUID().uuidString)",
+                        identifier: identifier,
                         text: limitNotification(
                             providerName: notificationName(for: provider),
                             threshold: threshold,
@@ -145,6 +149,9 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
             accountSignOutAlerts.suppress(scope)
             return
         }
+        if status.authentication == .signedIn {
+            removeDeliveredNotifications(identifiers: [Self.signOutIdentifier(scope: scope)])
+        }
         guard let loss = accountSignOutAlerts.observe(status, scope: scope, accountID: accountID, polledAt: polledAt) else { return }
         let account = loss.accountID.flatMap { id in AccountStore.shared.accounts.first { $0.id == id } }
         if loss.accountID != nil && account?.connection(for: scope.provider) == nil { return }
@@ -159,7 +166,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
         let name = ProviderCatalog.definition(for: scope.provider)?.name ?? status.name
         let title = account.map { $0.badge.isEmpty ? name : "\(name) (\($0.badge))" } ?? name
         send(
-            identifier: "aifleet-signout-\(UUID().uuidString)",
+            identifier: Self.signOutIdentifier(scope: scope),
             text: FleetNotificationText(title: "\(title) signed out", body: "Open AI Fleet Accounts to sign in again."),
             kind: .accountSignOut,
             soundEvent: .accountSignOut
@@ -184,6 +191,24 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
     }
 
     static func agentIdentifier(_ sessionID: String) -> String { "aifleet-agent-\(sessionID)" }
+    static func quotaIdentifier(scope: String, windowID: String) -> String { "aifleet-quota-\(scope)-\(windowID)" }
+    static func signOutIdentifier(scope: AccountLoginScope) -> String { "aifleet-signout-\(scope.key)" }
+
+    /// Sweeps delivered `aifleet-agent-*` banners left over from a previous run whose session is no longer alerting.
+    func pruneOrphanedAgentNotifications(activeSessionIDs: Set<String>) {
+        guard notificationsAvailable else { return }
+        let prefix = "aifleet-agent-"
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let stale = delivered.map(\.request.identifier).filter { id in
+                guard id.hasPrefix(prefix) else { return false }
+                let sessionID = String(id.dropFirst(prefix.count))
+                return !activeSessionIDs.contains(sessionID)
+            }
+            guard !stale.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: stale)
+        }
+    }
 
     func removeDeliveredNotifications(identifiers: [String]) {
         guard notificationsAvailable, !identifiers.isEmpty else { return }

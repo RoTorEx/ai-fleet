@@ -361,6 +361,7 @@ final class AgentSessionsTests: XCTestCase {
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let service = AgentSessionsService(executableURL: executable)
+        service.minimumReplyTurnDuration = 0
         var alerts: [AgentNotificationReason] = []
         var retired: [String] = []
         service.onAlertsRetired = { retired += $0 }
@@ -555,5 +556,67 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertNotNil(service.error)
         XCTAssertTrue(service.isStale)
         XCTAssertFalse(service.isLoading)
+    }
+
+    func testIdleRetiresReplyAlertsAndReplyTTLExpiresOnlyReplies() throws {
+        let firedAt = Date(timeIntervalSince1970: 1000)
+        func session(state: String) throws -> AgentSession {
+            let row = #"{"id":"7-10","provider":"qwen","project":"/work/project","title":"Qwen","state":"\#(state)","explanation":"","location":{"id":"pane","window":"Work","tab_index":0,"pane_index":0}}"#
+            return try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))
+        }
+        let replyAlert = AgentAlert(id: "r", session: try session(state: "New reply"), reason: .replyReady, date: firedAt)
+        XCTAssertTrue(replyAlert.isCurrent(in: [try session(state: "New reply")]))
+        XCTAssertFalse(replyAlert.isCurrent(in: [try session(state: "Idle")]), "Idle state must retire replyReady banners")
+        XCTAssertFalse(replyAlert.isCurrent(in: [try session(state: "Opened")]))
+        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(599), replyTTL: 600))
+        XCTAssertTrue(replyAlert.isExpired(at: firedAt.addingTimeInterval(600), replyTTL: 600))
+        XCTAssertFalse(replyAlert.isExpired(at: firedAt.addingTimeInterval(3600), replyTTL: 0), "TTL 0 means never expire")
+
+        for reason in [AgentNotificationReason.approval, .question, .blocked] {
+            let urgent = AgentAlert(id: "u", session: try session(state: reason.rawValue), reason: reason, date: firedAt)
+            XCTAssertFalse(urgent.isExpired(at: firedAt.addingTimeInterval(3600), replyTTL: 600),
+                           "Needs-you alerts must never auto-expire on the short reply TTL")
+        }
+    }
+
+    func testShortTurnFilterSkipsFastRepliesButNeverDelaysUrgentAlerts() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        var tracker = AgentNotificationTracker(startedAt: start, minimumReplyTurnDuration: 15)
+        func sample(_ activity: String, at seconds: Double, workStartedAt: Double? = nil) throws -> [AgentNotificationReason] {
+            var row: [String: Any] = [
+                "id": "q-1", "provider": "qwen", "project": "/work/project", "title": "Qwen",
+                "state": activity, "activityState": activity, "explanation": "", "activityObservedAt": seconds,
+                "location": ["id": "pane", "window": "Work", "tab_index": 0, "pane_index": 0]
+            ]
+            if let workStartedAt { row["workStartedAt"] = workStartedAt }
+            let session = try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: row))
+            return tracker.observe([session], now: Date(timeIntervalSince1970: seconds + 1)).map(\.1)
+        }
+
+        // Fast 5-second turn: replyReady suppressed.
+        XCTAssertEqual(try sample("Working", at: 101), [])
+        XCTAssertEqual(try sample("New reply", at: 106), [])
+
+        // Approval after 3 seconds: ALWAYS fires immediately!
+        XCTAssertEqual(try sample("Working", at: 110), [])
+        XCTAssertEqual(try sample("Approval", at: 113), [.approval])
+
+        // Long 20-second turn: replyReady fires normally.
+        XCTAssertEqual(try sample("Working", at: 120, workStartedAt: 100), [])
+        XCTAssertEqual(try sample("New reply", at: 125), [.replyReady])
+    }
+
+    @MainActor
+    func testNotificationIdentifiersAreDeterministicAndDefaultsMatchAntiClutterSpec() {
+        let suite = TestDefaults.suite("anti-clutter-defaults")
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertTrue(settings.agentNotifyOnReplyReady)
+        XCTAssertEqual(settings.agentReplyTTLMinutes, 10)
+
+        XCTAssertEqual(NotificationService.quotaIdentifier(scope: "codex:1", windowID: "5h"), "aifleet-quota-codex:1-5h")
+        let scope = AccountLoginScope(provider: "claude", directory: nil)
+        XCTAssertEqual(NotificationService.signOutIdentifier(scope: scope), "aifleet-signout-\(scope.key)")
     }
 }

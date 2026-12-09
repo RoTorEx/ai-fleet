@@ -65,13 +65,18 @@ enum AgentNotificationReason: String {
 }
 
 struct AgentNotificationTracker {
+    static let defaultMinimumReplyTurnDuration: TimeInterval = 15
+
     private var previousStates: [String: String] = [:]
     private var previousWaiting: [String: String] = [:]
     private var lastSamples: [String: Date] = [:]
+    private var workingObservedAt: [String: Date] = [:]
     private let startedAt: Date
+    private let minimumReplyTurnDuration: TimeInterval
 
-    init(startedAt: Date) {
+    init(startedAt: Date, minimumReplyTurnDuration: TimeInterval = 0) {
         self.startedAt = startedAt
+        self.minimumReplyTurnDuration = minimumReplyTurnDuration
     }
 
     mutating func observe(_ sessions: [AgentSession], now: Date) -> [(AgentSession, AgentNotificationReason)] {
@@ -80,6 +85,7 @@ struct AgentNotificationTracker {
         previousStates = previousStates.filter { linkedIDs.contains($0.key) }
         previousWaiting = previousWaiting.filter { linkedIDs.contains($0.key) }
         lastSamples = lastSamples.filter { linkedIDs.contains($0.key) }
+        workingObservedAt = workingObservedAt.filter { linkedIDs.contains($0.key) }
         return linked.compactMap { session in
             guard let state = session.activityState, let seconds = session.activityObservedAt,
                   seconds.isFinite else { return nil }
@@ -90,12 +96,24 @@ struct AgentNotificationTracker {
             if let last, sample.timeIntervalSince(last) > 15 {
                 previousStates.removeValue(forKey: session.id)
                 previousWaiting.removeValue(forKey: session.id)
+                workingObservedAt.removeValue(forKey: session.id)
             }
             lastSamples[session.id] = sample
             if state == "Unknown" {
                 // Keep a known waiting state across unreadable samples, but break work continuity.
-                if previousStates[session.id] == "Working" { previousStates.removeValue(forKey: session.id) }
+                if previousStates[session.id] == "Working" {
+                    previousStates.removeValue(forKey: session.id)
+                    workingObservedAt.removeValue(forKey: session.id)
+                }
                 return nil
+            }
+            if state == "Working" {
+                let explicit = (session.workStartedAt ?? session.workingStartedAt).map(Date.init(timeIntervalSince1970:))
+                if let explicit, explicit <= sample {
+                    workingObservedAt[session.id] = explicit
+                } else if workingObservedAt[session.id] == nil {
+                    workingObservedAt[session.id] = sample
+                }
             }
             // A second approval or question raised between samples keeps the state but changes the
             // request it waits on; it replaces the first alert. A first ID arriving is not new.
@@ -103,12 +121,23 @@ struct AgentNotificationTracker {
             let earlierWaiting = waiting.flatMap { previousWaiting.updateValue($0, forKey: session.id) }
             if waiting == nil { previousWaiting.removeValue(forKey: session.id) }
             let previous = previousStates.updateValue(state, forKey: session.id)
+            let workStart = (session.workStartedAt ?? session.workingStartedAt).map(Date.init(timeIntervalSince1970:))
+                ?? workingObservedAt[session.id]
+            if state != "Working" && state != "Approval" {
+                workingObservedAt.removeValue(forKey: session.id)
+            }
             guard let reason = AgentNotificationReason(rawValue: state), let previous else { return nil }
             if previous == state {
                 guard [.approval, .question].contains(reason), let earlierWaiting, earlierWaiting != waiting else { return nil }
                 return (session, reason)
             }
-            guard reason != .replyReady || previous == "Working" || previous == "Approval" else { return nil }
+            if reason == .replyReady {
+                guard previous == "Working" || previous == "Approval" else { return nil }
+                if minimumReplyTurnDuration > 0, let workStart,
+                   sample.timeIntervalSince(workStart) < minimumReplyTurnDuration {
+                    return nil
+                }
+            }
             return (session, reason)
         }
     }
@@ -292,6 +321,15 @@ final class AgentSessionsService: ObservableObject {
     private(set) var alerts: [AgentAlert] = []
     /// Session IDs whose alert is over, so its delivered macOS notification can be withdrawn.
     var onAlertsRetired: (([String]) -> Void)?
+    /// Called on the first valid snapshot after startup/reconnect so orphaned banners from an earlier run are pruned.
+    var onOrphanPrune: ((Set<String>) -> Void)?
+    /// Whether `✅ Reply ready` alerts are delivered (Approval / Question / Blocked always deliver when enabled).
+    var notifyOnReplyReady = true
+    /// Seconds before an unopened `✅ Reply ready` alert is automatically withdrawn (0 = never).
+    var replyTTL: TimeInterval = 10 * 60
+    /// Minimum work duration (seconds) before a finished turn sends a `✅ Reply ready` banner.
+    var minimumReplyTurnDuration: TimeInterval = AgentNotificationTracker.defaultMinimumReplyTurnDuration
+    private var prunedOrphansForConnection = false
     private var transport: AgentTransport?
     private var transportDraining = false
     private var timer: Timer?
@@ -341,8 +379,12 @@ final class AgentSessionsService: ObservableObject {
     }
 
     private func resetNotificationTracking() {
-        notificationTracker = notificationHandler == nil ? nil : AgentNotificationTracker(startedAt: Date())
+        notificationTracker = notificationHandler == nil ? nil : AgentNotificationTracker(
+            startedAt: Date(),
+            minimumReplyTurnDuration: minimumReplyTurnDuration
+        )
         alertHold.reset()
+        prunedOrphansForConnection = false
     }
 
     private func startObservation() {
@@ -538,12 +580,19 @@ final class AgentSessionsService: ObservableObject {
             error = reply.error
             if let sessions = reply.sessions, reply.error == nil {
                 updateInventory(sessions, from: reply)
-                let observed = late ? [] : notificationTracker?.observe(sessions, now: Date()) ?? []
-                let fired = alertHold.release(observed, in: sessions, now: Date())
+                let now = Date()
+                if !prunedOrphansForConnection {
+                    prunedOrphansForConnection = true
+                    let activeAlertSessionIDs = Set(alerts.map(\.session.id))
+                    onOrphanPrune?(activeAlertSessionIDs)
+                }
+                let observed = late ? [] : (notificationTracker?.observe(sessions, now: now) ?? [])
+                    .filter { notifyOnReplyReady || $0.1 != .replyReady }
+                let fired = alertHold.release(observed, in: sessions, now: now)
                 // Alerts fired by this snapshot are judged from the next one, so a reply that lands in
                 // the pane being watched still sounds before it leaves.
                 let firing = Set(fired.map(\.0.id))
-                let over = alerts.filter { !$0.isCurrent(in: sessions) }.map(\.session.id)
+                let over = alerts.filter { !$0.isCurrent(in: sessions) || $0.isExpired(at: now, replyTTL: replyTTL) }.map(\.session.id)
                 if !over.isEmpty || !firing.isEmpty {
                     alerts.removeAll { over.contains($0.session.id) || firing.contains($0.session.id) }
                 }
@@ -551,7 +600,7 @@ final class AgentSessionsService: ObservableObject {
                 let retired = over.filter { !firing.contains($0) }
                 if !retired.isEmpty { onAlertsRetired?(retired) }
                 for (session, reason) in fired {
-                    let alert = AgentAlert(id: UUID().uuidString, session: session, reason: reason, date: Date())
+                    let alert = AgentAlert(id: UUID().uuidString, session: session, reason: reason, date: now)
                     alerts.insert(alert, at: 0)
                     notificationHandler?(alert)
                 }

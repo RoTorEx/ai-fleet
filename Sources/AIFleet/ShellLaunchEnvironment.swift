@@ -59,7 +59,7 @@ enum ShellLaunchEnvironment {
         autoload -Uz add-zsh-hook
         add-zsh-hook precmd _ai_fleet_apply
         _ai_fleet_apply
-        fleet() {
+        ai-fleet() {
           local bin=""
           for candidate in \
             "/Applications/AIFleet.app/Contents/MacOS/AIFleet" \
@@ -67,7 +67,7 @@ enum ShellLaunchEnvironment {
             if [[ -x "$candidate" ]]; then bin="$candidate"; break; fi
           done
           if [[ -z "$bin" ]]; then
-            print -u2 "fleet: AIFleet.app not found in /Applications or ~/Applications"
+            print -u2 "ai-fleet: AIFleet.app not found in /Applications or ~/Applications"
             return 1
           fi
           "$bin" --fleet-cli "$@"

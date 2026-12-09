@@ -83,8 +83,8 @@ final class FleetCLITests: XCTestCase {
         XCTAssertTrue(policy.canSaveCodexLogin)
     }
 
-    func testShellHookDefinesFleetHelperAndParsesInZsh() throws {
-        XCTAssertTrue(ShellLaunchEnvironment.hook.contains("fleet()"))
+    func testShellHookDefinesAIFleetHelperAndParsesInZsh() throws {
+        XCTAssertTrue(ShellLaunchEnvironment.hook.contains("ai-fleet()"))
         XCTAssertTrue(ShellLaunchEnvironment.hook.contains("--fleet-cli"))
         XCTAssertTrue(ShellLaunchEnvironment.hook.contains("_ai_fleet_apply"))
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("ai-fleet-hook-\(UUID().uuidString).zsh")

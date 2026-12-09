@@ -4,7 +4,7 @@ extension Notification.Name {
     static let fleetSelectionChanged = Notification.Name("dev.ai-fleet.selectionChanged")
 }
 
-/// Non-interactive CLI entry point invoked by the `fleet` zsh function (`AIFleet --fleet-cli ...`).
+/// Non-interactive CLI entry point invoked by the `ai-fleet` zsh function (`AIFleet --fleet-cli ...`).
 @MainActor
 enum FleetCLI {
     static let option = "--fleet-cli"
@@ -69,16 +69,16 @@ enum FleetCLI {
         case "use", "switch":
             let rest = Array(arguments.dropFirst())
             guard rest.count == 2 else {
-                writeError("Usage: fleet use <codex|claude|agy|kimi> <badge|email|name>\n")
+                writeError("Usage: ai-fleet use <codex|claude|agy|kimi> <badge|email|name>\n")
                 exit(2)
             }
             exit(performSwitch(providerInput: rest[0], targetInput: rest[1]))
         default:
-            // Shorthand: `fleet codex b` works like `fleet use codex b`.
+            // Shorthand: `ai-fleet codex b` works like `ai-fleet use codex b`.
             if arguments.count == 2, resolveProvider(arguments[0]) != nil {
                 exit(performSwitch(providerInput: arguments[0], targetInput: arguments[1]))
             }
-            writeError("Unknown command '\(command)'. Run 'fleet help' for usage.\n")
+            writeError("Unknown command '\(command)'. Run 'ai-fleet help' for usage.\n")
             exit(2)
         }
     }
@@ -86,9 +86,9 @@ enum FleetCLI {
     private static func printUsage() {
         print("""
         Usage:
-          fleet status                           Show current and available accounts per provider
-          fleet use <provider> <account>         Switch default account for next launches
-          fleet <provider> <account>             Shorthand for 'fleet use'
+          ai-fleet status                        Show current and available accounts per provider
+          ai-fleet use <provider> <account>      Switch default account for next launches
+          ai-fleet <provider> <account>          Shorthand for 'ai-fleet use'
 
         Providers: codex, claude, agy (antigravity), kimi
         Account:   Greek badge (α/β), letter (a/b), name (alpha/beta), number (1/2), email, or account name

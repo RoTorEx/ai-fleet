@@ -37,14 +37,21 @@ struct AgentAlert: Identifiable, Equatable {
     let reason: AgentNotificationReason
     let date: Date
 
-    /// States that prove the session moved on: viewed in a frontmost pane, new work, or another request.
-    private static let evidence: Set<String> = ["Working", "Opened", "New reply", "Approval", "Question", "Blocked"]
+    /// States that prove the session moved on: viewed in a frontmost pane, idle, new work, or another request.
+    private static let evidence: Set<String> = ["Working", "Opened", "Idle", "New reply", "Approval", "Question", "Blocked"]
 
     /// An alert stays until its session ends or leaves the state that fired it. Unreadable samples
     /// (Unknown) and an unknown opening history (Untracked) prove nothing, so they keep it.
     func isCurrent(in sessions: [AgentSession]) -> Bool {
         guard let live = sessions.first(where: { $0.id == session.id }) else { return false }
         return live.state == reason.rawValue || !Self.evidence.contains(live.state)
+    }
+
+    /// `✅ Reply ready` alerts expire after `replyTTL` so Notification Center stays clean over a long day.
+    /// `Needs you` alerts (Approval / Question / Blocked) stay until answered or the session moves on.
+    func isExpired(at now: Date, replyTTL: TimeInterval) -> Bool {
+        guard reason == .replyReady, replyTTL > 0 else { return false }
+        return now.timeIntervalSince(date) >= replyTTL
     }
 
     /// Terminal session name, then tab title. Nil when neither says more than the project.

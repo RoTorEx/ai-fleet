@@ -1,6 +1,6 @@
 //! Parses a bounded sample of a pane's visible screen into state and conversation turns.
 //! It never supplies process identity or authorizes navigation.
-use crate::{model, process::Provider};
+use crate::{model, process::Provider, session_data};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -20,6 +20,8 @@ pub struct Content {
     pub context: String,
     pub model: Option<String>,
     pub reasoning: Option<String>,
+    /// Screen-extracted approval prompt text (redacted), used when a transcript has not yet recorded the pending tool.
+    pub approval: Option<String>,
 }
 fn clean(line: &str) -> String {
     model::safe_text(line).trim_end().to_owned()
@@ -34,10 +36,10 @@ pub fn parse(text: &str, provider: Provider) -> Content {
         };
     }
     if provider == Provider::Antigravity {
-        return Content {
-            state: antigravity_state(text),
-            ..Content::default()
-        };
+        return antigravity(text);
+    }
+    if provider == Provider::Qwen {
+        return qwen(text);
     }
     if !matches!(provider, Provider::Codex | Provider::Claude) {
         return Content {
@@ -176,12 +178,16 @@ pub fn parse(text: &str, provider: Provider) -> Content {
     } else {
         String::new()
     };
+    let approval = (state == "Needs approval" && provider == Provider::Codex)
+        .then(|| extract_prompt_approval(&lines))
+        .flatten();
     Content {
         state,
         messages,
         context,
         model: metadata(text, "model"),
         reasoning: metadata(text, "reasoning").or_else(|| metadata(text, "effort")),
+        approval,
     }
 }
 /// What a Kimi Code screen shows, including dialogue with visible speaker markers.
@@ -193,6 +199,7 @@ pub struct Kimi {
     pub error: Option<String>,
     pub request: Option<String>,
     pub reply: Option<String>,
+    pub approval: Option<String>,
 }
 fn kimi_state(text: &str) -> &'static str {
     kimi(text).state
@@ -222,7 +229,13 @@ pub fn kimi(text: &str) -> Kimi {
         )
     };
     if lines.iter().filter(|line| choice(line)).count() >= 2 {
-        return state("Needs approval");
+        let first_choice = lines.iter().position(|line| choice(line)).unwrap_or(0);
+        let approval = extract_lines_above(&lines[..first_choice]);
+        return Kimi {
+            state: "Needs approval",
+            approval,
+            ..Kimi::default()
+        };
     }
     let border = |line: &&str| {
         line.chars().count() >= 8
@@ -316,6 +329,7 @@ pub fn kimi(text: &str) -> Kimi {
             .map(|line| (**line).to_owned()),
         request,
         reply,
+        approval: None,
     }
 }
 
@@ -387,34 +401,265 @@ fn kimi_message(rows: &[&str], gutter: &str, marker: &str) -> Option<String> {
 
 /// Antigravity CLI 1.5.x keeps a status bar on the last row: "? for shortcuts" while the prompt
 /// waits, "esc to cancel" while a turn runs or a dialog is open. A permission dialog opens with
-/// "Requesting permission for:"; a question dialog ends with its "enter Select · esc Skip" hints
-/// on the row above the bar. Text typed into the prompt can replace the left hint, and then
-/// nothing is known.
-fn antigravity_state(text: &str) -> &'static str {
-    let rows: Vec<_> = text
+/// "Requesting permission for:" or "Allow access to this file?"; a question dialog ends with its
+/// "enter Select · esc Skip" hints on the row above the bar.
+fn antigravity(text: &str) -> Content {
+    let lines: Vec<_> = text
         .lines()
-        .rev()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .take(24)
+        .map(clean)
+        .filter(|line| !line.trim().is_empty())
         .collect();
-    match rows.first() {
+    let tail_start = lines.len().saturating_sub(24);
+    let tail = &lines[tail_start..];
+    let last = tail.last().map(|s| s.trim());
+    let second_last = tail
+        .len()
+        .checked_sub(2)
+        .and_then(|i| tail.get(i))
+        .map(|s| s.trim())
+        .unwrap_or("");
+    let permission_idx = tail.iter().rposition(|row| {
+        let t = row.trim();
+        t.starts_with("Requesting permission for:") || t.starts_with("Allow access to this file?")
+    });
+    let state = match last {
         Some(bar) if bar.starts_with("? for shortcuts") => "Waiting for input",
         Some(bar) if bar.starts_with("esc to cancel") => {
-            let hints = rows.get(1).copied().unwrap_or("");
-            if rows
-                .iter()
-                .any(|row| row.starts_with("Requesting permission for:"))
-            {
+            if permission_idx.is_some() {
                 "Needs approval"
-            } else if hints.contains("enter Select") && hints.contains("esc Skip") {
+            } else if second_last.contains("enter Select") && second_last.contains("esc Skip") {
                 "Waiting for input"
             } else {
                 "Working"
             }
         }
+        _ if permission_idx.is_some() => "Needs approval",
         _ => "Live · activity unknown",
+    };
+    let approval = if state == "Needs approval" {
+        permission_idx.and_then(|idx| extract_antigravity_approval(&tail[idx..]))
+    } else {
+        None
+    };
+    Content {
+        state,
+        approval,
+        ..Content::default()
     }
+}
+
+/// Qwen Code TUI status bar and dialog parser.
+fn qwen(text: &str) -> Content {
+    let lines: Vec<_> = text.lines().map(clean).collect();
+    let tail_start = lines.len().saturating_sub(24);
+    let tail = &lines[tail_start..];
+    let trimmed: Vec<_> = tail.iter().map(|s| s.trim()).collect();
+    let joined = trimmed.join("\n");
+    let is_approval = trimmed.iter().any(|line| {
+        line.contains("Yes, allow once")
+            || line.contains("Allow execution of:")
+            || line.contains("Apply this change?")
+            || line.contains("Launch this agent?")
+            || line.contains("Approval options")
+            || line.contains("Allow All Edits")
+            || line.contains("Always allow in this project")
+            || line.contains("Do you want to proceed")
+    });
+    let state = if is_approval {
+        "Needs approval"
+    } else if joined.contains("Enter to select") {
+        "Waiting for input"
+    } else if joined.contains("esc to cancel") || joined.contains("Press Esc again to stop") {
+        "Working"
+    } else if joined.contains("% context used")
+        || joined.contains("? for shortcuts")
+        || joined.contains("Type your message")
+        || joined.contains("Type a message")
+        || joined.contains("auto-accept edits")
+        || joined.contains("Ask permissions")
+        || joined.contains("plan mode")
+        || joined.contains("YOLO mode")
+        || joined.contains("shift+tab")
+    {
+        "Waiting for input"
+    } else {
+        "Live · activity unknown"
+    };
+    let approval = if state == "Needs approval" {
+        extract_qwen_approval(&trimmed)
+    } else {
+        None
+    };
+    Content {
+        state,
+        approval,
+        ..Content::default()
+    }
+}
+
+fn is_box_border(line: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().all(|c| {
+            matches!(
+                c,
+                '─' | '━'
+                    | '═'
+                    | '╭'
+                    | '╮'
+                    | '╰'
+                    | '╯'
+                    | '┌'
+                    | '┐'
+                    | '└'
+                    | '┘'
+                    | '│'
+                    | '┃'
+                    | ' '
+            )
+        })
+}
+
+fn is_option_or_footer(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || is_box_border(t) {
+        return true;
+    }
+    let stripped = t.trim_start_matches(['>', '❯', '›', '●', '○', '▸', '•', ' ']);
+    let after_num = stripped
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(['.', ')', ' ']);
+    let lower = after_num.to_lowercase();
+    t.starts_with("esc to ")
+        || t.starts_with("? for shortcuts")
+        || t.contains("↑/↓")
+        || t.contains("enter Select")
+        || t.contains("Enter to select")
+        || t.contains("Esc to cancel")
+        || t.contains("Press enter")
+        || lower.starts_with("yes,")
+        || lower == "yes"
+        || lower == "no"
+        || lower == "allow"
+        || lower == "allow once"
+        || lower.starts_with("allow for ")
+        || lower.starts_with("allow all")
+        || lower.starts_with("always allow")
+        || lower.starts_with("approve ")
+        || lower.starts_with("deny")
+        || lower.starts_with("reject")
+        || lower.starts_with("cancel")
+        || lower.starts_with("no, ")
+}
+
+fn extract_antigravity_approval(rows: &[String]) -> Option<String> {
+    let mut collected = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        let t = row.trim().trim_matches(['│', '┃', ' ']);
+        if idx == 0 {
+            if let Some(rest) = t.strip_prefix("Requesting permission for:") {
+                let rest = rest.trim();
+                if !rest.is_empty() {
+                    collected.push(rest.to_owned());
+                }
+            } else if !t.is_empty() {
+                collected.push(t.to_owned());
+            }
+            continue;
+        }
+        if is_option_or_footer(t) {
+            if !collected.is_empty() {
+                break;
+            }
+            continue;
+        }
+        collected.push(t.to_owned());
+        if collected.len() >= 4 {
+            break;
+        }
+    }
+    let joined = session_data::redact_preview(&collected.join("\n"));
+    (!joined.is_empty()).then_some(joined)
+}
+
+fn extract_qwen_approval(lines: &[&str]) -> Option<String> {
+    if let Some(idx) = lines.iter().rposition(|l| {
+        l.contains("Allow execution of:")
+            || l.contains("Apply this change?")
+            || l.contains("Launch this agent?")
+            || l.contains("Do you want to proceed")
+    }) {
+        let mut collected = Vec::new();
+        for row in &lines[idx..] {
+            let t = row.trim().trim_matches(['│', '┃', ' ']);
+            if !collected.is_empty() && is_option_or_footer(t) {
+                break;
+            }
+            if !t.is_empty() && !is_box_border(t) {
+                collected.push(t.to_owned());
+                if collected.len() >= 4 {
+                    break;
+                }
+            }
+        }
+        let joined = session_data::redact_preview(&collected.join("\n"));
+        if !joined.is_empty() {
+            return Some(joined);
+        }
+    }
+    let choice_idx = lines
+        .iter()
+        .position(|l| l.contains("Yes, allow once") || l.contains("Allow All Edits"))
+        .unwrap_or(lines.len());
+    extract_lines_above(&lines[..choice_idx])
+}
+
+fn extract_prompt_approval(lines: &[String]) -> Option<String> {
+    let tail_start = lines.len().saturating_sub(24);
+    let tail = &lines[tail_start..];
+    let idx = tail.iter().rposition(|line| {
+        line.contains("Would you like to run")
+            || line.contains("Do you trust")
+            || line.contains("Do you want to proceed")
+    })?;
+    let mut collected = Vec::new();
+    for row in &tail[idx..] {
+        let t = row.trim().trim_matches(['│', '┃', ' ']);
+        if !collected.is_empty() && is_option_or_footer(t) {
+            break;
+        }
+        if !t.is_empty() && !is_box_border(t) {
+            collected.push(t.to_owned());
+            if collected.len() >= 4 {
+                break;
+            }
+        }
+    }
+    let joined = session_data::redact_preview(&collected.join("\n"));
+    (!joined.is_empty()).then_some(joined)
+}
+
+fn extract_lines_above(lines: &[&str]) -> Option<String> {
+    let mut collected = Vec::new();
+    for row in lines.iter().rev() {
+        let t = row.trim().trim_matches(['│', '┃', ' ']);
+        if t.is_empty() || is_box_border(t) {
+            if !collected.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if is_option_or_footer(t) {
+            continue;
+        }
+        collected.push(t.to_owned());
+        if collected.len() >= 4 {
+            break;
+        }
+    }
+    collected.reverse();
+    let joined = session_data::redact_preview(&collected.join("\n"));
+    (!joined.is_empty()).then_some(joined)
 }
 
 fn metadata(text: &str, label: &str) -> Option<String> {
@@ -572,9 +817,14 @@ mod tests {
             "Working"
         );
         let permission = "Command\nRequesting permission for:\n   sleep 6 && echo ok\n\nRun this command?\n> 1. Yes, run command\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command";
+        let approval_content = parse(
+            &format!("{permission}\n{}", bar("esc to cancel")),
+            Provider::Antigravity,
+        );
+        assert_eq!(approval_content.state, "Needs approval");
         assert_eq!(
-            state(format!("{permission}\n{}", bar("esc to cancel"))),
-            "Needs approval"
+            approval_content.approval.as_deref(),
+            Some("sleep 6 && echo ok\nRun this command?")
         );
         let question = "Question\nQuestion 1/1: How would you like to proceed?\n> 1. Continue\n  2. Explore\n  3. Write-in...\n  ↑/↓ Navigate · enter Select · esc Skip";
         assert_eq!(
@@ -640,5 +890,28 @@ mod tests {
             .state,
             "Working"
         );
+    }
+    #[test]
+    fn qwen_screen_parser_detects_working_idle_and_approval_with_command() {
+        let idle = "● Done.\n╭──────────────────────╮\n│ Type a message       │\n╰──────────────────────╯\n12.5% context used · auto-accept edits";
+        assert_eq!(parse(idle, Provider::Qwen).state, "Waiting for input");
+
+        let working = "⠙ Thinking… (esc to cancel · 8s)";
+        assert_eq!(parse(working, Provider::Qwen).state, "Working");
+
+        let approval = "Allow execution of: 'run_shell_command'?\n  git status --short\n❯ 1. Yes, allow once\n  2. Always allow in this project\n  3. Reject";
+        let parsed = parse(approval, Provider::Qwen);
+        assert_eq!(parsed.state, "Needs approval");
+        assert_eq!(
+            parsed.approval.as_deref(),
+            Some("Allow execution of: run_shell_command?\ngit status --short")
+        );
+    }
+    #[test]
+    fn kimi_approval_extracts_command_above_choices() {
+        let screen = "╭────────────────────╮\n│ Run: npm test      │\n╰────────────────────╯\n❯ 1. Approve once\n  2. Approve for this session\n  3. Reject";
+        let parsed = kimi(screen);
+        assert_eq!(parsed.state, "Needs approval");
+        assert_eq!(parsed.approval.as_deref(), Some("Run: npm test"));
     }
 }

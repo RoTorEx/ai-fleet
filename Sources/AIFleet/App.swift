@@ -58,6 +58,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.agents.setPollingInterval(TimeInterval(seconds))
             }
             .store(in: &cancellables)
+        settings.$agentNotifyOnReplyReady
+            .sink { [weak self] enabled in
+                self?.agents.notifyOnReplyReady = enabled
+            }
+            .store(in: &cancellables)
+        settings.$agentReplyTTLMinutes
+            .sink { [weak self] minutes in
+                self?.agents.replyTTL = TimeInterval(minutes * 60)
+            }
+            .store(in: &cancellables)
         ProviderLaunchStore.shared.installShellIntegration()
         CodexMonitoringStore.shared.synchronizeAccounts(AccountStore.shared)
         settings.$codexEnabled

@@ -31,6 +31,8 @@ pub struct Observation {
     pub model: Option<String>,
     pub reasoning: Option<String>,
     pub last_message: Option<String>,
+    /// Screen-extracted approval request text (redacted).
+    pub approval: Option<String>,
     /// An idle reading that ends work only once a second sample agrees.
     pub settling: bool,
 }
@@ -57,6 +59,7 @@ impl Observation {
             model: None,
             reasoning: None,
             last_message: screen.error.or(screen.reply),
+            approval: screen.approval,
             settling: true,
         }
     }
@@ -96,6 +99,7 @@ impl Observation {
             model: c.model.clone(),
             reasoning: c.reasoning.clone(),
             last_message: message.map(|m| m.text.clone()),
+            approval: c.approval,
             settling: false,
         }
     }
@@ -214,19 +218,25 @@ pub struct Progress {
     pub question: Option<String>,
     /// The tool call awaiting its result in the bound transcript.
     pub pending_tool: Option<String>,
+    /// Screen-extracted approval prompt text when a transcript has not yet recorded the pending tool.
+    pub screen_approval: Option<String>,
     pub pending_tool_id: Option<String>,
     pub question_id: Option<String>,
     pub native_metadata: bool,
 }
 impl Progress {
     /// The agent's text for the row: its pending question while the session waits on it, the
-    /// tool call it asks to approve, otherwise its latest message.
+    /// tool call or screen prompt it asks to approve, otherwise its latest message.
     pub fn text(&self) -> Option<&str> {
         let label = self.label();
         self.question
             .as_deref()
             .filter(|_| label == "Question")
-            .or(self.pending_tool.as_deref().filter(|_| label == "Approval"))
+            .or(self
+                .pending_tool
+                .as_deref()
+                .or(self.screen_approval.as_deref())
+                .filter(|_| label == "Approval"))
             .or(self.last_message.as_deref())
     }
 
@@ -237,7 +247,9 @@ impl Progress {
         match self.label() {
             "Question" => (self.question.as_deref(), self.question_id.as_deref()),
             "Approval" => (
-                self.pending_tool.as_deref(),
+                self.pending_tool
+                    .as_deref()
+                    .or(self.screen_approval.as_deref()),
                 self.pending_tool_id.as_deref(),
             ),
             _ => (None, None),
@@ -301,8 +313,15 @@ impl Progress {
             if !self.native_metadata {
                 self.last_message.clone_from(&o.last_message);
             }
+            self.screen_approval = if o.state == State::Approval {
+                o.approval.clone()
+            } else {
+                None
+            };
             self.last_state = Some(o.state);
             self.observed = true;
+        } else {
+            self.screen_approval = None;
         }
         self.state = observation.map_or(State::Unknown, |o| o.state);
         self.attention = observation.map_or(Attention::None, |o| o.attention);
@@ -399,6 +418,7 @@ mod tests {
             model: None,
             reasoning: None,
             last_message: None,
+            approval: None,
             settling: false,
         }
     }
@@ -721,6 +741,7 @@ mod tests {
             model: None,
             reasoning: None,
             last_message: None,
+            approval: None,
             settling: false,
         };
         p.observe(Some(&question), false);

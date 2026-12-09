@@ -158,15 +158,17 @@ fn reads_activity(provider: process::Provider) -> bool {
         process::Provider::Codex
             | process::Provider::Claude
             | process::Provider::Kimi
+            | process::Provider::Qwen
             | process::Provider::Antigravity
     )
 }
 
 fn working_elapsed(text: &str) -> Option<Duration> {
-    let line =
-        text.lines().rev().take(24).find(|line| {
-            line.contains("esc to interrupt") || line.contains("ctrl+c to interrupt")
-        })?;
+    let line = text.lines().rev().take(24).find(|line| {
+        line.contains("esc to interrupt")
+            || line.contains("ctrl+c to interrupt")
+            || line.contains("esc to cancel")
+    })?;
     let duration = line.rsplit_once('(')?.1.split(['•', '·']).next()?.trim();
     let mut number = String::new();
     let mut seconds = 0u64;
@@ -295,6 +297,7 @@ impl ActivityCache {
                 &mut self.transcripts,
             ));
             fresh_metadata.extend(antigravity_metadata::read(&linked, &mut self.transcripts));
+            fresh_metadata.extend(session_data::read_qwen(&linked, &mut self.transcripts));
             self.transcripts.finish_pass();
             fresh_metadata.retain(|id, _| {
                 linked
@@ -601,6 +604,7 @@ mod bridge_tests {
             model: None,
             reasoning: None,
             last_message: None,
+            approval: None,
             settling: false,
         };
         assert_eq!(

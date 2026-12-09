@@ -272,6 +272,9 @@ final class StatusBarController: NSObject {
         agents.onAlertsRetired = { [weak service] sessionIDs in
             service?.removeAgentNotifications(sessionIDs: sessionIDs)
         }
+        agents.onOrphanPrune = { activeSessionIDs in
+            NotificationService.shared.pruneOrphanedAgentNotifications(activeSessionIDs: activeSessionIDs)
+        }
         agentNotificationObservation = AppSettings.shared.$agentNotificationsEnabled
             .removeDuplicates()
             .sink { [weak self, weak service] enabled in
