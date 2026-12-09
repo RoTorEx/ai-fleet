@@ -66,18 +66,6 @@ enum QuotaResetState: Equatable {
     }
 }
 
-struct MenuLegendSection {
-    let title: String
-    let entries: [String]
-    static let sections: [Self] = [
-        .init(title: "Monitoring", entries: ["Active or paused", "Measured / saved enabled connections; zero remaining is measured"]),
-        .init(title: "Accounts", entries: ["Stable account badges: α β γ δ ε ζ η θ ι κ", "Next launch selection does not establish login"]),
-        .init(title: "Quotas", entries: ["0–10% critical; 11–25% low; above 25% normal", "Stale and unavailable are not current measurements"]),
-        .init(title: "Reset", entries: ["d days; h hours; m minutes; s seconds", "Not reported: no date; Reset due: refresh required"]),
-        .init(title: "Agents", entries: ["Working, Idle, Ready, Question/Approval, Error", "Unknown, Stale and Unlinked retain uncertainty; observed duration is a lower bound"])
-    ]
-}
-
 @MainActor
 func menuProviderRows(accounts: [FleetAccount], enabled: (String) -> Bool,
                       global: (String) -> ProviderStatus,

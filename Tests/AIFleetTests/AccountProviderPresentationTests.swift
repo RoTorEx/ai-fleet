@@ -65,20 +65,12 @@ final class AccountProviderPresentationTests: XCTestCase {
         XCTAssertFalse(exhausted.canSwitch, "Exhausted quota does not change the selected login")
     }
 
-    func testMenuStatusDescribesApplicationOperationsAndKeepsUpdateFailureVisible() {
-        XCTAssertEqual(MenuOperationStatus.resolve(update: .idle, refreshing: false).title, "Active")
-        XCTAssertEqual(MenuOperationStatus.resolve(update: .idle, refreshing: false, monitoring: false).title, "Paused")
-        let checked = MenuOperationStatus.resolve(update: .upToDate("1.3.5"), refreshing: false)
-        XCTAssertEqual(checked.title, "Active", "An update result must not replace the monitoring state")
-        XCTAssertEqual(checked.detail, "Latest version installed")
-        XCTAssertEqual(MenuOperationStatus.resolve(update: .idle, refreshing: true).title, "Updating limits…")
-        XCTAssertEqual(MenuOperationStatus.resolve(update: .idle, refreshing: true, signingIn: "Signing in Codex (β)…").title,
+    func testMenuStatusDescribesApplicationOperations() {
+        XCTAssertEqual(MenuOperationStatus.resolve(refreshing: false).title, "Active")
+        XCTAssertEqual(MenuOperationStatus.resolve(refreshing: false, monitoring: false).title, "Paused")
+        XCTAssertEqual(MenuOperationStatus.resolve(refreshing: true).title, "Updating limits…")
+        XCTAssertEqual(MenuOperationStatus.resolve(refreshing: true, signingIn: "Signing in Codex (β)…").title,
                        "Signing in Codex (β)…")
-        let failed = MenuOperationStatus.resolve(update: .failed("Update check failed (HTTP 403)."), refreshing: true)
-        XCTAssertTrue(failed.failed)
-        XCTAssertEqual(failed.title, "Update failed")
-        XCTAssertEqual(failed.detail, "Update check failed (HTTP 403).")
-        XCTAssertEqual(MenuOperationStatus.resolve(update: .checking, refreshing: false).title, "Checking for updates…")
     }
 
     func testQuotaAvailabilityRequiresCurrentMeasurementRatherThanLogin() {

@@ -21,9 +21,7 @@ func fleetStatusNotes(connections: [MenuAccountConnection], accounts: AccountSto
         }
         if entry.usesAccountLogin, let error = codexProfiles.error,
            codexProfiles.profiles.first(where: { $0.id == codexProfiles.errorProfileID })?.accountID == entry.account.id {
-            let text = codexProfiles.switchBlockedProcessIDs == nil ? error
-                : "Switch blocked while Codex is running. Stop it in Processes, then retry."
-            notes.append(.init(label: label(entry), text: text, severity: .error))
+            notes.append(.init(label: label(entry), text: error, severity: .error))
         }
     }
     if let error = accounts.launchError {

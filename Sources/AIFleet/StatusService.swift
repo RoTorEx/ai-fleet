@@ -258,7 +258,6 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     func refresh(manualRequestID: UUID? = nil) {
-        guard SwitchCoordinator.shared.active.isEmpty else { return }
         guard signingOutProvider == nil, !ProviderLaunchStore.shared.busy else { return }
         if isRefreshing {
             if let manualRequestID, !isManualRefresh {
@@ -364,10 +363,9 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
 
     func signOutGlobally(_ providerID: String, accounts suppliedAccounts: AccountStore? = nil,
                          logout: ProviderLogout = ProviderLogout()) async {
-        guard !SwitchCoordinator.shared.active.contains(providerID), signingOutProvider == nil,
+        guard signingOutProvider == nil,
               let provider = ProviderCatalog.definition(for: providerID) else { return }
         let accounts = suppliedAccounts ?? AccountStore.shared
-        guard !accounts.codexSigningIn else { return }
         signingOutProvider = providerID
         signOutFailedProvider = nil
         accounts.launchError = nil
@@ -1010,7 +1008,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             return .unauthorized
         }
         guard let credential = connection.credentialURL(), FileManager.default.isWritableFile(atPath: credential.path),
-              (try? CodexTerminalLaunch.checkPath(credential)) != nil else {
+              (try? FileSafety.checkPath(credential)) != nil else {
             return .failed(.credentialsUnavailable)
         }
 
@@ -1194,7 +1192,7 @@ final class StatusService: NSObject, ObservableObject, UNUserNotificationCenterD
             encoder.keyEncodingStrategy = .convertToSnakeCase
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(auth)
-            try CodexTerminalLaunch.atomicWrite(data, to: url, mode: 0o600)
+            try FileSafety.atomicWrite(data, to: url, mode: 0o600)
             return true
         } catch {
             return false

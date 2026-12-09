@@ -92,14 +92,6 @@ struct SettingsView: View {
             } header: { Text("Providers in menu") }
 
             Section {
-                ForEach(["codex", "claude"], id: \.self) { provider in
-                    SwitchPolicyPicker(provider: provider, title: provider.capitalized)
-                }
-            } header: { Text("Switching") } footer: {
-                Text("What happens to running sessions when you switch account.")
-            }
-
-            Section {
                 Toggle(isOn: $settings.agentNotificationsEnabled) {
                     Text("Agent session alerts")
                     Text("Get notified when a reply is ready or an agent needs your input, even with the menu closed.")
@@ -414,15 +406,3 @@ struct HotkeyRecorder: View {
     }
 }
 
-struct SwitchPolicyPicker: View {
-    let provider: String
-    let title: String
-    @State private var policy = SwitchPolicy.nextLaunch
-    var body: some View {
-        Picker(title, selection: $policy) {
-            ForEach(SwitchPolicy.allCases) { Text($0.title).tag($0) }
-        }
-        .onAppear { policy = SwitchCoordinator.policy(provider) }
-        .onChange(of: policy) { UserDefaults.standard.set($0.rawValue, forKey: "switch.policy.\(provider)") }
-    }
-}

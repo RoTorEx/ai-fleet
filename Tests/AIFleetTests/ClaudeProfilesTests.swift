@@ -43,25 +43,19 @@ final class ClaudeProfilesTests: XCTestCase {
         XCTAssertEqual(statusA.notificationScope, renamed.status(from: quota, account: first).notificationScope)
     }
 
-    func testLaunchUsesChosenProfileAndSafelyQuotesPaths() throws {
+    func testShellUtilsSafelyQuotesPathsAndAppleScriptStrings() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let executable = directory.appendingPathComponent("fake ' claude")
-        try "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$PWD\" \"$*\"\ntest -z \"$ANTHROPIC_API_KEY\"\n"
-            .write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let maliciousPath = "/profiles/a ' $(touch unwanted) `echo bad`"
-        let profile = ClaudeProfile(id: "a", name: "A", configDirectory: maliciousPath)
-        let command = ClaudeProfileLaunch.command(profile: profile, executable: executable,
-                                                  directory: directory, login: true)
+        let command = "printf '%s\\n' " + ShellUtils.shellQuote(maliciousPath)
         let result = try XCTUnwrap(LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/bin/sh"),
-                                  arguments: ["-c", command], environment: ["PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "test-api"]))
+                                  arguments: ["-c", command], environment: ["PATH": "/usr/bin:/bin"]))
         XCTAssertEqual(result.exitCode, 0)
         let lines = String(decoding: result.data, as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines, [maliciousPath, directory.path, "auth login"])
+        XCTAssertEqual(lines, [maliciousPath])
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("unwanted").path))
-        let script = "return " + ClaudeProfileLaunch.appleScriptString(command)
+        let script = "return " + ShellUtils.appleScriptString(command)
         var error: NSDictionary?
         let returned = NSAppleScript(source: script)?.executeAndReturnError(&error).stringValue
         XCTAssertNil(error)

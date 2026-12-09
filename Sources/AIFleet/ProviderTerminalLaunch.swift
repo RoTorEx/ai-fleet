@@ -20,8 +20,6 @@ enum ProviderTerminalLaunch {
             }
         }
     }
-    /// Marker of the retired 1.7.x command shims, kept to skip and remove them.
-    static let marker = "# AI Fleet provider command integration v1"
     static let shellProviders = ["claude", "kimi", "qwen"]
     static let providers = shellProviders + [AntigravityProfile.providerID]
     /// Providers whose rows offer Switch. Qwen keeps its terminal launch and sign-in but has no
@@ -69,19 +67,13 @@ enum ProviderTerminalLaunch {
         return profile
     }
 
-    static func isShim(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        return String(data: (try? handle.read(upToCount: 256)) ?? Data(), encoding: .utf8)?.contains(marker) == true
-    }
-
     static func nativeExecutable(_ providerID: String, environment: [String: String]) -> URL? {
         guard let definition = ProviderCatalog.definition(for: providerID) else { return nil }
         let paths = (environment["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
         for path in paths {
             for name in definition.executableNames {
                 let url = URL(fileURLWithPath: path).appendingPathComponent(name)
-                if FileManager.default.isExecutableFile(atPath: url.path), !isShim(url) { return url }
+                if FileManager.default.isExecutableFile(atPath: url.path) { return url }
             }
         }
         return ProviderCatalog.executableURL(for: definition)
@@ -242,8 +234,8 @@ enum ProviderTerminalLaunch {
                 }
                 if antigravitySignOut || arguments.first == "logout" || arguments.first == "login" ||
                     arguments.prefix(2).elementsEqual(["auth", "logout"]) || arguments.prefix(2).elementsEqual(["auth", "login"]) {
-                    try CodexCredentialSwitch.checkLegacyConsumers(directory)
-                } else { marker = try CodexTerminalLaunch.registerSession(directory: directory, owner: (providerID, profile.accountID, profile.accountID)) }
+                    try FileSafety.checkActiveSessionMarkers(in: directory)
+                } else { marker = try CodexTerminalLaunch.registerSession(directory: directory) }
             }
             let logoutCommand: String?
             switch providerID {
@@ -438,7 +430,7 @@ final class ProviderLaunchStore: ObservableObject {
                        accounts: [FleetAccount]? = nil,
                        environment: [String: String] = ProcessInfo.processInfo.environment,
                        confirmTerminalSetup: (() -> Bool)? = nil) {
-        guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
+        guard !busy else { return }
         messageAccountID = account.id; messageProviderID = providerID
         do {
             guard ProviderTerminalLaunch.nativeExecutable(providerID, environment: environment) != nil else {
@@ -461,37 +453,13 @@ final class ProviderLaunchStore: ObservableObject {
                 global.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame
             let profile = existing ?? ProviderLaunchProfile(providerID: providerID, accountID: account.id,
                                                            email: account.email, native: matches)
-            if providerID == "claude" {
-                SwitchCoordinator.shared.perform(provider: providerID, current: selected[providerID], validate: {
-                    guard let executable = ProviderTerminalLaunch.nativeExecutable(providerID, environment: environment) else {
-                        throw SwitchRecoveryError.identity
-                    }
-                    let scoped = try ProviderTerminalLaunch.environment(profile, home: self.home, inheriting: environment)
-                    let snapshot = await Task.detached(priority: .utility) {
-                        ClaudeAuthReader(executableURL: executable, environment: scoped).readSnapshot()
-                    }.value
-                    guard snapshot.auth == .signedIn,
-                          snapshot.account?.email?.caseInsensitiveCompare(account.email) == .orderedSame else {
-                        throw SwitchRecoveryError.identity
-                    }
-                }, commit: { [self] in
-                    try ProviderTerminalLaunch.choose(profile, home: home, environment: environment)
-                    if existing == nil { profiles.append(profile) }
-                    selected[providerID] = account.id
-                    save()
-                    message = "Account selected for the next Claude command."
-                }, resolved: { [weak self] in
-                    guard let self, self.message == SwitchRecoveryError.unknownProcesses.localizedDescription ||
-                        self.message == SwitchRecoveryError.timedOut.localizedDescription else { return }
-                    self.message = nil
-                }, failure: { [weak self] error in self?.message = error.localizedDescription; self?.messageIsError = true })
-            } else {
+            let transition = try ProviderTransitionLock(provider: providerID, home: home, exclusive: true)
+            defer { withExtendedLifetime(transition) {} }
             try ProviderTerminalLaunch.choose(profile, home: home, environment: environment)
             if existing == nil { profiles.append(profile) }
             selected[providerID] = account.id
             save()
             message = "Default for the next \(providerID) launch. Running agents keep their accounts."
-            }
         } catch { message = error.localizedDescription; messageIsError = true }
     }
 
@@ -506,7 +474,7 @@ final class ProviderLaunchStore: ObservableObject {
 
     func signIn(_ account: FleetAccount, providerID: String, executable: URL? = nil,
                 statusService suppliedStatus: StatusService? = nil) {
-        guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
+        guard !busy else { return }
         if providerID == GLMCodingPlan.providerID {
             SettingsNavigation.shared.editCodingPlan(for: account.id)
             return
@@ -535,7 +503,7 @@ final class ProviderLaunchStore: ObservableObject {
                 defaults.set(profile.credentialHomeID, forKey: key)
             }
             let directory = try ProviderTerminalLaunch.directory(profile, home: home)
-            try CodexCredentialSwitch.checkLegacyConsumers(directory)
+            try FileSafety.checkActiveSessionMarkers(in: directory)
             try ProviderTerminalLaunch.validateCredentialPaths(profile, home: home)
             try ProviderTerminalLaunch.prepare(profile, home: home)
             guard ["claude", "kimi"].contains(providerID) else {
@@ -665,7 +633,7 @@ final class ProviderLaunchStore: ObservableObject {
     }
 
     func signOut(_ account: FleetAccount, providerID: String) {
-        guard !busy, !SwitchCoordinator.shared.active.contains(providerID) else { return }
+        guard !busy else { return }
         messageAccountID = account.id; messageProviderID = providerID
         if providerID == GLMCodingPlan.providerID, let connection = account.connection(for: providerID) {
             do {
@@ -691,7 +659,7 @@ final class ProviderLaunchStore: ObservableObject {
         let home = self.home
         do {
             let directory = try ProviderTerminalLaunch.directory(profile, home: home)
-            try CodexCredentialSwitch.checkLegacyConsumers(directory)
+            try FileSafety.checkActiveSessionMarkers(in: directory)
             try ProviderTerminalLaunch.validateCredentialPaths(profile, home: home)
             let environment = try ProviderTerminalLaunch.environment(profile, home: home, inheriting: ProcessInfo.processInfo.environment)
             busy = true
@@ -732,7 +700,7 @@ final class ProviderLaunchStore: ObservableObject {
     }
 
     func forget(_ accountID: String) throws {
-        guard !busy, SwitchCoordinator.shared.active.isEmpty else { throw CodexAuthenticationError.busy }
+        guard !busy else { throw CodexAuthenticationError.busy }
         for (providerID, selectedID) in selected where selectedID == accountID {
             try removeSelection(providerID)
         }
@@ -741,7 +709,7 @@ final class ProviderLaunchStore: ObservableObject {
     }
 
     func forgetProvider(_ provider: String, accountID: String) throws {
-        guard !busy, !SwitchCoordinator.shared.active.contains(provider) else { throw CodexAuthenticationError.busy }
+        guard !busy else { throw CodexAuthenticationError.busy }
         if selected[provider] == accountID { try removeSelection(provider) }
         profiles.removeAll { $0.providerID == provider && $0.accountID == accountID }
         save()

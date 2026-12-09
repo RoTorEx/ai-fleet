@@ -139,13 +139,6 @@ private struct ProcessRow: View {
     @State private var pathHovered = false
     @State private var moreFrame = CGRect.zero
 
-    private var account: String? {
-        let roots = SwitchCoordinator.sessionRoots(home: FileManager.default.homeDirectoryForCurrentUser)
-        guard let binding = SwitchRecovery.owner(of: process, roots: roots),
-              let account = AccountStore.shared.accounts.first(where: { $0.id == binding.accountID }) else { return nil }
-        return "\(account.badge) · \(account.name)"
-    }
-
     /// `14:03:14` today, `7 Nov 14:03:14` earlier.
     private var started: String {
         guard let seconds = TimeInterval(process.started) else { return process.started }
@@ -162,7 +155,6 @@ private struct ProcessRow: View {
     }
 
     var body: some View {
-        let account = account
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Image(systemName: process.isBackground ? "gearshape.2" : "terminal")
@@ -209,7 +201,7 @@ private struct ProcessRow: View {
                 .help("Stop or force quit")
             }
             HStack(spacing: 6) {
-                Text(account ?? "Account unknown").lineLimit(1)
+                Text(process.isBackground ? "Background" : "Terminal").lineLimit(1)
                 Spacer(minLength: 6)
                 Text(started).monospacedDigit()
             }

@@ -26,10 +26,7 @@ final class CodexMonitoringStore: ObservableObject {
     @Published private(set) var activeAccountID: String?
     @Published private(set) var nextLaunchAccountID: String?
     @Published private(set) var terminalSetupNotice = false
-    @Published private(set) var switchBlockedProcessIDs: [Int32]?
-    @Published var error: String? {
-        didSet { switchBlockedProcessIDs = nil }
-    }
+    @Published var error: String?
     private let defaults: UserDefaults
     private let root: URL
     private let loginAccounts: AccountStore?
@@ -158,7 +155,7 @@ final class CodexMonitoringStore: ObservableObject {
     func canForgetAccount(_ account: FleetAccount) -> Bool {
         let hasState = profile(for: account) != nil || nextLaunchAccountID == account.id ||
             activeAccountID == account.id || sharedSnapshots[account.id] != nil
-        return !hasState || (!refreshing && authenticatingID == nil && !SwitchCoordinator.shared.active.contains("codex"))
+        return !hasState || (!refreshing && authenticatingID == nil)
     }
 
     @discardableResult
@@ -196,7 +193,7 @@ final class CodexMonitoringStore: ObservableObject {
     }
 
     func saveCurrentLogin(_ account: FleetAccount) {
-        guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return }
+        guard !refreshing, authenticatingID == nil else { return }
         do {
             let shared = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
             guard try CodexCredentialSwitch.identity(at: shared.appendingPathComponent("auth.json")).email
@@ -226,7 +223,7 @@ final class CodexMonitoringStore: ObservableObject {
         }
         let directory = if let profile, !usesStandard { try self.directory(for: profile) } else { standard }
         let identity = try CodexCredentialSwitch.identity(at: directory.appendingPathComponent("auth.json"))
-        guard identity.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw SwitchRecoveryError.identity }
+        guard identity.email.caseInsensitiveCompare(account.email) == .orderedSame else { throw CodexTerminalLaunch.Failure.invalidSelection }
         return (CodexLaunchSelection(accountID: account.id, profileID: profile?.credentialHomeID ?? profile?.id ?? account.id,
             email: account.email, workspaceID: identity.accountID, usesStandardHome: usesStandard), directory)
     }
@@ -235,94 +232,29 @@ final class CodexMonitoringStore: ObservableObject {
         guard let connection = account.connection(for: "codex") else { throw CodexTerminalLaunch.Failure.invalidSelection }
         let (selection, _) = try launchTarget(for: account, home: home)
         let identity = ConnectionIdentity(email: selection.email, organizationID: selection.workspaceID)
-        guard connection.verifiedIdentity?.matches(identity) != false else { throw SwitchRecoveryError.identity }
+        guard connection.verifiedIdentity?.matches(identity) != false else { throw CodexTerminalLaunch.Failure.invalidSelection }
         return selection
     }
 
     func switchAccount(_ account: FleetAccount, interactive: Bool = true, confirmTerminalSetup: (() -> Bool)? = nil) {
-        guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return }
+        guard !refreshing, authenticatingID == nil else { return }
         do {
             guard profile(for: account) != nil else { throw CodexCredentialSwitch.Failure.missingLogin }
             let home = FileManager.default.homeDirectoryForCurrentUser
+            if interactive, !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
             let (selection, directory) = try launchTarget(for: account, home: home)
-            let validate = { try CodexTerminalLaunch.validateIdentity(selection, directory: directory) }
-            if !interactive {
-                // Preserve the supported synchronous next-launch CLI; never show a stop dialog here.
-                let transition = try ProviderTransitionLock(provider: "codex", home: home, exclusive: true)
-                defer { withExtendedLifetime(transition) {} }
-                try validate()
-                try CodexTerminalLaunch.choose(selection, home: home)
-                nextLaunchAccountID = account.id
-                defaults.set(account.id, forKey: CodexTerminalLaunch.selectionKey)
-                error = nil
-                errorProfileID = nil
-                return
-            }
-            if !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }
-            SwitchCoordinator.shared.perform(provider: "codex", current: nextLaunchAccountID ?? activeAccountID,
-                validate: {
-                    try validate()
-                    guard let executable = CodexTerminalLaunch.nativeExecutable() else { throw SwitchRecoveryError.identity }
-                    var environment = ProcessInfo.processInfo.environment
-                    for key in ProviderConnection.global("codex").overrideKeys { environment.removeValue(forKey: key) }
-                    environment["CODEX_HOME"] = directory.path
-                    let scoped = environment
-                    let result = await Task.detached(priority: .utility) {
-                        LocalCommandReader.read(executableURL: executable,
-                            arguments: ["-c", "cli_auth_credentials_store=\"file\"", "login", "status"], environment: scoped)
-                    }.value
-                    guard result?.exitCode == 0 else { throw SwitchRecoveryError.identity }
-                    try validate()
-                }, commit: { [self] in
-                try CodexTerminalLaunch.choose(selection, home: home)
-                nextLaunchAccountID = account.id
-                defaults.set(account.id, forKey: CodexTerminalLaunch.selectionKey)
-                terminalSetupNotice = !ShellLaunchEnvironment.isHookLoaded(home: home)
-                error = nil
-                errorProfileID = nil
-            }, resolved: { [weak self] in
-                guard let self, self.error == SwitchRecoveryError.unknownProcesses.localizedDescription ||
-                    self.error == SwitchRecoveryError.timedOut.localizedDescription else { return }
-                self.error = nil
-                self.errorProfileID = nil
-            }, failure: { [weak self] error in
-                self?.errorProfileID = self?.profile(for: account)?.id
-                self?.error = error.localizedDescription
-            })
-        } catch {
-            errorProfileID = profile(for: account)?.id
-            self.error = error.localizedDescription
-        }
-    }
-
-    /// Recovery-only shared credential replacement; the UI selects future launches instead.
-    func replaceSharedLogin(_ account: FleetAccount,
-                       sharedDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex"),
-                       inventory: () throws -> [Int32] = { try CodexProcessInventory().runningPIDs() }) {
-        guard !refreshing, authenticatingID == nil, !SwitchCoordinator.shared.active.contains("codex") else { return }
-        do {
-            guard let profile = profile(for: account) else { throw CodexCredentialSwitch.Failure.missingLogin }
-            let incoming = try directory(for: profile)
-            let shared = sharedDirectory
-            try CodexCredentialAccess.perform {
-                try CodexCredentialSwitch.activate(incoming: incoming, expectedEmail: account.email, shared: shared, inventory: inventory) { email in
-                    let matches = AccountStore.shared.accounts.filter { $0.email.caseInsensitiveCompare(email) == .orderedSame }
-                    guard matches.count == 1, let previous = matches.first,
-                          let saved = self.profile(for: previous) else { return nil }
-                    return try self.directory(for: saved)
-                }
-            }
-            activeAccountID = account.id
-            defaults.set(account.id, forKey: "codex.activeAccountID")
+            let transition = try ProviderTransitionLock(provider: "codex", home: home, exclusive: true)
+            defer { withExtendedLifetime(transition) {} }
+            try CodexTerminalLaunch.validateIdentity(selection, directory: directory)
+            try CodexTerminalLaunch.choose(selection, home: home)
+            nextLaunchAccountID = account.id
+            defaults.set(account.id, forKey: CodexTerminalLaunch.selectionKey)
+            terminalSetupNotice = !ShellLaunchEnvironment.isHookLoaded(home: home)
             error = nil
             errorProfileID = nil
-            StatusService.shared.refresh()
         } catch {
             errorProfileID = profile(for: account)?.id
             self.error = error.localizedDescription
-            if case CodexAuthenticationError.activeProcesses(let pids) = error {
-                switchBlockedProcessIDs = pids
-            }
         }
     }
 
@@ -438,14 +370,14 @@ final class CodexMonitoringStore: ObservableObject {
     func signOut(_ profile: CodexMonitoringProfile) { changeAuthentication(.logout, profile: profile) }
 
     private func changeAuthentication(_ action: CodexAuthenticationOperation.Action, profile: CodexMonitoringProfile) {
-        guard !SwitchCoordinator.shared.active.contains("codex"), authenticatingID == nil, !refreshing, profiles.contains(where: { $0.id == profile.id }) else { return }
+        guard authenticatingID == nil, !refreshing, profiles.contains(where: { $0.id == profile.id }) else { return }
         error = nil
         errorProfileID = profile.id
         var directory: URL
         var candidate = profile
         do {
             directory = try self.directory(for: profile)
-            if action == .logout || profile.accountID == nil { try CodexCredentialSwitch.checkLegacyConsumers(directory) }
+            if action == .logout || profile.accountID == nil { try FileSafety.checkActiveSessionMarkers(in: directory) }
             if action == .logout, let activeAccountID, profile.accountID == activeAccountID {
                 let pids = try CodexProcessInventory().runningPIDs()
                 guard pids.isEmpty else { throw CodexAuthenticationError.activeProcesses(pids) }
@@ -503,12 +435,12 @@ final class CodexMonitoringStore: ObservableObject {
                     guard let account = (self.loginAccounts ?? AccountStore.shared).accounts.first(where: { $0.id == accountID }),
                           (account.email.isEmpty || ConnectionIdentity.normalize(account.email) == identity.email),
                           let index = self.profiles.firstIndex(where: { $0.id == profile.id }) else {
-                        throw SwitchRecoveryError.identity
+                        throw CodexTerminalLaunch.Failure.invalidSelection
                     }
                     let previous = try? CodexCredentialSwitch.identity(at: self.directory(for: profile).appendingPathComponent("auth.json"))
-                    guard previous == nil || previous?.accountID == identity.accountID else { throw SwitchRecoveryError.identity }
+                    guard previous == nil || previous?.accountID == identity.accountID else { throw CodexTerminalLaunch.Failure.invalidSelection }
                     guard (self.loginAccounts ?? AccountStore.shared).confirmIdentity(ConnectionIdentity(email: identity.email, organizationID: identity.accountID),
-                        provider: "codex", accountID: accountID) else { throw SwitchRecoveryError.identity }
+                        provider: "codex", accountID: accountID) else { throw CodexTerminalLaunch.Failure.invalidSelection }
                     self.profiles[index] = loginCandidate
                     if self.activeAccountID == accountID {
                         self.activeAccountID = nil
@@ -535,14 +467,8 @@ final class CodexMonitoringStore: ObservableObject {
         }
     }
 
-    func joinRefreshForSwitch() async {
-        refreshTask?.cancel()
-        await refreshTask?.value
-    }
-
     func refresh(force: Bool = false, manualRequestID: UUID? = nil) {
         guard force || automaticQuotaEnabled else { return }
-        guard !SwitchCoordinator.shared.active.contains("codex") else { return }
         if refreshing {
             if let manualRequestID, !isManualRefresh { pendingManualRequestID = manualRequestID }
             return

@@ -43,7 +43,7 @@ enum TerminalApplication: String, CaseIterable {
     }
 
     static func commandScript(_ executable: URL, arguments: [String], forceColor: Bool = false) -> String {
-        let invocation = ([executable.path] + arguments).map(ClaudeProfileLaunch.shellQuote).joined(separator: " ")
+        let invocation = ([executable.path] + arguments).map(ShellUtils.shellQuote).joined(separator: " ")
         return """
         #!/bin/sh
         /bin/rm -f -- "$0"

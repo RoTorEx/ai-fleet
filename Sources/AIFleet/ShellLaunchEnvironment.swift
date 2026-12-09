@@ -11,7 +11,7 @@ enum ShellLaunchEnvironment {
                               "KIMI_CODE_HOME", "QWEN_HOME"]
 
     static func directory(home: URL) -> URL {
-        CodexTerminalLaunch.support(home: home).appendingPathComponent("Shell", isDirectory: true)
+        FileSafety.support(home: home).appendingPathComponent("Shell", isDirectory: true)
     }
     static func environmentFile(home: URL) -> URL { directory(home: home).appendingPathComponent("launch.env") }
     static func hookFile(home: URL) -> URL { directory(home: home).appendingPathComponent("ai-fleet.zsh") }
@@ -30,13 +30,6 @@ enum ShellLaunchEnvironment {
         # export yourself is left alone; running programs keep their environment.
         _ai_fleet_apply() {
           emulate -L zsh
-          # Clear an inherited Gemini CLI home previously exported by Fleet.
-          if (( ${+AI_FLEET_SET_GEMINI_CLI_HOME} )); then
-            if [[ ${GEMINI_CLI_HOME-} == "$AI_FLEET_SET_GEMINI_CLI_HOME" ]]; then
-              unset GEMINI_CLI_HOME
-            fi
-            unset AI_FLEET_SET_GEMINI_CLI_HOME
-          fi
           local file="$HOME/Library/Application Support/AI Fleet/Shell/launch.env"
           local -a allowed=(\(managedKeys.joined(separator: " ")))
           local -A wanted
@@ -115,21 +108,20 @@ enum ShellLaunchEnvironment {
         let folder = try prepareDirectory(home: home)
         let text = values(home: home).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)\n" }.joined()
         let file = folder.appendingPathComponent("launch.env")
-        try CodexTerminalLaunch.checkPath(file)
+        try FileSafety.checkPath(file)
         if (try? String(contentsOf: file, encoding: .utf8)) == text { return }
-        try CodexTerminalLaunch.atomicWrite(Data(text.utf8), to: file, mode: 0o600)
+        try FileSafety.atomicWrite(Data(text.utf8), to: file, mode: 0o600)
     }
 
-    /// Installs the current hook text and environment file, and retires the 1.7.x command shims.
+    /// Installs the current hook text and environment file.
     static func install(home: URL) throws {
         let folder = try prepareDirectory(home: home)
         let file = folder.appendingPathComponent("ai-fleet.zsh")
-        try CodexTerminalLaunch.checkPath(file)
+        try FileSafety.checkPath(file)
         if (try? String(contentsOf: file, encoding: .utf8)) != hook {
-            try CodexTerminalLaunch.atomicWrite(Data(hook.utf8), to: file, mode: 0o600)
+            try FileSafety.atomicWrite(Data(hook.utf8), to: file, mode: 0o600)
         }
         try write(home: home)
-        removeLegacyCommandIntegration(home: home)
     }
 
     static func isHookLoaded(home: URL) -> Bool {
@@ -138,54 +130,9 @@ enum ShellLaunchEnvironment {
 
     private static func prepareDirectory(home: URL) throws -> URL {
         let folder = directory(home: home)
-        try CodexTerminalLaunch.checkPath(folder)
+        try FileSafety.checkPath(folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         return folder
-    }
-
-    // MARK: Retired PATH command integration
-
-    static let legacyLoginLine = #"export PATH="$HOME/.local/share/ai-fleet/bin:$PATH""#
-
-    static func legacyCommandDirectories(home: URL) -> [URL] {
-        [home.appendingPathComponent(".local/share/ai-fleet/bin", isDirectory: true),
-         home.appendingPathComponent(".local/bin", isDirectory: true)]
-    }
-
-    /// Removes only files Fleet itself wrote: marked shims and the exact `~/.zlogin` line.
-    /// Native commands, other tools' files and other startup lines stay untouched.
-    static func removeLegacyCommandIntegration(home: URL) {
-        let manager = FileManager.default
-        let names = Set(["codex", "gemini"] + ProviderTerminalLaunch.shellProviders.flatMap {
-            ProviderCatalog.definition(for: $0)?.executableNames ?? [$0]
-        })
-        for folder in legacyCommandDirectories(home: home) {
-            for name in names {
-                let file = folder.appendingPathComponent(name)
-                var info = stat()
-                guard lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                      CodexTerminalLaunch.isShim(file) || ProviderTerminalLaunch.isShim(file) else { continue }
-                try? manager.removeItem(at: file)
-            }
-        }
-        let owned = legacyCommandDirectories(home: home)[0]
-        for folder in [owned, owned.deletingLastPathComponent()] {
-            if (try? manager.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? manager.removeItem(at: folder) }
-        }
-
-        let login = home.appendingPathComponent(".zlogin")
-        var info = stat()
-        guard lstat(login.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              let text = try? String(contentsOf: login, encoding: .utf8) else { return }
-        let lines = text.components(separatedBy: "\n")
-        guard lines.contains(legacyLoginLine) else { return }
-        let kept = lines.filter { $0 != legacyLoginLine }
-        if kept.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-            try? manager.removeItem(at: login)
-        } else {
-            try? CodexTerminalLaunch.atomicWrite(Data(kept.joined(separator: "\n").utf8), to: login,
-                                                 mode: Int(info.st_mode & 0o777))
-        }
     }
 }

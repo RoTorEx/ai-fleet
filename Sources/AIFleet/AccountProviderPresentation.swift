@@ -54,20 +54,10 @@ struct MenuOperationStatus {
     var detail: String? = nil
     var failed = false
 
-    static func resolve(update: UpdateService.State, refreshing: Bool, signingIn: String? = nil,
-                        monitoring: Bool = true) -> Self {
-        switch update {
-        case .checking: return Self(title: "Checking for updates…")
-        case .downloading(let version): return Self(title: "Downloading v\(version)…")
-        case .installing(let version): return Self(title: "Installing v\(version)…")
-        case .failed(let message): return Self(title: "Update failed", detail: message, failed: true)
-        case .idle, .upToDate:
-            if let signingIn { return Self(title: signingIn) }
-            if refreshing { return Self(title: "Updating limits…") }
-            let detail: String?
-            if case .upToDate = update { detail = "Latest version installed" } else { detail = nil }
-            return Self(title: monitoring ? "Active" : "Paused", detail: detail)
-        }
+    static func resolve(refreshing: Bool, signingIn: String? = nil, monitoring: Bool = true) -> Self {
+        if let signingIn { return Self(title: signingIn) }
+        if refreshing { return Self(title: "Updating limits…") }
+        return Self(title: monitoring ? "Active" : "Paused")
     }
 }
 

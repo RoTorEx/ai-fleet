@@ -11,7 +11,6 @@ struct CodexLaunchSelection: Codable, Equatable {
 }
 
 enum CodexTerminalLaunch {
-    static let shimMarker = "# AI Fleet Codex command integration v1"
     static let selectionKey = "codex.nextLaunchAccountID"
     static let sharedEntries = [
         "config.toml", "AGENTS.md", "AGENTS.override.md", "rules", "skills", "plugins", "packages",
@@ -39,9 +38,7 @@ enum CodexTerminalLaunch {
         }
     }
 
-    static func support(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/AI Fleet")
-    }
+    static func support(home: URL) -> URL { FileSafety.support(home: home) }
 
     static func selectionURL(home: URL) -> URL {
         support(home: home).appendingPathComponent("CodexLaunch/default.json")
@@ -180,7 +177,7 @@ enum CodexTerminalLaunch {
             ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
         for directory in directories {
             let url = URL(fileURLWithPath: directory).appendingPathComponent("codex")
-            guard FileManager.default.isExecutableFile(atPath: url.path), !isShim(url),
+            guard FileManager.default.isExecutableFile(atPath: url.path),
                   url.resolvingSymlinksInPath() != Bundle.main.executableURL?.resolvingSymlinksInPath() else { continue }
             return url
         }
@@ -189,42 +186,10 @@ enum CodexTerminalLaunch {
         return fallback
     }
 
-    /// Recognizes a retired 1.7.x command shim so discovery skips it and cleanup can remove it.
-    static func isShim(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        let prefix = (try? handle.read(upToCount: 256)) ?? Data()
-        return String(data: prefix, encoding: .utf8)?.contains(shimMarker) == true
-    }
-
-    static func checkPath(_ url: URL) throws {
-        guard url.resolvingSymlinksInPath().path == url.standardizedFileURL.path else { throw Failure.redirectedPath }
-        // Foundation may leave dangling links unresolved. Inspect each existing component too.
-        var component = URL(fileURLWithPath: "/")
-        for name in url.standardizedFileURL.pathComponents.dropFirst() {
-            component.appendPathComponent(name)
-            var info = stat()
-            if lstat(component.path, &info) != 0 {
-                guard errno == ENOENT else { throw Failure.preparationFailed }
-                break
-            }
-            if info.st_mode & S_IFMT == S_IFLNK,
-               !FileManager.default.fileExists(atPath: component.path) { throw Failure.redirectedPath }
-        }
-    }
+    static func checkPath(_ url: URL) throws { try FileSafety.checkPath(url) }
 
     static func atomicWrite(_ data: Data, to url: URL, mode: Int, replacingExisting: Bool = true) throws {
-        try checkPath(url)
-        let manager = FileManager.default
-        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                    attributes: [.posixPermissions: 0o700])
-        let staging = url.deletingLastPathComponent().appendingPathComponent(".fleet-\(UUID().uuidString)")
-        defer { try? manager.removeItem(at: staging) }
-        guard manager.createFile(atPath: staging.path, contents: data, attributes: [.posixPermissions: mode]) else {
-            throw Failure.preparationFailed
-        }
-        let result = replacingExisting ? rename(staging.path, url.path) : renamex_np(staging.path, url.path, UInt32(RENAME_EXCL))
-        guard result == 0 else { throw Failure.preparationFailed }
+        try FileSafety.atomicWrite(data, to: url, mode: mode, replacingExisting: replacingExisting)
     }
 
     static func subcommand(_ arguments: [String]) -> String? {
@@ -283,32 +248,25 @@ enum CodexTerminalLaunch {
     }
 
     /// The marker follows this PID through exec; stale files are pruned on the next launch.
-    static func registerSession(directory: URL, owner: (String, String, String)? = nil) throws -> URL {
+    static func registerSession(directory: URL) throws -> URL {
         let folder = directory.appendingPathComponent("FleetSessions", isDirectory: true)
-        try checkPath(folder)
+        try FileSafety.checkPath(folder)
         let manager = FileManager.default
         try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for file in try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "pid" {
-            try checkPath(file)
+            try FileSafety.checkPath(file)
             let lines = try String(contentsOf: file).split(whereSeparator: { $0.isNewline })
             if let first = lines.first, let pid = Int32(first), pid > 1 {
                 if kill(pid, 0) != 0, errno == ESRCH {
                     try manager.removeItem(at: file)
-                    try? manager.removeItem(at: file.deletingPathExtension().appendingPathExtension("owner"))
-                }
-                else if lines.count == 2, let current = CodexProcessControl.startIdentity(pid), current != String(lines[1]) {
+                } else if lines.count == 2, let current = CodexProcessControl.startIdentity(pid), current != String(lines[1]) {
                     try manager.removeItem(at: file)
-                    try? manager.removeItem(at: file.deletingPathExtension().appendingPathExtension("owner"))
                 }
             }
         }
         let marker = folder.appendingPathComponent("terminal-\(getpid()).pid")
         guard let start = CodexProcessControl.startIdentity(getpid()) else { throw Failure.preparationFailed }
-        try atomicWrite(Data("\(getpid())\n\(start)\n".utf8), to: marker, mode: 0o600)
-        if let owner {
-            let record = FleetSessionOwner(providerID: owner.0, accountID: owner.1, profileID: owner.2, pid: getpid(), started: start)
-            try atomicWrite(JSONEncoder().encode(record), to: marker.deletingPathExtension().appendingPathExtension("owner"), mode: 0o600)
-        }
+        try FileSafety.atomicWrite(Data("\(getpid())\n\(start)\n".utf8), to: marker, mode: 0o600)
         return marker
     }
 
@@ -339,12 +297,12 @@ enum CodexTerminalLaunch {
                 let command = subcommand(arguments)
                 let loginStatus = command == "login" && arguments.last == "status"
                 if command == "logout" || (command == "login" && !loginStatus) {
-                    try CodexCredentialSwitch.checkLegacyConsumers(plan.directory)
+                    try FileSafety.checkActiveSessionMarkers(in: plan.directory)
                     if plan.directory == home.appendingPathComponent(".codex") {
                         let pids = try CodexProcessInventory().runningPIDs()
                         guard pids.isEmpty else { throw CodexAuthenticationError.activeProcesses(pids) }
                     }
-                } else if !loginStatus { marker = try registerSession(directory: plan.directory, owner: plan.selection.map { ("codex", $0.accountID, $0.profileID) }) }
+                } else if !loginStatus { marker = try registerSession(directory: plan.directory) }
             }
             if TerminalSignOutIntent.isLogout(arguments, command: subcommand(arguments)) {
                 let native = home.appendingPathComponent(".codex").standardizedFileURL.path

@@ -30,21 +30,21 @@ enum AntigravityProfile {
 
     static func validate(directory: URL) throws {
         guard directory.lastPathComponent == dataDirectory else { throw ProviderTerminalLaunch.Failure.invalidProfile }
-        try CodexTerminalLaunch.checkPath(directory)
-        try CodexTerminalLaunch.checkPath(directory.appendingPathComponent(tokenFile))
-        try CodexTerminalLaunch.checkPath(directory.appendingPathComponent("settings.json"))
+        try FileSafety.checkPath(directory)
+        try FileSafety.checkPath(directory.appendingPathComponent(tokenFile))
+        try FileSafety.checkPath(directory.appendingPathComponent("settings.json"))
     }
 
     static func clearLogin(directory: URL, home: URL) throws {
         let container = directory.deletingLastPathComponent()
-        let profiles = CodexTerminalLaunch.support(home: home).appendingPathComponent("ProviderProfiles/\(providerID)")
+        let profiles = FileSafety.support(home: home).appendingPathComponent("ProviderProfiles/\(providerID)")
         guard container.deletingLastPathComponent().path == profiles.path, FleetAccount.isValidID(container.lastPathComponent) else {
             throw ProviderTerminalLaunch.Failure.invalidProfile
         }
         let transition = try ProviderTransitionLock(provider: providerID, home: home, exclusive: true)
         defer { withExtendedLifetime(transition) {} }
         try validate(directory: directory)
-        try CodexCredentialSwitch.checkLegacyConsumers(directory)
+        try FileSafety.checkActiveSessionMarkers(in: directory)
         let token = directory.appendingPathComponent(tokenFile)
         if unlink(token.path) != 0 && errno != ENOENT {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

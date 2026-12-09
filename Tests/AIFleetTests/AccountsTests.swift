@@ -63,83 +63,6 @@ final class AccountsTests: XCTestCase {
     }
 
     @MainActor
-    func testSharedBadgesProviderSelectionsAndRemovalPreserveLogins() throws {
-        let suite = TestDefaults.suite("ai-fleet-accounts")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let store = AccountStore(defaults: defaults, homeDirectory: home)
-        XCTAssertEqual(store.accounts.first?.badge, "", "Internal fallback metadata must not consume an account badge")
-        let work = store.add(name: "Work", email: "person@example.test")
-        store.attach("claude", to: work.id, configDirectory: home.path)
-        store.attach("codex", to: work.id)
-        store.select(work.id, for: "claude")
-        store.update(work.id, name: "Company", email: "person@example.test")
-        let restarted = AccountStore(defaults: defaults, homeDirectory: home)
-        let claude = try XCTUnwrap(restarted.selected(for: "claude"))
-        XCTAssertEqual(claude.badge, "α")
-        XCTAssertEqual(claude.name, "Company")
-        XCTAssertEqual(claude.connection(for: "claude")?.configDirectory, home.path)
-        XCTAssertEqual(restarted.linkedAccounts(for: "codex").last?.badge, "α")
-        XCTAssertEqual(restarted.selected(for: "codex")?.badge, "")
-        let login = home.appendingPathComponent(".credentials.json")
-        try "fixture".write(to: login, atomically: true, encoding: .utf8)
-        restarted.remove(work.id)
-        XCTAssertEqual(restarted.selected(for: "claude")?.id, FleetAccount.defaultID)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: login.path))
-        XCTAssertEqual(restarted.add().badge, "α", "Letters follow order, so the only account is α again")
-    }
-
-    @MainActor
-    func testThirdCorporateCodexSelectionKeepsClaudeAndOtherLoginsAcrossRestart() throws {
-        let suite = TestDefaults.suite("ai-fleet-third-account")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = AccountStore(defaults: defaults, homeDirectory: home)
-        let corporateClaude = store.add(name: "Company A", email: "person@company-a.test")
-        let nativeClaude = try XCTUnwrap(store.selected(for: "claude")?.connection(for: "claude"))
-        store.move(nativeClaude, to: corporateClaude.id)
-        let corporateCodex = store.add(name: "Company B", email: "person@company-b.test")
-        store.attach("codex", to: corporateCodex.id)
-        let isolated = try XCTUnwrap(store.accounts.first { $0.id == corporateCodex.id }?.connection(for: "codex"))
-        XCTAssertEqual(store.selected(for: "codex")?.id, FleetAccount.defaultID, "Adding a connection does not switch before launch or explicit choice")
-        store.select(corporateCodex.id, for: "codex")
-        let restarted = AccountStore(defaults: defaults, homeDirectory: home)
-        XCTAssertEqual(restarted.selected(for: "codex")?.badge, "β")
-        XCTAssertEqual(restarted.selected(for: "claude")?.id, corporateClaude.id)
-        XCTAssertEqual(restarted.selected(for: "claude")?.connection(for: "claude"), nativeClaude)
-        XCTAssertNotEqual(isolated.credentialURL(home: home), store.accounts.first?.connection(for: "codex")?.credentialURL(home: home))
-        restarted.select(FleetAccount.defaultID, for: "codex")
-        XCTAssertEqual(restarted.selected(for: "codex")?.badge, "")
-        XCTAssertEqual(restarted.selected(for: "claude")?.id, corporateClaude.id)
-        XCTAssertEqual(restarted.linkedAccounts(for: "codex").count, 2)
-    }
-
-    @MainActor
-    func testMoveKeepsConnectionIdentityAndDefaultRecoveryDoesNotMixProviders() throws {
-        let suite = TestDefaults.suite("ai-fleet-accounts")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let store = AccountStore(defaults: defaults)
-        let work = store.add(name: "Work")
-        let current = try XCTUnwrap(store.accounts.first?.connection(for: "claude"))
-        store.move(current, to: work.id)
-        store.select(work.id, for: "claude")
-        store.attach("claude", to: FleetAccount.defaultID)
-        let scoped = try XCTUnwrap(store.accounts.first { $0.id == FleetAccount.defaultID }?.connection(for: "claude"))
-        store.remove(work.id)
-        XCTAssertTrue(store.visibleAccounts.isEmpty)
-        XCTAssertEqual(store.linkedAccounts(for: "claude").compactMap { $0.connection(for: "claude") }, [scoped])
-        XCTAssertTrue(store.accounts.allSatisfy { Set($0.connections.map(\.providerID)).count == $0.connections.count })
-        XCTAssertNotNil(store.selected(for: "claude"))
-        let restored = AccountStore(defaults: defaults)
-        XCTAssertEqual(restored.accounts, store.accounts)
-    }
-
-    @MainActor
     func testRemovingDuplicateNativeClaudeCardDoesNotRecreateIt() throws {
         let suite = TestDefaults.suite("remove-duplicate-claude")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -152,25 +75,6 @@ final class AccountsTests: XCTestCase {
         XCTAssertTrue(store.visibleAccounts.isEmpty)
         XCTAssertEqual(store.linkedAccounts(for: "claude").map(\.id), [FleetAccount.defaultID])
         XCTAssertEqual(AccountStore(defaults: defaults).accounts, store.accounts)
-    }
-
-    @MainActor
-    func testMigrationPreservesClaudePathsAndSelectionAndNeverDeletesSource() throws {
-        let suite = TestDefaults.suite("ai-fleet-accounts")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let legacy = [ClaudeProfile.current, ClaudeProfile(id: "work", name: "Company", configDirectory: "/profiles/company")]
-        let data = try JSONEncoder().encode(legacy)
-        defaults.set(data, forKey: "claude.profiles")
-        defaults.set("work", forKey: "claude.selectedProfile")
-        let migrated = AccountStore(defaults: defaults)
-        XCTAssertEqual(migrated.selected(for: "claude")?.badge, "α", "The only labeled account is first")
-        XCTAssertEqual(migrated.selected(for: "claude")?.connection(for: "claude")?.configDirectory, legacy[1].configDirectory)
-        XCTAssertEqual(migrated.selected(for: "claude")?.connection(for: "claude")?.id, legacy[1].id)
-        XCTAssertEqual(migrated.linkedAccounts(for: "codex").count, 1)
-        migrated.update("work", name: "New name", email: "person@example.test")
-        XCTAssertEqual(defaults.data(forKey: "claude.profiles"), data)
-        XCTAssertEqual(AccountStore(defaults: defaults).selected(for: "claude")?.name, "New name")
     }
 
     func testTooltipUsesProviderIdentityInsteadOfGuessingFromSharedEmail() throws {

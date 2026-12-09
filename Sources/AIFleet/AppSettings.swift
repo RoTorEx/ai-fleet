@@ -61,9 +61,6 @@ final class AppSettings: ObservableObject {
     @Published var glmEnabled: Bool {
         didSet { defaults.set(glmEnabled, forKey: "provider.glm.enabled") }
     }
-    @Published var notifyStepPercent: Int {
-        didSet { defaults.set(notifyStepPercent, forKey: "notify.stepPercent") }
-    }
     @Published var agentNotificationsEnabled: Bool {
         didSet { defaults.set(agentNotificationsEnabled, forKey: "notify.agentSessions.enabled") }
     }
@@ -110,8 +107,6 @@ final class AppSettings: ObservableObject {
         antigravityEnabled = defaults.object(forKey: "provider.antigravity.enabled") as? Bool ?? true
         glmEnabled = defaults.object(forKey: "provider.glm.enabled") as? Bool ?? true
 
-        let storedStep = defaults.integer(forKey: "notify.stepPercent")
-        notifyStepPercent = storedStep > 0 ? storedStep : 10
         agentNotificationsEnabled = defaults.bool(forKey: "notify.agentSessions.enabled")
         agentNotificationsShowText = defaults.object(forKey: "notify.agentSessions.showText") as? Bool ?? true
         notificationSoundIDs = defaults.dictionary(forKey: "notify.soundSelections") as? [String: String] ?? [:]

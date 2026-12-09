@@ -138,19 +138,13 @@ struct FleetAccount: Codable, Identifiable, Equatable {
 final class AccountStore: ObservableObject {
     static let shared = AccountStore()
     @Published private(set) var accounts: [FleetAccount]
-    @Published private(set) var selections: [String: String]
     @Published var launchError: String?
     @Published private(set) var launchProviderID: String?
     @Published private(set) var launchAccountID: String?
-    @Published private(set) var codexSigningIn = false
     @Published private(set) var signingInProviderID: String?
-    private var codexLoginOperation: CodexAuthenticationOperation?
-    private var antigravityLogin: AntigravityAuthentication?
     private var nativeLogin: LocalCommandCancellation?
 
-    func cancelCodexSignIn() { codexLoginOperation?.cancel() }
     func cancelProviderSignIn() {
-        antigravityLogin?.cancel()
         nativeLogin?.cancel()
     }
     private let defaults: UserDefaults
@@ -180,21 +174,11 @@ final class AccountStore: ObservableObject {
     init(defaults: UserDefaults = .standard, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.defaults = defaults
         home = homeDirectory
-        var loaded = defaults.data(forKey: "fleet.accounts")
-            .flatMap { try? JSONDecoder().decode([FleetAccount].self, from: $0) }
-        if loaded == nil {
-            var migrated = [FleetAccount.current]
-            let legacy = defaults.data(forKey: "claude.profiles")
-                .flatMap { try? JSONDecoder().decode([ClaudeProfile].self, from: $0) } ?? []
-            for profile in legacy where profile.id != ClaudeProfile.defaultID && profile.configDirectory?.hasPrefix("/") == true {
-                migrated.append(FleetAccount(id: profile.id, badgeIndex: migrated.count, name: profile.name, email: "",
-                    connections: [ProviderConnection(id: profile.id, providerID: "claude", configDirectory: profile.configDirectory)]))
-            }
-            loaded = migrated
-        }
+        let loaded = defaults.data(forKey: "fleet.accounts")
+            .flatMap { try? JSONDecoder().decode([FleetAccount].self, from: $0) } ?? [FleetAccount.current]
         var ids = Set<String>()
         var connectionIDs = Set<String>()
-        var values = (loaded ?? []).filter { ids.insert($0.id).inserted }
+        var values = loaded.filter { ids.insert($0.id).inserted }
         for index in values.indices {
             var providers = Set<String>()
             values[index].connections = values[index].connections.filter {
@@ -218,15 +202,6 @@ final class AccountStore: ObservableObject {
             values[defaultIndex].connections.append(ProviderConnection(id: provider.id, providerID: provider.id, configDirectory: nil))
         }
         accounts = values
-        let storedSelections = defaults.dictionary(forKey: "fleet.selections") as? [String: String] ?? [:]
-        var selected: [String: String] = [:]
-        for provider in ProviderCatalog.all {
-            let legacy = provider.id == "claude" ? defaults.string(forKey: "claude.selectedProfile") : nil
-            let candidate = storedSelections[provider.id] ?? legacy
-            selected[provider.id] = values.first { $0.id == candidate && $0.connection(for: provider.id) != nil }?.id
-                ?? values.first { $0.connection(for: provider.id) != nil }?.id
-        }
-        selections = selected
         nextBadge = 0
         renumber()
     }
@@ -238,9 +213,6 @@ final class AccountStore: ObservableObject {
 
     func linkedAccounts(for providerID: String) -> [FleetAccount] {
         accounts.filter { $0.connection(for: providerID) != nil }
-    }
-    func selected(for providerID: String) -> FleetAccount? {
-        linkedAccounts(for: providerID).first { $0.id == selections[providerID] } ?? linkedAccounts(for: providerID).first
     }
     @discardableResult func add(name: String = "", email: String = "") -> FleetAccount {
         let account = FleetAccount(id: UUID().uuidString, badgeIndex: nextBadge,
@@ -294,22 +266,6 @@ final class AccountStore: ObservableObject {
         return true
     }
 
-    func select(_ accountID: String, for providerID: String) {
-        guard accounts.contains(where: { $0.id == accountID && $0.connection(for: providerID) != nil }) else { return }
-        selections[providerID] = accountID
-        save()
-    }
-    func attach(_ providerID: String, to accountID: String, configDirectory: String? = nil) {
-        guard let index = accounts.firstIndex(where: { $0.id == accountID }),
-              ProviderCatalog.definition(for: providerID) != nil,
-              accounts[index].connection(for: providerID) == nil else { return }
-        let id = UUID().uuidString
-        let path = configDirectory ?? home.appendingPathComponent("Library/Application Support/AI Fleet/Accounts")
-            .appendingPathComponent(accountID).appendingPathComponent(providerID).path
-        guard path.hasPrefix("/"), !accounts.contains(where: { $0.connections.contains { $0.providerID == providerID && $0.configDirectory == path } }) else { return }
-        accounts[index].connections.append(ProviderConnection(id: id, providerID: providerID, configDirectory: path))
-        save()
-    }
     func attachGlobal(_ providerID: String, to accountID: String) {
         guard ProviderCatalog.definition(for: providerID) != nil,
               let index = accounts.firstIndex(where: { $0.id == accountID }),
@@ -371,12 +327,7 @@ final class AccountStore: ObservableObject {
     }
 
     func signInGlobally(_ providerID: String, accountID: String? = nil) {
-        guard !SwitchCoordinator.shared.active.contains(providerID), StatusService.shared.signingOutProvider == nil,
-              !codexSigningIn, signingInProviderID == nil else { return }
-        if let accountID, let account = accounts.first(where: { $0.id == accountID }) {
-            if providerID == "codex" { CodexMonitoringStore.shared.signIn(CodexMonitoringStore.shared.ensureProfile(for: account)); return }
-            if providerID == "claude" { ProviderLaunchStore.shared.signIn(account, providerID: providerID); return }
-        }
+        guard StatusService.shared.signingOutProvider == nil, signingInProviderID == nil else { return }
         launchProviderID = providerID
         launchAccountID = accountID
         guard let provider = ProviderCatalog.definition(for: providerID),
@@ -385,15 +336,7 @@ final class AccountStore: ObservableObject {
             return
         }
         launchError = nil
-        if providerID == "codex" {
-            startCodexSignIn(executable: executable)
-            return
-        }
-        if providerID == "antigravity" {
-            startAntigravitySignIn(executable: executable, expectedEmail: accounts.first { $0.id == accountID }?.email)
-            return
-        }
-        guard ["claude", "kimi", "grok"].contains(providerID) else {
+        guard providerID == "grok" else {
             launchError = "Complete login in the provider CLI, then refresh AI Fleet. No terminal was opened."
             return
         }
@@ -402,10 +345,9 @@ final class AccountStore: ObservableObject {
         signingInProviderID = providerID
         Task {
             let arguments = ProviderCatalog.loginArguments(for: providerID)
-            let environment = providerID == "claude" ? ClaudeProfile.current.environment() : ProcessInfo.processInfo.environment
             let result = await Task.detached(priority: .userInitiated) {
                 LocalCommandReader.read(executableURL: executable, arguments: arguments, timeout: 600,
-                                        environment: environment, cancellation: cancellation)
+                                        environment: ProcessInfo.processInfo.environment, cancellation: cancellation)
             }.value
             self.nativeLogin = nil
             self.signingInProviderID = nil
@@ -416,79 +358,17 @@ final class AccountStore: ObservableObject {
         }
     }
 
-    private func startAntigravitySignIn(executable: URL, expectedEmail: String?) {
-        let operation = AntigravityAuthentication()
-        antigravityLogin = operation
-        signingInProviderID = "antigravity"
-        Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> (error: String?, status: ProviderStatus?) in
-                do {
-                    try operation.run(executable: executable)
-                    let status = await AntigravityQuota.check()
-                    guard status.authentication == .signedIn else {
-                        return ("Antigravity sign-in could not be verified. Check the CLI login and refresh.", nil)
-                    }
-                    if let expectedEmail, !expectedEmail.isEmpty,
-                       status.account?.email?.caseInsensitiveCompare(expectedEmail) != .orderedSame {
-                        return ("Antigravity signed in with a different Google account.", nil)
-                    }
-                    return (nil, status)
-                } catch AntigravityAuthentication.Failure.cancelled {
-                    return (nil, nil)
-                } catch {
-                    return (error.localizedDescription, nil)
-                }
-            }.value
-            antigravityLogin = nil
-            signingInProviderID = nil
-            launchError = result.error
-            if let status = result.status { importNative(status) }
-            StatusService.shared.refresh()
-        }
-    }
-
-    func startCodexSignIn(executable: URL,
-                          inventory: @escaping @Sendable () throws -> [Int32] = { try CodexProcessInventory().runningPIDs() }) {
-        guard !SwitchCoordinator.shared.active.contains("codex"), !codexSigningIn, StatusService.shared.signingOutProvider == nil else { return }
-        launchProviderID = "codex"
-        launchError = nil
-        let operation = CodexAuthenticationOperation()
-        codexLoginOperation = operation
-        codexSigningIn = true
-        Task { [self] in
-            let error = await Task.detached(priority: .userInitiated) { () -> String? in
-                do { try operation.run(.login, executable: executable, inventory: inventory); return nil }
-                catch { return error.localizedDescription }
-            }.value
-            codexLoginOperation = nil
-            codexSigningIn = false
-            launchError = error
-            // Verify native success; a failed attempt must not claim a new identity.
-            if error == nil { StatusService.shared.refresh() }
-        }
-    }
-
     func detach(_ providerID: String, from accountID: String) {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }),
               let connection = accounts[index].connection(for: providerID) else { return }
-        guard !SwitchCoordinator.shared.active.contains(providerID) else { return }
         if connection.isNativeDefault {
             var hidden = dismissedNativeProviders; hidden.insert(providerID); dismissedNativeProviders = hidden
         }
         suppressImport(providerID, email: accounts[index].email)
         accounts[index].connections.removeAll { $0.providerID == providerID }
-        repairSelection(providerID)
         save()
     }
-    func move(_ connection: ProviderConnection, to accountID: String) {
-        guard let target = accounts.firstIndex(where: { $0.id == accountID }), accounts[target].connection(for: connection.providerID) == nil else { return }
-        let wasSelected = selected(for: connection.providerID)?.connection(for: connection.providerID)?.id == connection.id
-        for index in accounts.indices { accounts[index].connections.removeAll { $0.id == connection.id } }
-        accounts[target].connections.append(connection)
-        if wasSelected { selections[connection.providerID] = accountID }
-        repairSelection(connection.providerID)
-        save()
-    }
+
     func remove(_ id: String) {
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         if id == FleetAccount.defaultID {
@@ -496,7 +376,6 @@ final class AccountStore: ObservableObject {
             for connection in account.connections { suppressImport(connection.providerID, email: account.email) }
             accounts[index] = FleetAccount(id: FleetAccount.defaultID, badgeIndex: -1, name: "Default", email: "",
                 connections: account.connections.filter { $0.isNativeDefault })
-            for provider in ProviderCatalog.all { repairSelection(provider.id) }
             renumber()
             save()
             return
@@ -520,7 +399,6 @@ final class AccountStore: ObservableObject {
                 dismissedNativeProviders = dismissed
             }
         }
-        for provider in ProviderCatalog.all { repairSelection(provider.id) }
         renumber()
         save()
     }
@@ -531,12 +409,8 @@ final class AccountStore: ObservableObject {
         for (position, index) in ordered.enumerated() { accounts[index].badgeIndex = position }
         nextBadge = ordered.count
     }
-    private func repairSelection(_ providerID: String) {
-        selections[providerID] = selected(for: providerID)?.id
-    }
     private func save() {
         defaults.set(try? JSONEncoder().encode(accounts), forKey: "fleet.accounts")
-        defaults.set(selections, forKey: "fleet.selections")
         defaults.set(nextBadge, forKey: "fleet.nextBadge")
     }
 }

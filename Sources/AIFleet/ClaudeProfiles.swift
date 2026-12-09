@@ -44,17 +44,3 @@ struct ClaudeProfile: Codable, Identifiable, Equatable {
     }
 }
 
-enum ClaudeProfileLaunch {
-    static func shellQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-    static func appleScriptString(_ value: String) -> String {
-        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n") + "\""
-    }
-    static func command(profile: ClaudeProfile, executable: URL, directory: URL, login: Bool) -> String {
-        let unset = ClaudeProfile.authOverrideKeys.map { "-u " + shellQuote($0) }.joined(separator: " ")
-        let selector = profile.configDirectory.map { " " + shellQuote("CLAUDE_CONFIG_DIR=" + $0) } ?? ""
-        let arguments = login ? " auth login" : ""
-        return "cd \(shellQuote(directory.path)) && /usr/bin/env \(unset)\(selector) \(shellQuote(executable.path))\(arguments)"
-    }
-}

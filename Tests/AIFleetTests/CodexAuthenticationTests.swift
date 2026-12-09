@@ -88,28 +88,6 @@ final class CodexAuthenticationTests: XCTestCase {
     }
 
     @MainActor
-    func testSignInStateRefusalAndCancellationReachUserWithoutChangingLogin() async throws {
-        let (_, executable) = try fixture("exec /bin/sleep 10\n")
-        let suite = TestDefaults.suite("codex-signin")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { TestDefaults.remove(suite, from: defaults) }
-        let accounts = AccountStore(defaults: defaults)
-        accounts.startCodexSignIn(executable: executable, inventory: { [123] })
-        XCTAssertTrue(accounts.codexSigningIn)
-        for _ in 0..<200 where accounts.codexSigningIn { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertFalse(accounts.codexSigningIn)
-        XCTAssertTrue(accounts.launchError?.contains("PIDs: 123") == true)
-        accounts.startCodexSignIn(executable: executable, inventory: { [] })
-        // Let the owned child start, then exercise the same cancel action as the UI.
-        try await Task.sleep(nanoseconds: 100_000_000)
-        accounts.cancelCodexSignIn()
-        for _ in 0..<200 where accounts.codexSigningIn { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertFalse(accounts.codexSigningIn)
-        XCTAssertTrue(accounts.launchError?.contains("cancelled") == true)
-        XCTAssertNoThrow(try CodexCredentialAccess.perform {})
-    }
-
-    @MainActor
     func testRefusedNativeLogoutPreservesProviderIdentityAndQuota() async throws {
         let suite = TestDefaults.suite("codex-auth")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

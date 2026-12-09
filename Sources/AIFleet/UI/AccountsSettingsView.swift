@@ -7,7 +7,6 @@ struct AccountsSettingsView: View {
     @ObservedObject private var codex = CodexMonitoringStore.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
-    @ObservedObject private var switching = SwitchCoordinator.shared
     @State private var sheet: AccountSheet?
 
     var body: some View {
@@ -53,12 +52,6 @@ struct AccountsSettingsView: View {
     }
 
     @ViewBuilder private var notices: some View {
-        if let detail = switching.detail {
-            Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-        }
-        ForEach(Array(switching.active).sorted(), id: \.self) { provider in
-            Button("Cancel \(provider.capitalized) switch") { switching.cancel(provider) }.controlSize(.small)
-        }
         CodexAccountAuthenticationStatus(store: codex, accounts: store)
         if let providerID = store.signingInProviderID {
             let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
@@ -124,8 +117,7 @@ private struct AccountBlock: View {
         providerLaunch.busy || codex.refreshing || codex.authenticatingID != nil || service.signingOutProvider != nil
     }
     private var canRemove: Bool {
-        !providerLaunch.busy && service.signingOutProvider == nil && SwitchCoordinator.shared.active.isEmpty &&
-            codex.canForgetAccount(account)
+        !providerLaunch.busy && service.signingOutProvider == nil && codex.canForgetAccount(account)
     }
 
     var body: some View {
@@ -258,7 +250,7 @@ private struct ConnectionRow: View {
                     Image(systemName: "ellipsis").font(.system(size: 11))
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .disabled(busy || SwitchCoordinator.shared.active.contains(connection.providerID))
+                .disabled(busy)
             }
             if providerLaunch.messageAccountID == account.id, providerLaunch.messageProviderID == connection.providerID,
                let message = providerLaunch.message {
@@ -344,7 +336,7 @@ private struct ConnectionRow: View {
     }
 
     private func disconnect() {
-        guard !busy, !SwitchCoordinator.shared.active.contains(connection.providerID) else { return }
+        guard !busy else { return }
         if isCodex { guard codex.forgetAccount(account) else { return } }
         else { do { try providerLaunch.forgetProvider(connection.providerID, accountID: account.id) } catch { return } }
         store.detach(connection.providerID, from: account.id)
@@ -568,7 +560,6 @@ struct CodexAccountAuthenticationStatus: View {
     @ObservedObject var store: CodexMonitoringStore
     @ObservedObject var accounts: AccountStore
     var accountID: String? = nil
-    @State private var showsSwitchDetails = false
 
     private func matches(_ id: String?) -> Bool {
         guard let accountID else { return true }
@@ -602,54 +593,9 @@ struct CodexAccountAuthenticationStatus: View {
                 }
             }
             if let error = store.error, matches(store.errorProfileID) {
-                if let pids = store.switchBlockedProcessIDs {
-                    CodexSwitchBlockedNotice(label: label(store.errorProfileID), processIDs: pids,
-                                             isExpanded: $showsSwitchDetails)
-                } else {
-                    Text("\(label(store.errorProfileID)): \(error)").font(.caption).foregroundColor(FleetPalette.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text("\(label(store.errorProfileID)): \(error)").font(.caption).foregroundColor(FleetPalette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // A new action must not inherit the previous notice's expanded details.
-        .onChange(of: store.error) { _ in showsSwitchDetails = false }
-    }
-}
-
-struct CodexSwitchBlockedNotice: View {
-    let label: String
-    let processIDs: [Int32]
-    @Binding var isExpanded: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(label): switching unavailable while Codex is running. Current login preserved.")
-                .fixedSize(horizontal: false, vertical: true)
-            DisclosureGroup("Details", isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Open Agents → Processes to review and stop remaining Codex processes, then retry. Reopen saved conversations with codex resume. Selecting a default account for new launches does not require stopping these processes.")
-                    Text("Running PIDs: \(processIDs.map(String.init).joined(separator: ", "))")
-                        .textSelection(.enabled)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .font(.caption)
-        .foregroundColor(.secondary)
-    }
-}
-
-struct CodexSignInProgress: View {
-    @ObservedObject var accounts: AccountStore
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Complete Codex sign-in in your browser…")
-                .font(.caption)
-            Button("Cancel sign-in") { accounts.cancelCodexSignIn() }
-                .font(.caption)
-        }
-        .accessibilityElement(children: .contain)
     }
 }

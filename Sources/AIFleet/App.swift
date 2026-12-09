@@ -11,16 +11,6 @@ struct AIFleetApp: App {
         if CommandLine.arguments.dropFirst().first == AccountTerminalLaunch.option {
             AccountTerminalLaunch.run(Array(CommandLine.arguments.dropFirst(2)))
         }
-        // Entry points of the retired 1.7.x command shims. They now run the native CLI
-        // unchanged; app launch removes the shims themselves.
-        if CommandLine.arguments.dropFirst().first == "--fleet-provider" {
-            let args = Array(CommandLine.arguments.dropFirst(2))
-            guard let provider = args.first, ProviderTerminalLaunch.providers.contains(provider) else { exit(1) }
-            ProviderTerminalLaunch.run(provider, arguments: Array(args.dropFirst()))
-        }
-        if CommandLine.arguments.dropFirst().first == "--fleet-codex" {
-            CodexTerminalLaunch.run(arguments: Array(CommandLine.arguments.dropFirst(2)))
-        }
         if CommandLine.arguments.dropFirst().first == "--fleet-select-codex" {
             let arguments = Array(CommandLine.arguments.dropFirst(2))
             guard arguments.count == 1,
@@ -66,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
         ProviderLaunchStore.shared.installShellIntegration()
-        StatisticsRemoval.purge()
         CodexMonitoringStore.shared.synchronizeAccounts(AccountStore.shared)
         settings.$codexEnabled
             .removeDuplicates()
@@ -151,7 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.stopAgentMonitoring()
-        AccountStore.shared.cancelCodexSignIn()
         AccountStore.shared.cancelProviderSignIn()
         ProviderLaunchStore.shared.cancelSignIn()
         StatusService.shared.stop()

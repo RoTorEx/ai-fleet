@@ -393,35 +393,6 @@ final class ProviderTerminalLaunchTests: XCTestCase {
                        "An existing native-default connection keeps its original row identity after independent login")
     }
 
-    func testRetiredShimsAndLoginLineAreRemovedWithoutTouchingOtherFiles() throws {
-        let home = try root()
-        let owned = home.appendingPathComponent(".local/share/ai-fleet/bin")
-        let legacy = home.appendingPathComponent(".local/bin")
-        for folder in [owned, legacy] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        try "#!/bin/sh\n\(CodexTerminalLaunch.shimMarker)\nexec /Applications/AIFleet.app/Contents/MacOS/AIFleet --fleet-codex \"$@\"\n"
-            .write(to: owned.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
-        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider claude \"$@\"\n"
-            .write(to: owned.appendingPathComponent("claude"), atomically: true, encoding: .utf8)
-        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider gemini \"$@\"\n"
-            .write(to: owned.appendingPathComponent("gemini"), atomically: true, encoding: .utf8)
-        try "#!/bin/sh\n\(ProviderTerminalLaunch.marker)\nexec AIFleet --fleet-provider kimi \"$@\"\n"
-            .write(to: legacy.appendingPathComponent("kimi"), atomically: true, encoding: .utf8)
-        try "#!/bin/sh\nexec other\n".write(to: legacy.appendingPathComponent("codex"), atomically: true, encoding: .utf8)
-        let login = home.appendingPathComponent(".zlogin")
-        try (ShellLaunchEnvironment.legacyLoginLine + "\n").write(to: login, atomically: true, encoding: .utf8)
-
-        try ShellLaunchEnvironment.install(home: home)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".local/share/ai-fleet").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.appendingPathComponent("kimi").path))
-        XCTAssertEqual(try String(contentsOf: legacy.appendingPathComponent("codex"), encoding: .utf8), "#!/bin/sh\nexec other\n")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: login.path))
-
-        let mixed = "export EDITOR=vim\n" + ShellLaunchEnvironment.legacyLoginLine + "\nalias ll='ls -l'\n"
-        try mixed.write(to: login, atomically: true, encoding: .utf8)
-        ShellLaunchEnvironment.removeLegacyCommandIntegration(home: home)
-        XCTAssertEqual(try String(contentsOf: login, encoding: .utf8), "export EDITOR=vim\nalias ll='ls -l'\n")
-    }
-
     /// Runs the generated hook in a real zsh: it exports only what Switch selected, leaves the
     /// user's own values and PATH alone, and follows later switches at the next prompt.
     func testShellHookExportsSelectionsAndRespectsUserValues() throws {
@@ -434,18 +405,13 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             print -r -- 'CODEX_HOME=/profiles/codex' > '\(env)'
             print -r -- 'CLAUDE_CONFIG_DIR=/profiles/claude' >> '\(env)'
             print -r -- 'PATH=/evil' >> '\(env)'
-            print -r -- 'GEMINI_CLI_HOME=/profiles/retired' >> '\(env)'
-            export GEMINI_CLI_HOME=/profiles/old AI_FLEET_SET_GEMINI_CLI_HOME=/profiles/old
             _ai_fleet_apply
             print -r -- "2:$CODEX_HOME:$CLAUDE_CONFIG_DIR:$PATH"
             print -r -- "3:$(/bin/sh -c 'printf %s "$CODEX_HOME"')"
-            print -r -- "retired:${GEMINI_CLI_HOME-unset}:${AI_FLEET_SET_GEMINI_CLI_HOME-unset}"
-            export GEMINI_CLI_HOME=/mine
             export CLAUDE_CONFIG_DIR=/mine
             : > '\(env)'
             _ai_fleet_apply
             print -r -- "4:${CODEX_HOME-unset}:${CLAUDE_CONFIG_DIR-unset}"
-            print -r -- "manual:$GEMINI_CLI_HOME"
             """
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -458,9 +424,7 @@ final class ProviderTerminalLaunchTests: XCTestCase {
             1:unset:unset
             2:/profiles/codex:/profiles/claude:/usr/bin:/bin
             3:/profiles/codex
-            retired:unset:unset
             4:unset:/mine
-            manual:/mine
 
             """)
         XCTAssertTrue(ShellLaunchEnvironment.isHookLoaded(home: home))

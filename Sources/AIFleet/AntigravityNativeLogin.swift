@@ -73,7 +73,7 @@ enum AntigravityNativeLogin {
     static func save(_ json: Data, to directory: URL) throws {
         try AntigravityProfile.validate(directory: directory)
         let file = directory.appendingPathComponent(AntigravityProfile.tokenFile)
-        try CodexTerminalLaunch.atomicWrite(json, to: file, mode: 0o600)
+        try FileSafety.atomicWrite(json, to: file, mode: 0o600)
     }
 
     static func load(from directory: URL) throws -> Data {

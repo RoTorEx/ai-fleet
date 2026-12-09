@@ -390,25 +390,6 @@ struct CodexUsageResponse: Decodable {
     }
 }
 
-struct CodexAuth: Codable {
-    let accessToken: String?
-    let accountId: String?
-    let tokens: Tokens?
-
-    struct Tokens: Codable {
-        let accessToken: String?
-        let accountId: String?
-    }
-
-    var resolvedAccessToken: String? {
-        accessToken ?? tokens?.accessToken
-    }
-
-    var resolvedAccountID: String? {
-        accountId ?? tokens?.accountId
-    }
-}
-
 extension KeyedDecodingContainer {
     func decodeLossyInt(forKey key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) {

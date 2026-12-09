@@ -7,7 +7,6 @@ struct LogsView: View {
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
-    @ObservedObject private var updater = UpdateService.shared
 
     var body: some View {
         let appIssues = appIssues
@@ -41,9 +40,6 @@ struct LogsView: View {
         }
         for error in [agents.error, agents.jumpError, agents.warning].compactMap({ $0 }) {
             notes.append(.init(label: "Agents", text: error, severity: .error))
-        }
-        if case .failed(let message) = updater.state {
-            notes.append(.init(label: "Update", text: message, severity: .error))
         }
         return Set(notes.filter { $0.severity != .info }).sorted {
             if $0.severity != $1.severity { return $0.severity == .error }

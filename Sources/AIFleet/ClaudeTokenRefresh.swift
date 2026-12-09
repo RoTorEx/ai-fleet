@@ -149,7 +149,7 @@ enum ClaudeTokenRefresh {
     static func canWrite(_ raw: Data, to store: Store) -> Bool {
         guard let service = store.keychainService else {
             var info = stat()
-            return (try? CodexTerminalLaunch.checkPath(store.file)) != nil
+            return (try? FileSafety.checkPath(store.file)) != nil
                 && lstat(store.file.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
                 && FileManager.default.isWritableFile(atPath: store.file.path)
                 && FileManager.default.isWritableFile(atPath: store.directory.path)
@@ -254,7 +254,7 @@ enum ClaudeTokenRefresh {
             var info = stat()
             guard lstat(store.file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
             do {
-                try CodexTerminalLaunch.atomicWrite(data, to: store.file, mode: 0o600)
+                try FileSafety.atomicWrite(data, to: store.file, mode: 0o600)
                 return true
             } catch { return false }
         }

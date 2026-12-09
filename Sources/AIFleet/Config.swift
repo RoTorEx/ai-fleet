@@ -29,7 +29,7 @@ struct AppConfig: Codable {
     }
 
     static func load() -> AppConfig {
-        guard (try? CodexTerminalLaunch.checkPath(url)) != nil,
+        guard (try? FileSafety.checkPath(url)) != nil,
               let data = ProviderFile.read(url) else { return .default }
         protectLocalCredentials()
         return (try? JSONDecoder().decode(AppConfig.self, from: data)) ?? .default
@@ -37,7 +37,7 @@ struct AppConfig: Codable {
 
     func save() {
         do {
-            try CodexTerminalLaunch.checkPath(Self.url)
+            try FileSafety.checkPath(Self.url)
             try FileManager.default.createDirectory(
                 at: Self.directoryURL,
                 withIntermediateDirectories: true
@@ -47,7 +47,7 @@ struct AppConfig: Codable {
                 ofItemAtPath: Self.directoryURL.path
             )
             let data = try JSONEncoder().encode(self)
-            try CodexTerminalLaunch.atomicWrite(data, to: Self.url, mode: 0o600)
+            try FileSafety.atomicWrite(data, to: Self.url, mode: 0o600)
         } catch {
             // Silent: missing config is fine.
         }

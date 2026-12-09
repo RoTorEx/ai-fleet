@@ -17,8 +17,6 @@ final class GlobalAccountsTests: XCTestCase {
                 remainingPercent: remaining, account: ProviderAccountIdentity(email: email, organizationID: "org",
                     organizationName: nil, subscriptionType: "business"), authentication: .signedIn)
         }
-        // A historical manual choice cannot override the native login.
-        store.select(work.id, for: "codex")
         service.applyGlobalStatuses([status("PERSONAL@example.test", 82)], accounts: store)
         XCTAssertEqual(service.globalAccountIDs["codex"], FleetAccount.defaultID)
         let workConnection = try XCTUnwrap(store.accounts.first { $0.id == work.id }?.connection(for: "codex"))
@@ -121,9 +119,10 @@ final class GlobalAccountsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let auth = folder.appendingPathComponent("auth.json")
         try Data("legacy fixture".utf8).write(to: auth)
+        let legacy = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Work", email: "work@example.test",
+            connections: [ProviderConnection(id: UUID().uuidString, providerID: "codex", configDirectory: folder.path)])
+        defaults.set(try JSONEncoder().encode([FleetAccount.current, legacy]), forKey: "fleet.accounts")
         let store = AccountStore(defaults: defaults)
-        let legacy = store.add(email: "work@example.test")
-        store.attach("codex", to: legacy.id, configDirectory: folder.path)
         let connection = try XCTUnwrap(store.accounts.first { $0.id == legacy.id }?.connection(for: "codex"))
         let service = StatusService(session: URLSession(configuration: .ephemeral))
         service.applyGlobalStatuses([ProviderStatus(id: "codex", name: "Codex", state: .noKey,
@@ -150,7 +149,6 @@ final class GlobalAccountsTests: XCTestCase {
             ProviderLaunchProfile(providerID: $0.providerID, accountID: accountID, email: email, native: false)
         }
         defaults.set(try JSONEncoder().encode([account]), forKey: "fleet.accounts")
-        defaults.set(selections, forKey: "fleet.selections")
         defaults.set(try JSONEncoder().encode(profiles), forKey: ProviderTerminalLaunch.defaultsKey)
         defaults.set(selections, forKey: "terminal.providerSelections")
 
@@ -161,9 +159,7 @@ final class GlobalAccountsTests: XCTestCase {
         XCTAssertEqual(restored.email, email)
         XCTAssertEqual(restored.badge, "α")
         XCTAssertEqual(restored.connections, [antigravity])
-        XCTAssertNil(accounts.selected(for: "gemini"))
         XCTAssertFalse(AccountTerminalLaunch.supports("gemini"))
-        XCTAssertEqual(accounts.selected(for: "antigravity")?.id, accountID)
         XCTAssertEqual(launches.selected, ["antigravity": accountID])
         XCTAssertEqual(launches.profiles, [profiles[1]])
     }

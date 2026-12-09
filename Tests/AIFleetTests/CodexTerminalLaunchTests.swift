@@ -234,10 +234,10 @@ final class CodexTerminalLaunchTests: XCTestCase {
         let f = try fixture()
         let profile = try CodexTerminalLaunch.profileDirectory(f.alpha, home: f.home)
         _ = try CodexTerminalLaunch.registerSession(directory: profile)
-        XCTAssertThrowsError(try CodexCredentialSwitch.checkLegacyConsumers(profile))
+        XCTAssertThrowsError(try FileSafety.checkActiveSessionMarkers(in: profile))
         let marker = profile.appendingPathComponent("FleetSessions/terminal-\(getpid()).pid")
         try Data("\(getpid())\nold-process-start\n".utf8).write(to: marker)
-        XCTAssertNoThrow(try CodexCredentialSwitch.checkLegacyConsumers(profile), "A reused PID must not block another account's login")
+        XCTAssertNoThrow(try FileSafety.checkActiveSessionMarkers(in: profile), "A reused PID must not block another account's login")
         try CodexTerminalLaunch.choose(f.alpha, home: f.home, environment: f.environment)
         XCTAssertEqual(try CodexTerminalLaunch.readSelection(home: f.home), f.alpha)
     }

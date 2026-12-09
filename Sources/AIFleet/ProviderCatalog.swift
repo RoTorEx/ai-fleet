@@ -144,8 +144,7 @@ enum ProviderInstallDetector {
         for directory in executableSearchDirectories() {
             for executableName in executableNames {
                 let url = directory.appendingPathComponent(executableName)
-                if fileManager.isExecutableFile(atPath: url.path) &&
-                    !(executableName == "codex" && CodexTerminalLaunch.isShim(url)) && !ProviderTerminalLaunch.isShim(url) {
+                if fileManager.isExecutableFile(atPath: url.path) {
                     found.append(url)
                 }
             }

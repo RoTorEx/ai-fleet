@@ -157,11 +157,10 @@ struct AIFleetMenuView: View {
                     Text(detail).font(.system(size: 11))
                         .foregroundColor(operationStatus.failed ? FleetPalette.warning : FleetPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if codexProfiles.authenticatingID != nil || accounts.codexSigningIn
+                    if codexProfiles.authenticatingID != nil
                         || accounts.signingInProviderID != nil || providerLaunch.signingIn != nil {
                         Button("Cancel") {
                             if codexProfiles.authenticatingID != nil { codexProfiles.cancelAuthentication() }
-                            else if accounts.codexSigningIn { accounts.cancelCodexSignIn() }
                             else if accounts.signingInProviderID != nil { accounts.cancelProviderSignIn() }
                             else { providerLaunch.cancelSignIn() }
                         }
@@ -288,10 +287,9 @@ struct AIFleetMenuView: View {
             let badge = accounts.accounts.first { $0.id == pending.accountID }?.badge
             signing = "Signing in \(name)\(badge.map { " (\($0))" } ?? "")…"
         } else {
-            signing = accounts.codexSigningIn ? "Signing in Codex…" : nil
+            signing = nil
         }
-        let status = MenuOperationStatus.resolve(update: .idle, refreshing: false,
-                                                 signingIn: signing, monitoring: service.isMonitoring)
+        let status = MenuOperationStatus.resolve(refreshing: false, signingIn: signing, monitoring: service.isMonitoring)
         // Sign-in progress belongs on the detail line; the header title stays Active/Paused.
         guard signing != nil else { return status }
         return MenuOperationStatus(title: service.isMonitoring ? "Active" : "Paused", detail: status.title)
@@ -744,7 +742,7 @@ struct ProviderLimitRow: View {
     }
 
     private var actionsBusy: Bool {
-        providerLaunch.busy || service.signingOutProvider != nil || accounts.codexSigningIn
+        providerLaunch.busy || service.signingOutProvider != nil
             || accounts.signingInProviderID != nil || codexProfiles.authenticatingID != nil
     }
 
@@ -858,13 +856,13 @@ struct ProviderLimitRow: View {
         }
         if !entry.isSetup {
             if AccountTerminalLaunch.supports(status.providerID) {
-                let canLaunch = !busy && status.authentication == .signedIn && !SwitchCoordinator.shared.active.contains(status.providerID)
+                let canLaunch = !busy && status.authentication == .signedIn
                     && (entry.usesAccountLogin || (try? providerLaunch.terminalProfile(for: entry.account, providerID: status.providerID)) != nil)
                 items.append(.init(title: "Launch in Terminal", enabled: canLaunch) {
                     Task { await providerLaunch.launchInTerminal(accountID: entry.account.id, connection: entry.connection) }
                 })
             }
-            items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing && !SwitchCoordinator.shared.active.contains(status.providerID)) {
+            items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing) {
                 if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
             })
         }
@@ -872,7 +870,7 @@ struct ProviderLimitRow: View {
     }
 
     private func removeConnection() {
-        guard !actionsBusy, !SwitchCoordinator.shared.active.contains(status.providerID),
+        guard !actionsBusy,
               let account = accounts.accounts.first(where: { $0.id == entry.account.id }),
               account.connection(for: status.providerID)?.id == entry.connection.id else { return }
         if status.providerID == "codex" {
