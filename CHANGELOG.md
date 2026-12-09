@@ -4,6 +4,15 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Add 1-click **Switch** button on hover in the Providers menu with toast confirmation, plus the `ai-fleet` CLI switcher in `ai-fleet.zsh` (`ai-fleet status`, `ai-fleet use <provider> <account>`, shorthand `ai-fleet <provider> <account>`) that updates the current shell immediately and syncs with the running app.
+- Simplify account switching to a single **Next launch only** mode: remove `Wait`, `Stop gracefully`, `Force quit`, retired 1.7.x shims, the unused in-app updater, and legacy statistics cleanup. Manual Stop and Force Quit remain in **Processes**.
+- Auto-checkpoint a uniquely matched native `~/.codex/auth.json` login during Codex Switch instead of requiring a manual Save Login step, and unify menu/Settings connection actions (restoring **Sign in again** for expired Claude credentials in the menu).
+- Add full **Qwen Code** session monitoring and notifications (screen state detection plus bound `~/.qwen/sessions/<pid>.json` and `projects/*/chats/*.jsonl` transcript parsing for requests, replies, `ask_user_question`, and pending tool calls).
+- Extract redacted approval prompt text across **Antigravity**, **Codex**, **Kimi**, and **Qwen** (and track Codex pending tool calls in transcripts) so `✋` approval notifications show the actual command or request instead of only the tab name.
+- Fix cross-Space and cross-display notification reveal by skipping premature iTerm2 activation on background jumps, switching the target display's Space via SkyLight, raising the exact window with Accessibility fallback, and moving the pointer using fresh bounds.
+- Reduce Notification Center clutter: add a **Notify when a reply finishes** toggle, auto-clear `✅` reply alerts after **10 minutes** by default (`5 / 10 / 30 min / Never`), skip `✅` banners for quick turns under 15 seconds, retire banners on `Idle`, replace quota and sign-out banners in place and withdraw them on quota reset or re-login, and prune orphaned banners on startup.
+- Refactor internal architecture: split `StatusService` (`KimiQuota`, `CodexQuota`, `NotificationService`, `ProviderActions`) and `AIFleetMenuView` (`ProviderLimitRow`, `MenuChrome`, `MenuLegendView`, `FleetPalette`), unify polling cadence, and sync project documentation.
+
 ## [2.0.12] - 2026-12-09
 
 - Make Antigravity Switch change the login plain `agy` uses in every terminal. Fleet keeps the replaced login in its own account first and never replaces a login that no Fleet account holds. The options menu no longer has a separate Antigravity launch item.
