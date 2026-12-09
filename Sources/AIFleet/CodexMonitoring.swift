@@ -559,6 +559,17 @@ final class CodexMonitoringStore: ObservableObject {
         errorProfileID = profile.id
     }
 
+    func reloadSelectionFromDefaults() {
+        defaults.synchronize()
+        nextLaunchAccountID = defaults.string(forKey: CodexTerminalLaunch.selectionKey)
+        activeAccountID = defaults.string(forKey: "codex.activeAccountID")
+        if let loaded = defaults.data(forKey: "codex.monitoringProfiles")
+            .flatMap({ try? JSONDecoder().decode([CodexMonitoringProfile].self, from: $0) }) {
+            var ids = Set<String>()
+            profiles = loaded.filter { UUID(uuidString: $0.id) != nil && ids.insert($0.id.uppercased()).inserted }
+        }
+    }
+
     private func save() {
         defaults.set(try? JSONEncoder().encode(profiles), forKey: "codex.monitoringProfiles")
     }

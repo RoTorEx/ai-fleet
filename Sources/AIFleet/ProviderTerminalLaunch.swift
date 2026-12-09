@@ -725,6 +725,21 @@ final class ProviderLaunchStore: ObservableObject {
         selected.removeValue(forKey: provider)
     }
 
+    func recordExternalSelection(_ profile: ProviderLaunchProfile, isNew: Bool) {
+        if isNew { profiles.append(profile) }
+        selected[profile.providerID] = profile.accountID
+        save()
+    }
+
+    func reloadSelectionsFromDefaults() {
+        defaults.synchronize()
+        let storedProfiles = defaults.data(forKey: ProviderTerminalLaunch.defaultsKey)
+            .flatMap { try? JSONDecoder().decode([ProviderLaunchProfile].self, from: $0) } ?? []
+        profiles = storedProfiles.filter { ProviderTerminalLaunch.providers.contains($0.providerID) }
+        let storedSelections = defaults.dictionary(forKey: "terminal.providerSelections") as? [String: String] ?? [:]
+        selected = storedSelections.filter { ProviderTerminalLaunch.providers.contains($0.key) }
+    }
+
     private func save() {
         defaults.set(try? JSONEncoder().encode(profiles), forKey: ProviderTerminalLaunch.defaultsKey)
         defaults.set(selected, forKey: "terminal.providerSelections")

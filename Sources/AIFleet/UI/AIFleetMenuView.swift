@@ -13,6 +13,8 @@ struct AIFleetMenuView: View {
     @State private var openingIntegration = false
     @State private var integrationError: String?
     @State private var optionsFrame: CGRect = .zero
+    @State private var switchToast: String?
+    @State private var switchToastID = UUID()
     // Keep the most recent count in the tab strip even when another tab is selected.
     @StateObject private var processes = CodexProcessesService()
     @ObservedObject private var accounts = AccountStore.shared
@@ -74,6 +76,26 @@ struct AIFleetMenuView: View {
             else { processes.stopMonitoring() }
         }
         .onDisappear { processes.stopMonitoring() }
+        .overlay(alignment: .bottom) {
+            if let toast = switchToast {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(FleetPalette.ready)
+                    Text(toast)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(FleetPalette.value)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .fleetHelpCard(cornerRadius: 8)
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                .padding(.bottom, 34)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .topLeading) {
             if isLegendShown {
                 VStack(alignment: .leading, spacing: 9) {
@@ -115,8 +137,18 @@ struct AIFleetMenuView: View {
                     .padding(8)
             }
             ForEach(rows) { entry in
-                ProviderLimitRow(entry: entry, mark: menuConnectionMark(entry, lowestID: lowestID), openSettings: openSettings)
+                ProviderLimitRow(entry: entry, mark: menuConnectionMark(entry, lowestID: lowestID),
+                                 openSettings: openSettings, onSwitched: showSwitchToast)
             }
+        }
+    }
+
+    private func showSwitchToast(_ target: String) {
+        let id = UUID()
+        switchToastID = id
+        switchToast = "Switched to \(target)"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if switchToastID == id { switchToast = nil }
         }
     }
 
@@ -621,12 +653,15 @@ struct ProviderLimitRow: View {
     let entry: MenuAccountConnection
     let mark: String
     let openSettings: () -> Void
+    var onSwitched: (String) -> Void = { _ in }
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
     @ObservedObject private var vendorUpdates = VendorUpdateStore.shared
+    @State private var isRowHovered = false
     @State private var isNameHovered = false
+    @State private var isSwitchHovered = false
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
     private var presentation: MenuConnectionState { MenuConnectionState(status: status) }
@@ -684,6 +719,23 @@ struct ProviderLimitRow: View {
                 Spacer(minLength: 0)
             }
             .modifier(ResetCreditHeader(credits: status.resetCredits, showsCredits: showsResetCredits))
+            .overlay(alignment: .trailing) {
+                if isRowHovered && quickSwitchEligible {
+                    Button(action: performQuickSwitch) {
+                        Text("Switch")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(FleetPalette.value)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(FleetPalette.border.opacity(isSwitchHovered ? 0.9 : 0.55)))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isSwitchHovered = $0 }
+                    .help(switchActionTitle(provider: status.name, badge: entry.account.badge))
+                    .accessibilityLabel(switchActionTitle(provider: status.name, badge: entry.account.badge))
+                }
+            }
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in
@@ -705,6 +757,30 @@ struct ProviderLimitRow: View {
                     .foregroundColor(color).fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, FleetRowMetrics.detailIndent)
             }
+        }
+        .contentShape(Rectangle())
+        .onHover { isRowHovered = $0 }
+    }
+
+    private var connectionPolicy: ConnectionActionPolicy {
+        ConnectionActionPolicy.resolve(account: entry.account, connection: entry.connection,
+                                       status: status, isCurrentCLI: entry.isCurrentCLI,
+                                       isSetup: entry.isSetup, codex: codexProfiles,
+                                       launch: providerLaunch, service: service)
+    }
+
+    private var actionDisabled: Bool {
+        actionsBusy || (entry.usesAccountLogin && codexProfiles.refreshing)
+    }
+
+    private var quickSwitchEligible: Bool {
+        !entry.isSetup && !entry.account.badge.isEmpty && !actionDisabled && connectionPolicy.canSwitch
+    }
+
+    private func performQuickSwitch() {
+        if let switched = FleetActions.switchAccount(entry.account, providerID: status.providerID,
+                                                     observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup) {
+            onSwitched(switched)
         }
     }
 
@@ -764,11 +840,8 @@ struct ProviderLimitRow: View {
             }
             items.append(nil)
         }
-        let policy = ConnectionActionPolicy.resolve(account: entry.account, connection: entry.connection,
-                                                    status: status, isCurrentCLI: entry.isCurrentCLI,
-                                                    isSetup: entry.isSetup, codex: codexProfiles,
-                                                    launch: providerLaunch, service: service)
-        let actionDisabled = busy || (entry.usesAccountLogin && codexProfiles.refreshing)
+        let policy = connectionPolicy
+        let actionDisabled = self.actionDisabled
         switch policy.primaryAuth {
         case .setup:
             items.append(.init(title: "Set up connection", enabled: !busy) {
@@ -807,9 +880,9 @@ struct ProviderLimitRow: View {
             items.append(.init(title: switchActionTitle(provider: status.name, badge: entry.account.badge), enabled: !actionDisabled) {
                 if entry.account.badge.isEmpty {
                     SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
-                } else {
-                    _ = FleetActions.switchAccount(entry.account, providerID: status.providerID,
-                                                   observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup)
+                } else if let switched = FleetActions.switchAccount(entry.account, providerID: status.providerID,
+                                                                    observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup) {
+                    onSwitched(switched)
                 }
             })
         }

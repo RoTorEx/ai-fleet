@@ -81,14 +81,14 @@ enum FleetActions {
         if providerID == "codex" {
             let codex = CodexMonitoringStore.shared
             codex.switchAccount(account, confirmTerminalSetup: confirmTerminalSetup)
-            guard codex.error == nil else { return nil }
+            guard codex.error == nil, codex.nextLaunchAccountID == account.id else { return nil }
             return account.badge.isEmpty ? "Codex" : "Codex (\(account.badge))"
         }
         let launch = ProviderLaunchStore.shared
         let service = StatusService.shared
         launch.switchAccount(account, providerID: providerID, global: service.status(for: providerID),
                              observed: observed, confirmTerminalSetup: confirmTerminalSetup)
-        guard !launch.messageIsError else { return nil }
+        guard !launch.messageIsError, launch.selected[providerID] == account.id else { return nil }
         let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
         return account.badge.isEmpty ? name : "\(name) (\(account.badge))"
     }

@@ -8,6 +8,9 @@ struct AIFleetApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
+        if CommandLine.arguments.dropFirst().first == FleetCLI.option {
+            FleetCLI.run(Array(CommandLine.arguments.dropFirst(2)))
+        }
         if CommandLine.arguments.dropFirst().first == AccountTerminalLaunch.option {
             AccountTerminalLaunch.run(Array(CommandLine.arguments.dropFirst(2)))
         }
@@ -111,6 +114,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             .store(in: &cancellables)
+        DistributedNotificationCenter.default().addObserver(
+            forName: .fleetSelectionChanged,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                CodexMonitoringStore.shared.reloadSelectionFromDefaults()
+                ProviderLaunchStore.shared.reloadSelectionsFromDefaults()
+                StatusService.shared.refresh()
+            }
+        }
         registerToggleHotKey()
     }
 
