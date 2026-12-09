@@ -371,6 +371,10 @@ final class AntigravityQuotaTests: XCTestCase {
                                                     usage: .report(Data(nativeUsage.utf8)))
         XCTAssertEqual(mismatch.status.quotaFailure, .identityUnverified)
         XCTAssertFalse(mismatch.status.hasCurrentQuota)
+        let unverified = await AntigravityQuota.fetch(token: "fixture", session: session, usage: .failed(.accountVerification))
+        XCTAssertEqual(unverified.status.quotaFailure, .accountVerification)
+        XCTAssertEqual(unverified.status.authentication, .signedIn)
+        XCTAssertEqual(MenuConnectionState(status: unverified.status).detail, "Google account needs verification")
         let limited = await AntigravityQuota.fetch(token: "fixture", session: session, usage: .failed(.rateLimited))
         XCTAssertTrue(limited.rateLimited)
         XCTAssertEqual(limited.status.authentication, .signedIn)
@@ -381,7 +385,9 @@ final class AntigravityQuotaTests: XCTestCase {
         let cases: [(String, String, Int32, ProviderStatus.QuotaFailure)] = [
             (#"{"status":"ERROR","error":{"code":429}}"#, "", 0, .rateLimited),
             ("", "HTTP 403 Forbidden", 1, .accessDenied),
-            (#"{"status":"ERROR","conversation_id":"trace-401","error":"network unavailable"}"#, "", 1, .unavailable)
+            (#"{"status":"ERROR","conversation_id":"trace-401","error":"network unavailable"}"#, "", 1, .unavailable),
+            ("", "Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.",
+             1, .accountVerification)
         ]
         for (out, err, exit, expected) in cases {
             let result = AntigravityUsage.reading(stdout: Data(out.utf8), stderr: Data(err.utf8), exitCode: exit)

@@ -7,6 +7,7 @@ Tracks real product and release progress.
 - Make the CLI update marks quieter: a small gray arrow and dot, and a faint clock while a requested update waits for running sessions.
 - Keep a failed CLI update visible as `Retry … · failed` with its error instead of letting a later success hide it, and never run an update check during an install.
 - Let sessions left on an already removed cask version stop delaying the next update of that cask.
+- Show `Google account needs verification` for an Antigravity login that Google has not yet cleared, instead of `Limits unavailable`.
 - Give a CLI install up to four hours instead of 15 minutes, so Homebrew is never stopped while it rebuilds dependents of upgraded libraries.
 
 ## [2.0.11] - 2026-12-09

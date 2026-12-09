@@ -47,6 +47,10 @@ enum AntigravityUsage {
         let code = fields?["code"] as? Int
         if code == 429 || words.contains("429") || message.contains("too many requests") { return .failed(.rateLimited) }
         if code == 401 || words.contains("401") || message.contains("unauthenticated") { return .failed(.signInRequired) }
+        // Google blocks unverified consumer accounts before any quota is read.
+        if message.contains("not eligible for antigravity") || message.contains("verify your account") {
+            return .failed(.accountVerification)
+        }
         if code == 403 || words.contains("403") || message.contains("permission_denied") { return .failed(.accessDenied) }
         return .failed(.unavailable)
     }

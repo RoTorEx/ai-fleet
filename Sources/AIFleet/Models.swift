@@ -115,6 +115,8 @@ struct ProviderStatus: Codable, Identifiable, Equatable {
     enum QuotaFailure: String, Codable {
         case cliMissing, signInRequired, identityUnverified, credentialsUnavailable, credentialsExpired
         case accessDenied, rateLimited, network, invalidResponse, unsupported, unavailable
+        /// The provider accepted the login but requires the account owner to verify it first.
+        case accountVerification
     }
     var quotaFailureReason: QuotaFailure? {
         if let quotaFailure { return quotaFailure }

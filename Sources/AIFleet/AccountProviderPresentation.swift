@@ -38,6 +38,7 @@ struct MenuConnectionState {
         case .credentialsUnavailable: return "Quota credentials unavailable"
         case .credentialsExpired: return "Quota credentials expired"
         case .accessDenied: return "Quota access denied"
+        case .accountVerification: return "Google account needs verification"
         case .rateLimited: return "Quota requests limited"
         case .network: return "Quota network error"
         case .invalidResponse: return "Invalid quota response"

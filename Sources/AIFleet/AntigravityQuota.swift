@@ -161,6 +161,8 @@ enum AntigravityQuota {
                     return .init(status: status("Sign in required", auth: .signInRequired, account: identity, reason: reason))
                 case .accessDenied:
                     return .init(status: status("Signed in · quota access denied", auth: .signedIn, account: identity, reason: reason))
+                case .accountVerification:
+                    return .init(status: status("Google account needs verification", auth: .signedIn, account: identity, reason: reason))
                 default:
                     return .init(status: status("Signed in · quota unavailable", auth: .signedIn, account: identity, reason: reason))
                 }

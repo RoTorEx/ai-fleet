@@ -25,6 +25,12 @@ module owns sign-in state and quota.
   `Open agy to renew sign-in` for the native login or a scoped sign-in hint
   for a saved profile.
 - No item (exit code 44) is signed out. Malformed data is unknown.
+- Google can accept a login and still refuse the account with `Eligibility
+  check failed: Your current account is not eligible for Antigravity. Verify
+  your account to continue.` The row then reads `Google account needs
+  verification`; the owner completes the browser verification the CLI links,
+  for example by opening **Launch in Terminal** for that account. Sessions of
+  that account fail the same way until then.
 - `id_token_email` is a local display hint. Google OAuth userinfo verifies the
   actual email before quota is attributed.
 - Tokens stay in memory and are never logged or stored in preferences.
