@@ -54,7 +54,8 @@ final class MenuContractTests: XCTestCase {
 
     @MainActor
     func testAntigravitySwitchAndTheFleetDefaultLaunchAreAvailableSeparately() {
-        let connection = ProviderConnection.global("antigravity")
+        let connection = ProviderConnection(id: UUID().uuidString, providerID: "antigravity",
+                                            configDirectory: "/tmp/fleet-profile/antigravity-cli")
         let account = FleetAccount(id: UUID().uuidString, badgeIndex: 1, name: "Work", email: "work@example.test",
                                    connections: [connection])
         let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
@@ -70,6 +71,36 @@ final class MenuContractTests: XCTestCase {
         current.isCurrentCLI = true
         XCTAssertEqual(view.optionsActions(antigravity: current).makeMenu().items.first?.title,
                        "Launch Antigravity (β) in Terminal")
+    }
+
+    @MainActor
+    func testOptionsOmitAntigravityLaunchForTheNativeLogin() {
+        // Plain `agy` already opens the native login, so the options menu adds nothing for it.
+        let connection = ProviderConnection.global("antigravity")
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Personal", email: "native@example.test",
+                                   connections: [connection])
+        let status = ProviderStatus(id: "antigravity", name: "Antigravity", state: .ok, detail: "Fixture",
+                                    lastUpdated: .now, authentication: .signedIn)
+        let entry = MenuAccountConnection(account: account, connection: connection, status: status,
+                                          isSelected: true, isCurrentCLI: true)
+        let view = AIFleetMenuView(openSettings: {}, openLogs: {},
+                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
+        XCTAssertEqual(view.optionsActions(antigravity: entry).makeMenu().items.map(\.title),
+                       ["Integrations", "Logs", "Settings…", "Quit"])
+    }
+
+    @MainActor
+    func testOptionsListProviderCLIUpdates() {
+        let updates = [
+            VendorUpdate(providerID: "codex", package: .cask("codex"), installed: "0.174.0", latest: "0.175.0"),
+            VendorUpdate(providerID: "kimi", package: .formula("kimi-code"), installed: "2.8.1", latest: "2.9.1"),
+        ]
+        let view = AIFleetMenuView(openSettings: {}, openLogs: {},
+                                   screen: FleetMenuScreen(), agents: AgentSessionsService())
+        let first = view.optionsActions(updates: updates).makeMenu().items.first
+        XCTAssertEqual(first?.title, "CLI Updates (2)")
+        XCTAssertEqual(first?.submenu?.items.map(\.title),
+                       ["Update Codex 0.174.0 → 0.175.0", "Update Kimi 2.8.1 → 2.9.1", "Update All"])
     }
 
     @MainActor

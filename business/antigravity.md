@@ -37,7 +37,8 @@ module owns sign-in state and quota.
   preceding connection. Older CLIs can sign in interactively with `agy` and
   import their native login.
 - **Switch** selects the account for the next **Launch Antigravity in Terminal**
-  in Fleet's options menu. **Launch in Terminal** on a row opens that account
+  in Fleet's options menu. The item appears only for a separate Fleet profile;
+  the native login is what plain `agy` already opens. **Launch in Terminal** on a row opens that account
   without changing the selection. Both check the login before starting the
   installed CLI. Running sessions retain their credentials. Direct `agy`
   commands use the native login in Keychain.

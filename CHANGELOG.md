@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show when a newer provider CLI is available: a blue arrow on that provider's rows and a dot on the options button. Update it from the row's menu or from **CLI Updates** in the options menu. Homebrew formulae update at once and keep the previous version for running sessions; casks and npm packages wait until the sessions using their files end.
+- Offer **Launch Antigravity in Terminal** in the options menu only for a separate Fleet profile, not for the native login that plain `agy` already opens.
+
 ## [2.0.10] - 2026-12-04
 
 - Read the last 24 lines of each supported pane through iTerm2's local API. Enable the Python API in iTerm2 to read activity.

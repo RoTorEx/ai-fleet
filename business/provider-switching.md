@@ -8,7 +8,8 @@ Claude additionally support explicit wait, graceful-stop and force-quit policies
 [Switch recovery](switch-recovery.md) owns their scope, defaults and deadlines.
 Next-launch-only mode retains existing sessions and credential homes. Other
 providers retain next-launch-only behavior. For Antigravity the selection
-applies to the launch command in Fleet's options menu. Sign in connects a
+applies to the launch command in Fleet's options menu, which appears only for
+a separate Fleet profile because plain `agy` already opens the native login. Sign in connects a
 login and Sign out remains separate.
 
 Qwen has no Switch: a single Qwen login is expected, and an API-key setup in

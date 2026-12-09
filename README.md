@@ -88,7 +88,8 @@ The app reads your ChatGPT OAuth token from `~/.codex/auth.json` (created automa
 Install the CLI with `brew install --cask antigravity-cli`. With **agy 1.5.22** or a
 compatible newer release, connect an account in **Settings → Accounts** and use
 **Sign in with Google** to create its own Antigravity login. **Switch** sets the
-account for **Launch Antigravity in Terminal** in the Fleet options menu. Use
+account for **Launch Antigravity in Terminal** in the Fleet options menu (shown
+for a separate Fleet profile; plain `agy` already opens the native login). Use
 **Launch in Terminal** on an account row to open that specific account.
 Ordinary `agy` commands still use the native login, which Fleet can import.
 

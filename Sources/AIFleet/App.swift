@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusBarController?.handleNotification(action)
         }
         StatusService.shared.start(pollEvery: quotaInterval)
+        VendorUpdateStore.shared.start()
         settings.$quotaPollMinutes
             .dropFirst()
             .sink { minutes in

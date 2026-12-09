@@ -143,10 +143,13 @@ bill users.
   command files. Grist starts on demand at its local port if
   needed. Each integration stays disabled when its executable is unavailable.
   The native Options menu contains the Integrations submenu, Logs,
-  Settings… and Quit in that order. Only Settings and Quit display keyboard shortcuts in
+  Settings… and Quit in that order. A **CLI Updates** submenu leads it while
+  a provider CLI has a newer version; see [Provider CLI updates](business/provider-updates.md).
+  **Launch Antigravity in Terminal** leads it only while Switch has chosen a
+  separate Fleet Antigravity profile; plain `agy` already opens the native login. Only Settings and Quit display keyboard shortcuts in
   this menu. Logs shows current app issues.
   The menu grows to 80% of the screen's visible
-  height, after which only the active tab scrolls (header, tabs and footer never scroll). The menu has no Update command. The footer shows
+  height, after which only the active tab scrolls (header, tabs and footer never scroll). The menu has no command that updates AI Fleet itself. The footer shows
   `Last refresh` on the left and the version on the right. The legend is not
   permanent: hovering the status indicator shows it as a card over the menu,
   grouping Monitoring, Quota, Access, Marks and Keys under aligned titles.

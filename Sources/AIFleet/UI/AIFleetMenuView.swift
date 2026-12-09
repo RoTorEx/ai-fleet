@@ -18,6 +18,7 @@ struct AIFleetMenuView: View {
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
+    @ObservedObject private var vendorUpdates = VendorUpdateStore.shared
 
     private var connections: [MenuAccountConnection] {
         menuProviderRows(accounts: accounts.accounts, enabled: settings.isEnabled,
@@ -169,6 +170,13 @@ struct AIFleetMenuView: View {
                 }
                 .padding(.leading, 14)
             }
+            if let updateLine = vendorUpdateLine {
+                Text(updateLine.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(updateLine.error ? FleetPalette.warning : FleetPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 14)
+            }
             if let integrationError {
                 Text(integrationError)
                     .font(.system(size: 11))
@@ -180,8 +188,19 @@ struct AIFleetMenuView: View {
         .padding(.horizontal, 16)
     }
 
+    private var visibleUpdates: [VendorUpdate] { vendorUpdates.visible(enabled: settings.isEnabled) }
+
     private func optionsMenu(_ connections: [MenuAccountConnection]) -> some View {
-        HeaderIconButton(systemName: "ellipsis.circle", help: "Options") { showOptions(connections) }
+        let updates = visibleUpdates
+        return HeaderIconButton(systemName: "ellipsis.circle",
+                                help: updates.isEmpty ? "Options" : "Options · CLI updates available") { showOptions(connections) }
+            // A new provider CLI version marks the options button until it is installed.
+            .overlay(alignment: .topTrailing) {
+                if !updates.isEmpty {
+                    Circle().fill(FleetPalette.update).frame(width: 6, height: 6).offset(x: -1, y: 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .background(GeometryReader { geometry in
                 Color.clear
                     .onAppear { optionsFrame = geometry.frame(in: .global) }
@@ -191,11 +210,11 @@ struct AIFleetMenuView: View {
 
     private func showOptions(_ connections: [MenuAccountConnection]) {
         let antigravity = connections.first { $0.status.providerID == AntigravityProfile.providerID && $0.isCurrentCLI == true }
-        let menu = optionsActions(antigravity: antigravity)
+        let menu = optionsActions(antigravity: antigravity, updates: visibleUpdates)
         withExtendedLifetime(menu) { menu.popUp(below: optionsFrame) }
     }
 
-    func optionsActions(antigravity: MenuAccountConnection? = nil) -> ActionMenu {
+    func optionsActions(antigravity: MenuAccountConnection? = nil, updates: [VendorUpdate] = []) -> ActionMenu {
         let integrations = FleetIntegrations.Integration.allCases.map { integration in
             ActionMenu.Item(title: integration.rawValue, enabled: integration.executable != nil) {
                 openIntegration(integration)
@@ -207,7 +226,20 @@ struct AIFleetMenuView: View {
             .init(title: "Settings…", shortcut: ",", action: openSettings),
             .init(title: "Quit", shortcut: "q") { NSApplication.shared.terminate(nil) }
         ]
-        if let antigravity, !antigravity.account.badge.isEmpty {
+        if !updates.isEmpty {
+            let store = VendorUpdateStore.shared
+            var children = updates.map { update in
+                ActionMenu.Item(title: store.title(for: update), enabled: !store.isPending(update)) { store.install([update]) }
+            }
+            let open = updates.filter { !store.isPending($0) }
+            if updates.count > 1 {
+                children.append(.init(title: "Update All", enabled: !open.isEmpty) { store.install(open) })
+            }
+            items.insert(.init(title: "CLI Updates (\(updates.count))", children: children) {}, at: 0)
+        }
+        // The native login is what plain `agy` already opens, so only a separate Fleet profile
+        // chosen with Switch earns a launch item here.
+        if let antigravity, !antigravity.account.badge.isEmpty, !antigravity.connection.isNativeDefault {
             items.insert(.init(title: "Launch Antigravity (\(antigravity.account.badge)) in Terminal",
                 enabled: antigravity.status.authentication == .signedIn && !providerLaunch.busy) {
                     Task { await providerLaunch.launchInTerminal(accountID: antigravity.account.id, connection: antigravity.connection) }
@@ -244,6 +276,14 @@ struct AIFleetMenuView: View {
 
     private func refresh() {
         service.refreshAll()
+        vendorUpdates.checkIfStale()
+    }
+
+    private var vendorUpdateLine: (text: String, error: Bool)? {
+        if let id = vendorUpdates.installing, let update = vendorUpdates.updates.first(where: { $0.id == id }) {
+            return ("Updating \(update.providerName) \(update.versions)… Running sessions keep working.", false)
+        }
+        return vendorUpdates.message.map { ($0, vendorUpdates.messageIsError) }
     }
 
     private var operationStatus: MenuOperationStatus {
@@ -621,6 +661,7 @@ struct ProviderLimitRow: View {
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
+    @ObservedObject private var vendorUpdates = VendorUpdateStore.shared
     @State private var isNameHovered = false
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
@@ -652,6 +693,13 @@ struct ProviderLimitRow: View {
                             .font(.system(size: FleetRowMetrics.nameFontSize, weight: .medium))
                         Text("(\(entry.accountScope))")
                             .font(.system(size: 10, weight: .medium))
+                        if let update = providerUpdates.first {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(FleetPalette.update)
+                                .help("\(update.providerName) \(update.versions) is available. Click to update.")
+                                .accessibilityLabel("Update available")
+                        }
                     }
                     .foregroundColor(color)
                     .padding(.horizontal, 4)
@@ -724,10 +772,22 @@ struct ProviderLimitRow: View {
         withExtendedLifetime(menu) { menu.popUp(below: nameFrame) }
     }
 
+    private var providerUpdates: [VendorUpdate] { vendorUpdates.updates(for: status.providerID) }
+
     func accountActions() -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
         if !items.isEmpty { items.append(nil) }
+        // One update serves every account: they all run the same installed CLI.
+        let updates = providerUpdates
+        if !updates.isEmpty {
+            for update in updates {
+                items.append(.init(title: vendorUpdates.title(for: update), enabled: !vendorUpdates.isPending(update)) {
+                    vendorUpdates.install([update])
+                })
+            }
+            items.append(nil)
+        }
         if entry.isSetup {
             items.append(.init(title: "Set up connection", enabled: !busy) {
                 SettingsNavigation.shared.addAccount(for: status.providerID); openSettings()
@@ -1229,6 +1289,7 @@ enum FleetPalette {
     static let muted = Color.secondary
     static let faint = Color(nsColor: .tertiaryLabelColor)
     static let ready = Color(nsColor: .systemGreen)
+    static let update = Color(nsColor: .systemBlue)
     // Selected option 03: Amber warnings and Vermilion critical states.
     static let warning = Color(nsColor: NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
