@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.0.12] - 2026-12-09
+
 - Make Antigravity Switch change the login plain `agy` uses in every terminal. Fleet keeps the replaced login in its own account first and never replaces a login that no Fleet account holds. The options menu no longer has a separate Antigravity launch item.
 
 - Make the CLI update marks quieter: a small gray arrow and dot, and a faint clock while a requested update waits for running sessions.
