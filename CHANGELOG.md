@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-10
+
 - Rename the macOS app bundle to **AI Fleet.app** and set `CFBundleDisplayName` to `AI Fleet` (matching `AI Board.app`), with seamless migration from legacy `AIFleet.app` during install and in the `ai-fleet` shell function.
 
 ## [2.1.2] - 2026-12-10
