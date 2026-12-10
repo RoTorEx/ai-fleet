@@ -33,7 +33,7 @@ while Fleet waits for a new reading. Moving the pointer onto the hourglass or
 count immediately opens an expiry card. Leaving the counter closes it.
 Clicking the provider name opens its account actions. The card and VoiceOver list
 each upcoming reset in expiry order with its local date and time, and give
-the number of unreported expiries. The account header turns yellow when any known future
+the number of unreported expiries. The hourglass turns yellow when any known future
 expiry is less than five days away. Quota percentages, Lowest and threshold
 notifications use the main quota windows.
 

@@ -47,9 +47,7 @@ struct ProviderLimitRow: View {
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
     @ObservedObject private var vendorUpdates = VendorUpdateStore.shared
-    @State private var isRowHovered = false
     @State private var isNameHovered = false
-    @State private var isSwitchHovered = false
     @State private var nameFrame: CGRect = .zero
     private var status: ProviderStatus { entry.status }
     private var presentation: MenuConnectionState { MenuConnectionState(status: status) }
@@ -107,23 +105,6 @@ struct ProviderLimitRow: View {
                 Spacer(minLength: 0)
             }
             .modifier(ResetCreditHeader(credits: status.resetCredits, showsCredits: showsResetCredits))
-            .overlay(alignment: .trailing) {
-                if isRowHovered && quickSwitchEligible {
-                    Button(action: performQuickSwitch) {
-                        Text("Switch")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(FleetPalette.value)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(.regularMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(FleetPalette.border.opacity(isSwitchHovered ? 0.9 : 0.55)))
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { isSwitchHovered = $0 }
-                    .help(switchActionTitle(provider: status.name, badge: entry.account.badge))
-                    .accessibilityLabel(switchActionTitle(provider: status.name, badge: entry.account.badge))
-                }
-            }
             if !status.limitWindows.isEmpty {
                 VStack(alignment: .leading, spacing: FleetRowMetrics.quotaLineSpacing) {
                     ForEach(status.limitWindows) { window in
@@ -146,8 +127,6 @@ struct ProviderLimitRow: View {
                     .padding(.leading, FleetRowMetrics.detailIndent)
             }
         }
-        .contentShape(Rectangle())
-        .onHover { isRowHovered = $0 }
     }
 
     private var connectionPolicy: ConnectionActionPolicy {
@@ -159,17 +138,6 @@ struct ProviderLimitRow: View {
 
     private var actionDisabled: Bool {
         actionsBusy || (entry.usesAccountLogin && codexProfiles.refreshing)
-    }
-
-    private var quickSwitchEligible: Bool {
-        !entry.isSetup && !entry.account.badge.isEmpty && !actionDisabled && connectionPolicy.canSwitch
-    }
-
-    private func performQuickSwitch() {
-        if let switched = FleetActions.switchAccount(entry.account, providerID: status.providerID,
-                                                     observed: status, confirmTerminalSetup: confirmTerminalSwitchSetup) {
-            onSwitched(switched)
-        }
     }
 
     /// Email and plan for this connection, shown at the top of its actions menu.
@@ -214,20 +182,10 @@ struct ProviderLimitRow: View {
         }
     }
 
-    func accountActions() -> ActionMenu {
+    func accountActions(updates suppliedUpdates: [VendorUpdate]? = nil) -> ActionMenu {
         let busy = actionsBusy
         var items: [ActionMenu.Item?] = identityLines.map { ActionMenu.Item(title: $0, enabled: false) {} }
         if !items.isEmpty { items.append(nil) }
-        // One update serves every account: they all run the same installed CLI.
-        let updates = providerUpdates
-        if !updates.isEmpty {
-            for update in updates {
-                items.append(.init(title: vendorUpdates.title(for: update), enabled: !vendorUpdates.isPending(update)) {
-                    vendorUpdates.install([update])
-                })
-            }
-            items.append(nil)
-        }
         let policy = connectionPolicy
         let actionDisabled = self.actionDisabled
         switch policy.primaryAuth {
@@ -283,6 +241,16 @@ struct ProviderLimitRow: View {
             if policy.canRemove {
                 items.append(.init(title: "Remove…", enabled: !busy && !codexProfiles.refreshing) {
                     if confirmProviderRemoval(status.name, badge: entry.account.badge) { removeConnection() }
+                })
+            }
+        }
+        // One update serves every account: they all run the same installed CLI.
+        let updates = suppliedUpdates ?? providerUpdates
+        if !updates.isEmpty {
+            if !items.isEmpty { items.append(nil) }
+            for update in updates {
+                items.append(.init(title: vendorUpdates.title(for: update), enabled: !vendorUpdates.isPending(update)) {
+                    vendorUpdates.install([update])
                 })
             }
         }

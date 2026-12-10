@@ -64,7 +64,6 @@ struct ResetCreditText {
 struct ResetCreditHeader: ViewModifier {
     let credits: ResetCredits?
     let showsCredits: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -99,12 +98,6 @@ struct ResetCreditHeader: ViewModifier {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text.detail))
             Spacer(minLength: 0)
-        }
-        .background {
-            if text.urgent {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color(nsColor: .systemYellow).opacity(contrast == .increased ? 0.35 : 0.2))
-            }
         }
     }
 }

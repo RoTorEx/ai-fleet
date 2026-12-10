@@ -135,7 +135,7 @@ to retain each account's remaining quota while using another. Running terminal
 sessions keep their current authorization. **Sign out** clears only the selected
 account's saved Codex login, and is refused while its Fleet sessions are running.
 
-Use **Switch** (either the 1-click **Switch** button on hover in the menu, the account dropdown, or the `ai-fleet` CLI) to change the default for new ordinary commands, including `codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal** opens one session with that account and preserves the default. Switching is always **Next launch only**: running sessions keep the credentials they started with. To stop or force-quit running processes manually, use the **Processes** tab.
+Use **Switch** (from the account dropdown or the `ai-fleet` CLI) to change the default for new ordinary commands, including `codex resume`, in terminals that load AI Fleet's shell hook. **Launch in Terminal** opens one session with that account and preserves the default. Switching is always **Next launch only**: running sessions keep the credentials they started with. To stop or force-quit running processes manually, use the **Processes** tab.
 
 AI Fleet never changes `PATH`, shell startup files or provider executables:
 `codex`, `claude` and the other commands always run the vendor installation.
@@ -241,7 +241,7 @@ resets. Fleet reads them from Codex, Claude, GLM and Grok when the account's
 source returns them. `—` means the balance is unknown. Hover over the hourglass
 or count to see expiry dates and reported reset types inside the menu.
 Click the provider name to open its account actions.
-The row turns yellow when a reset has less than five days left.
+The hourglass turns yellow when a reset has less than five days left.
 For Codex it intentionally shows only the main account limits; separate
 model-specific limits such as Spark are omitted.
 [Reset sources and eligibility](business/provider-quota.md#one-time-quota-resets)

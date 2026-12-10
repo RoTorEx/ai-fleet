@@ -82,6 +82,28 @@ final class MenuContractTests: XCTestCase {
     }
 
     @MainActor
+    func testProviderMenuPlacesCLIUpdatesAtTheBottom() {
+        let connection = ProviderConnection.global("codex")
+        let account = FleetAccount(id: UUID().uuidString, badgeIndex: 0, name: "Personal", email: "saved@example.test",
+                                   connections: [connection])
+        let status = ProviderStatus(id: "codex", name: "Codex", state: .ok, detail: "Fixture",
+                                    lastUpdated: nil, authentication: .signedIn)
+        let entry = MenuAccountConnection(account: account, connection: connection, status: status,
+                                          isSelected: true, isCurrentCLI: false)
+        let update = VendorUpdate(providerID: "codex", package: .cask("codex"), installed: "0.174.0", latest: "0.175.0")
+        let items = ProviderLimitRow(entry: entry, mark: "", openSettings: {}).accountActions(updates: [update]).makeMenu().items
+        XCTAssertEqual(items.last?.title, "Update Codex 0.174.0 → 0.175.0")
+        XCTAssertTrue(items.dropLast().last?.isSeparatorItem == true, "CLI update sits below a separator at the bottom")
+        let removeIndex = items.firstIndex { $0.title == "Remove…" }
+        let updateIndex = items.firstIndex { $0.title == "Update Codex 0.174.0 → 0.175.0" }
+        XCTAssertNotNil(removeIndex)
+        XCTAssertNotNil(updateIndex)
+        if let removeIndex, let updateIndex {
+            XCTAssertGreaterThan(updateIndex, removeIndex)
+        }
+    }
+
+    @MainActor
     func testBadgesFollowOrderAcrossRemovalReorderAndRestart() throws {
         let suite = TestDefaults.suite("stage5")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -37,7 +37,7 @@ Native self-updating installs outside these managers are not offered.
   shows the installed and available versions. While a requested update waits
   for sessions, a faint clock replaces the arrow and its help names the number
   of sessions. The row's action menu lists
-  **Update <Provider> <installed> → <available>** above the account actions.
+  **Update <Provider> <installed> → <available>** at the bottom, below the account actions.
 - The options button carries a small gray dot. A **CLI Updates (n)** submenu
   leads the options menu with each update and, for more than one, **Update All**.
 - While an update runs, the header shows `Updating <Provider> …`. A finished

@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Remove the inline hover **Switch** button on provider rows so all provider actions stay inside the provider name dropdown menu.
+- Move provider CLI update items to the bottom of the provider action dropdown menu (below **Remove…**).
+- Remove the yellow full-row highlight on expiring one-time quota resets so only the hourglass icon turns yellow.
+
 ## [2.1.1] - 2026-12-10
 
 - Auto-dismiss all agent notifications (`✅`, `💬`, `✋`, `⛔`) as soon as you view the session's iTerm2 pane (checked on every poll, not only every 5s screen read), and expire all agent alerts after **Auto-clear agent alerts** (default **10 min**).
