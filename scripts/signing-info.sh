@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-for app in "${1:?Pass a bundle path}" /Applications/AIFleet.app; do
+for app in "${1:?Pass a bundle path}" "/Applications/AI Fleet.app"; do
     [ -d "$app" ] || continue
     echo "Bundle: $app"
     /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"

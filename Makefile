@@ -4,12 +4,13 @@
 CODE_SIGN_IDENTITY ?= -
 
 APP_NAME := AIFleet
+APP_BUNDLE_NAME := AI Fleet
 APP_BUNDLE_ID := dev.ai-fleet
 PROJECT_NAME := $(notdir $(CURDIR))
 CONSTRUCTION_SIDE := $(HOME)/construction_side
 DIST_DIR ?= $(CONSTRUCTION_SIDE)/$(PROJECT_NAME).noindex/dist
 SWIFT_BUILD_PATH ?= $(CONSTRUCTION_SIDE)/$(PROJECT_NAME).noindex/swift-build
-APP_BUNDLE := $(DIST_DIR)/$(APP_NAME).app
+APP_BUNDLE := $(DIST_DIR)/$(APP_BUNDLE_NAME).app
 APP_CONTENTS := $(APP_BUNDLE)/Contents
 APP_MACOS := $(APP_CONTENTS)/MacOS
 APP_RESOURCES := $(APP_CONTENTS)/Resources
@@ -37,7 +38,7 @@ bundle-app: dist-dir build
 	@mkdir -p "$(APP_MACOS)" "$(APP_RESOURCES)"
 	@cp "$(SWIFT_BUILD_PATH)/release/ai-fleet" "$(APP_MACOS)/$(APP_NAME)"
 	@cp "$(CARGO_TARGET_DIR)/release/fleet-session-engine" "$(APP_MACOS)/fleet-session-engine"
-	@chmod +x $(APP_MACOS)/$(APP_NAME)
+	@chmod +x "$(APP_MACOS)/$(APP_NAME)"
 	@xcrun actool AppBundle/Assets.xcassets --compile "$(APP_RESOURCES)" --platform macosx --minimum-deployment-target 13.0 --app-icon AppIcon --output-partial-info-plist "$(APP_RESOURCES)/partial.plist" >/dev/null 2>&1
 	@cp AppBundle/Info.plist "$(APP_CONTENTS)/Info.plist"
 	@/usr/libexec/PlistBuddy -c "Merge $(APP_RESOURCES)/partial.plist" "$(APP_CONTENTS)/Info.plist" >/dev/null 2>&1 || true

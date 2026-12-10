@@ -23,7 +23,7 @@ Usage:
   sh ai-fleet-install.sh --system [--version MAJOR.MINOR.PATCH]
   sh ai-fleet-install.sh [--system | --install-dir PATH] --from-bundle PATH
 
-The default destination is ~/Applications/AIFleet.app. --system selects
+The default destination is ~/Applications/AI Fleet.app. --system selects
 /Applications and never invokes sudo; the current user must have write access.
 EOF
 }
@@ -107,7 +107,9 @@ printf '%s\n' "$version" \
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-fleet-install.XXXXXX")
 stage_dir=
 backup_app=
-destination="$install_dir/AIFleet.app"
+legacy_backup_app=
+destination="$install_dir/AI Fleet.app"
+legacy_destination="$install_dir/AIFleet.app"
 
 cleanup() {
     rm -rf "$work_dir"
@@ -116,6 +118,15 @@ cleanup() {
         if [ ! -e "$destination" ]; then mv "$backup_app" "$destination" || true; fi
         if [ -e "$backup_app" ]; then
             echo "Previous app saved at $backup_app" >&2
+            return 0
+        fi
+    fi
+    if [ -e "$legacy_backup_app" ]; then
+        if [ ! -e "$destination" ] && [ ! -e "$legacy_destination" ]; then
+            mv "$legacy_backup_app" "$legacy_destination" || true
+        fi
+        if [ -e "$legacy_backup_app" ]; then
+            echo "Previous app saved at $legacy_backup_app" >&2
             return 0
         fi
     fi
@@ -161,11 +172,15 @@ if [ -z "$local_bundle" ]; then
 
     mkdir -p "$work_dir/extracted"
     /usr/bin/tar -x --no-same-owner --mac-metadata -f "$work_dir/$archive" -C "$work_dir/extracted"
-    source_app="$work_dir/extracted/AIFleet.app"
+    if [ -d "$work_dir/extracted/AI Fleet.app" ]; then
+        source_app="$work_dir/extracted/AI Fleet.app"
+    else
+        source_app="$work_dir/extracted/AIFleet.app"
+    fi
 fi
 source_plist="$source_app/Contents/Info.plist"
 check_bundle_paths "$source_app"
-[ -x "$source_app/Contents/MacOS/AIFleet" ] || fail "release does not contain AIFleet.app"
+[ -x "$source_app/Contents/MacOS/AIFleet" ] || fail "release does not contain AI Fleet.app"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_plist")" = "dev.ai-fleet" ] \
     || fail "release bundle identifier is invalid"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source_plist")" = "$version" ] \
@@ -178,6 +193,7 @@ mkdir -p "$install_dir"
 stage_dir=$(mktemp -d "$install_dir/.ai-fleet-install.XXXXXX")
 stage_app="$stage_dir/new.app"
 backup_app="$stage_dir/previous.app"
+legacy_backup_app="$stage_dir/legacy.app"
 ditto "$source_app" "$stage_app"
 
 if pgrep -x AIFleet >/dev/null 2>&1; then
@@ -193,10 +209,14 @@ pgrep -x AIFleet >/dev/null 2>&1 && fail "quit the running AI Fleet app and retr
 if [ -e "$destination" ]; then
     mv "$destination" "$backup_app"
 fi
+if [ -e "$legacy_destination" ]; then
+    mv "$legacy_destination" "$legacy_backup_app"
+fi
 if mv "$stage_app" "$destination"; then
-    rm -rf "$backup_app"
+    rm -rf "$backup_app" "$legacy_backup_app"
 else
     [ ! -e "$backup_app" ] || mv "$backup_app" "$destination"
+    [ ! -e "$legacy_backup_app" ] || mv "$legacy_backup_app" "$legacy_destination"
     fail "could not install AI Fleet"
 fi
 

@@ -63,7 +63,7 @@ jobs:
           (cd "$DIST_DIR/release" && shasum -a 256 -c "$(basename "$archive").sha256")
           mkdir -p "$RUNNER_TEMP/ai-fleet-smoke"
           ditto -x -k "$archive" "$RUNNER_TEMP/ai-fleet-smoke"
-          app="$RUNNER_TEMP/ai-fleet-smoke/AIFleet.app"
+          app="$RUNNER_TEMP/ai-fleet-smoke/AI Fleet.app"
           test -x "$app/Contents/MacOS/AIFleet"
           test -x "$app/Contents/MacOS/fleet-session-engine"
           "$app/Contents/MacOS/fleet-session-engine" </dev/null

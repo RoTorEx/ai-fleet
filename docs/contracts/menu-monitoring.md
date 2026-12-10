@@ -57,7 +57,7 @@ provider selection never renumber accounts.
 
 ## Signing and permission diagnosis
 
-`make signing-info` inspects the local bundle and /Applications/AIFleet.app:
+`make signing-info` inspects the local bundle and `/Applications/AI Fleet.app`:
 identifier, version, architectures, signing metadata, designated requirement
 and strict verification. It does not launch the app or change privacy grants.
 

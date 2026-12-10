@@ -62,12 +62,14 @@ enum ShellLaunchEnvironment {
         ai-fleet() {
           local bin=""
           for candidate in \
+            "/Applications/AI Fleet.app/Contents/MacOS/AIFleet" \
+            "$HOME/Applications/AI Fleet.app/Contents/MacOS/AIFleet" \
             "/Applications/AIFleet.app/Contents/MacOS/AIFleet" \
             "$HOME/Applications/AIFleet.app/Contents/MacOS/AIFleet"; do
             if [[ -x "$candidate" ]]; then bin="$candidate"; break; fi
           done
           if [[ -z "$bin" ]]; then
-            print -u2 "ai-fleet: AIFleet.app not found in /Applications or ~/Applications"
+            print -u2 "ai-fleet: AI Fleet.app not found in /Applications or ~/Applications"
             return 1
           fi
           "$bin" --fleet-cli "$@"

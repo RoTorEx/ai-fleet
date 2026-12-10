@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Rename the macOS app bundle to **AI Fleet.app** and set `CFBundleDisplayName` to `AI Fleet` (matching `AI Board.app`), with seamless migration from legacy `AIFleet.app` during install and in the `ai-fleet` shell function.
+
 ## [2.1.2] - 2026-12-10
 
 - Remove the inline hover **Switch** button on provider rows so all provider actions stay inside the provider name dropdown menu.

@@ -39,4 +39,31 @@ printf '%s\n' "$output" \
         exit 1
     }
 
+# Verify local bundle installation names the app "AI Fleet.app" and removes legacy "AIFleet.app".
+cat > "$test_root/bin/codesign" <<'EOF'
+#!/usr/bin/env sh
+exit 0
+EOF
+cat > "$test_root/bin/pgrep" <<'EOF'
+#!/usr/bin/env sh
+exit 1
+EOF
+cat > "$test_root/bin/open" <<'EOF'
+#!/usr/bin/env sh
+printf '%s\n' "$*" > "$OPEN_LOG"
+EOF
+chmod +x "$test_root/bin/codesign" "$test_root/bin/pgrep" "$test_root/bin/open"
+
+bundle="$test_root/src/AI Fleet.app"
+mkdir -p "$bundle/Contents/MacOS" "$test_root/install/AIFleet.app/Contents/MacOS"
+cp "$repo_root/AppBundle/Info.plist" "$bundle/Contents/Info.plist"
+printf '#!/bin/sh\n' > "$bundle/Contents/MacOS/AIFleet"
+chmod +x "$bundle/Contents/MacOS/AIFleet"
+
+OPEN_LOG="$test_root/open.log" PATH="$test_root/bin:$PATH" \
+    sh "$repo_root/scripts/install.sh" --install-dir "$test_root/install" --from-bundle "$bundle" >/dev/null
+test -d "$test_root/install/AI Fleet.app"
+test ! -e "$test_root/install/AIFleet.app"
+grep -Fq "$test_root/install/AI Fleet.app" "$test_root/open.log"
+
 echo 'Installer flow test passed.'

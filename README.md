@@ -55,9 +55,9 @@ make run
 make reinstall
 ```
 
-This builds `~/construction_side/ai-fleet.noindex/dist/AIFleet.app` and verifies
+This builds `~/construction_side/ai-fleet.noindex/dist/AI Fleet.app` and verifies
 the bundle before preparing the replacement. It waits for the running app to
-quit, replaces `/Applications/AIFleet.app`, and launches the new app.
+quit, replaces `/Applications/AI Fleet.app`, and launches the new app.
 
 ## Setup
 
@@ -285,7 +285,7 @@ curl -fsSLo /tmp/ai-fleet-install.sh \
 sh /tmp/ai-fleet-install.sh
 ```
 
-The default destination is `~/Applications/AIFleet.app`. Pass `--system` to
+The default destination is `~/Applications/AI Fleet.app`. Pass `--system` to
 select `/Applications` when the current user can write there, or
 `--version MAJOR.MINOR.PATCH` to install one exact release.
 
