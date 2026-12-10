@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-10
+
 - Remove the inline hover **Switch** button on provider rows so all provider actions stay inside the provider name dropdown menu.
 - Move provider CLI update items to the bottom of the provider action dropdown menu (below **Remove…**).
 - Remove the yellow full-row highlight on expiring one-time quota resets so only the hourglass icon turns yellow.
