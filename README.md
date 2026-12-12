@@ -1,12 +1,26 @@
 # AI Fleet
 
-<p align="center">
-  <img src="docs/assets/ai-fleet-github.png" width="220" alt="AI Fleet — a formation of ships">
-</p>
+AI Fleet puts coding agent sessions and account quotas in the macOS menu bar.
+Find a running session by project, check which agent needs your input and jump
+back to its iTerm2 pane.
 
-A tiny macOS menu-bar app that checks coding-provider status once per minute.
+## Try AI Fleet
 
-It sits in the menu bar as a ship icon and shows a simple dropdown:
+On an Apple Silicon Mac running macOS 13 or later, download the app from
+[GitHub Releases](https://github.com/RoTorEx/ai-fleet/releases/latest).
+Follow the [installation and signing notes](#releases), then open AI Fleet
+and select **Agents**. Start an interactive coding session in iTerm2 and
+click its row to return to the same pane. Jump requires Automation permission.
+
+To build and test from source, install Xcode and stable Rust, then run
+
+```sh
+git clone https://github.com/RoTorEx/ai-fleet.git
+cd ai-fleet
+make check
+```
+
+## Provider status
 
 - **Kimi** — Kimi Code usage from `~/.kimi-code`, falling back to Moonshot API balance.
 - **Codex** — remaining usage percent from the ChatGPT backend.
@@ -323,3 +337,7 @@ identity or failed login preserves the previous connection. After successful
 sign-in, use Switch to select that connection for ordinary commands.
 
 Local signing and menu data contracts: [monitoring and builds](docs/contracts/menu-monitoring.md).
+
+## License
+
+[MIT](LICENSE)
