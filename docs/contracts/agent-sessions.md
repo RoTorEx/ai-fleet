@@ -98,8 +98,10 @@ retains the last successful screen sample time. A metadata refresh leaves that
 time unchanged. Inventory replies and
 rows outside the latest activity batch omit it. Session alerts consume this
 field and the timestamp of that pane's sample. A sample from one pane cannot
-advance another pane's alert baseline. The displayed row continues using the
-normal state.
+advance another pane's alert baseline. A pending question or approval waiting
+for its text can only fire on another fresh sample from the linked session.
+Losing the link or a gap longer than 15 seconds discards the pending alert.
+The displayed row continues using the normal state.
 
 ## Independent clocks
 

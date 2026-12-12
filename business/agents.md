@@ -68,8 +68,9 @@ dialog (`enter Select · esc Skip`) is Idle. Request, reply, model and a pending
 question come from its process-bound transcript, so its alerts carry the same
 dialogue as Codex and Claude. Text typed into the prompt can replace the bar's
 hint; the state is then Unknown. Its quota and sign-in belong to
-[Antigravity](antigravity.md). Qwen and Grok remain
-explicitly Unknown without borrowed status or transcript data; Unknown has its own filter and is
+[Antigravity](antigravity.md). Qwen uses its own working, idle and approval
+markers and a uniquely bound transcript for reply and question evidence.
+Grok stays Unknown. Unknown has its own filter and is
 never counted as Idle. Running sessions are independent of quota-provider
 visibility settings. Activity,
 questions and blockers use visible terminal markers and are heuristic. Missing
@@ -116,7 +117,7 @@ changes, with at least five seconds between ordinary reads. Fleet requests
 the last 24 lines from iTerm2's authenticated local API and limits the
 resulting text to 8 KiB per pane. It handles up to 48 panes in a two-second
 batch after connecting and prioritizes panes it attempted least recently.
-Qwen and Grok require no pane text. Provider metadata has its own cadence and
+Grok requires no pane text. Provider metadata has its own cadence and
 requires a verified process binding. Codex and Antigravity use native
 file descriptor lookups and unchanged transcript versions reuse parsed metadata.
 Short screen events can fall between polls.
@@ -134,9 +135,11 @@ process death. Replies must match request ID and connection generation. Failed
 scans retain and mark the last snapshot stale; activity animations stop.
 
 **Agent session alerts** in Settings → General → Notifications are off by default.
-With macOS notification permission, Fleet alerts on a newly observed completed
-reply after work, or when a session newly requests approval, asks a question,
-or reports a blocker. Each session starts from a silent baseline, including
+With macOS notification permission, Fleet alerts when a session newly requests
+approval, asks a question, or reports a blocker. With reply alerts enabled,
+Fleet also alerts on newly observed replies after work. When the start time
+is known, turns shorter than 15 seconds skip the reply alert. Requests for
+help have no minimum turn duration. Each session starts from a silent baseline, including
 after enabling alerts, app restart or a gap of over 15 seconds in that pane's
 samples. Cached samples and
 repeated waiting states stay quiet. CLI exit and long-running work generate no
@@ -149,12 +152,14 @@ ready and Needs you use the installed agent sound set's Felt Fifth and Chirp Pai
 when present, with Glass and Funk as fallbacks. Quota warnings use the system
 default unless changed. The picker includes previews, Silent, the installed
 agent set, and sounds from the user's and system sound directories. Fleet hands
-the chosen sound to macOS with its notification. Qwen, Grok and GLM lack
-Fleet session alerts. Separately installed client audio hooks retain their own
-lifecycle signals until sound ownership is coordinated with those hooks.
+the chosen sound to macOS with its notification. Silent keeps the banner and
+omits the sound. While macOS checks permission, a newer alert for the same
+session supersedes the pending one. Withdrawing the alert or disabling alerts
+cancels pending delivery. Fleet does not start a client hook or play a fallback
+when it is closed, unavailable or disabled. Independently installed hooks are
+outside Fleet's control. Grok and GLM lack Fleet session alerts.
 macOS Focus can silence a banner after Notification Center has accepted it.
-The separate audio hook can still sound. The active Focus can allow notices
-from AI Fleet under System Settings → Focus.
+The active Focus can allow notices from AI Fleet under System Settings → Focus.
 
 For Codex the reader also takes the status Codex writes into its terminal title,
 read with the screen: a spinner means the turn is still running, `Action
@@ -202,8 +207,7 @@ by default and it identifies nothing. The subtitle is the session name on its
 own bold line: terminal session name, then tab title, without a Codex status
 prefix such as `[ ! ] Action Required |` or a trailing project folder. It is
 omitted when it says no more than the project. Each session keeps one banner: a
-newer alert replaces the older one, and banners stack by project. Alerts that
-need the user and Done use different system sounds (Funk and Glass).
+newer alert replaces the older one, and banners stack by project. Needs you and Reply ready use the separate sound selections described above.
 
 The body is sized to what macOS shows, measured on macOS 26: title and subtitle
 take one line of about 40 characters each, the body three lines (about 115

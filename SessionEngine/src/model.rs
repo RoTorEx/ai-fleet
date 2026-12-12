@@ -401,6 +401,30 @@ mod tests {
         assert!(inventory.warning.is_none());
     }
     #[test]
+    fn original_session_still_identifies_its_pane_after_a_directory_rename() {
+        let mut process = agent(8);
+        let pane = pane();
+        let snapshot = |p: &Process| {
+            assemble(
+                &[root(), p.clone()],
+                std::slice::from_ref(p),
+                std::slice::from_ref(&pane),
+                None,
+                &HashMap::new(),
+            )
+            .remove(0)
+        };
+        process.cwd = Some("/work/original".into());
+        let original = snapshot(&process);
+        process.cwd = Some("/work/renamed".into());
+        let renamed = snapshot(&process);
+        assert_eq!(original.id, renamed.id);
+        assert_eq!(renamed.project, "/work/renamed");
+        assert_eq!(renamed.location, original.location);
+        assert!(valid_identity(&original, &pane, &[root(), process]));
+    }
+
+    #[test]
     fn fast_jump_rejects_pid_reuse_and_changed_root() {
         let p = agent(8);
         let pane = pane();

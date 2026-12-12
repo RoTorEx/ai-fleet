@@ -73,6 +73,7 @@ struct AgentNotificationTracker {
     private var previousWaiting: [String: String] = [:]
     private var lastSamples: [String: Date] = [:]
     private var workingObservedAt: [String: Date] = [:]
+    private var hold = AgentAlertHold()
     private let startedAt: Date
     private let minimumReplyTurnDuration: TimeInterval
 
@@ -88,7 +89,9 @@ struct AgentNotificationTracker {
         previousWaiting = previousWaiting.filter { linkedIDs.contains($0.key) }
         lastSamples = lastSamples.filter { linkedIDs.contains($0.key) }
         workingObservedAt = workingObservedAt.filter { linkedIDs.contains($0.key) }
-        return linked.compactMap { session in
+        // The text hold must use the same pane clock as the transition detector.
+        var fresh = Set<String>()
+        let changes: [(AgentSession, AgentNotificationReason)] = linked.compactMap { session in
             guard let state = session.activityState, let seconds = session.activityObservedAt,
                   seconds.isFinite else { return nil }
             let sample = Date(timeIntervalSince1970: seconds)
@@ -96,10 +99,12 @@ struct AgentNotificationTracker {
             guard sample >= startedAt, sample <= now, now.timeIntervalSince(sample) <= 15,
                   last.map({ sample > $0 }) ?? true else { return nil }
             if let last, sample.timeIntervalSince(last) > 15 {
+                hold.discard(session.id)
                 previousStates.removeValue(forKey: session.id)
                 previousWaiting.removeValue(forKey: session.id)
                 workingObservedAt.removeValue(forKey: session.id)
             }
+            fresh.insert(session.id)
             lastSamples[session.id] = sample
             if state == "Unknown" {
                 // Keep a known waiting state across unreadable samples, but break work continuity.
@@ -142,6 +147,7 @@ struct AgentNotificationTracker {
             }
             return (session, reason)
         }
+        return hold.release(changes, in: linked, fresh: fresh, now: now)
     }
 }
 
@@ -157,13 +163,13 @@ struct AgentAlertHold {
     private var held: [String: (reason: AgentNotificationReason, since: Date)] = [:]
 
     mutating func release(_ fired: [(AgentSession, AgentNotificationReason)], in sessions: [AgentSession],
-                          now: Date) -> [(AgentSession, AgentNotificationReason)] {
+                          fresh: Set<String>, now: Date) -> [(AgentSession, AgentNotificationReason)] {
         var ready: [(AgentSession, AgentNotificationReason)] = []
         let firing = Set(fired.map(\.0.id))
         for (id, hold) in held where !firing.contains(id) {
             guard let live = sessions.first(where: { $0.id == id }) else { held.removeValue(forKey: id); continue }
             // A snapshot without a pane sample repeats old state and cannot release or drop anything.
-            guard let state = live.activityState else { continue }
+            guard fresh.contains(id), let state = live.activityState else { continue }
             if state == hold.reason.rawValue {
                 if Self.hasText(live, hold.reason) || now.timeIntervalSince(hold.since) >= Self.limit {
                     held.removeValue(forKey: id)
@@ -184,7 +190,7 @@ struct AgentAlertHold {
         return ready
     }
 
-    mutating func reset() { held.removeAll() }
+    mutating func discard(_ id: String) { held.removeValue(forKey: id) }
 
     /// The request's own text: a previous reply shown as the row's answer does not count.
     private static func hasText(_ session: AgentSession, _ reason: AgentNotificationReason) -> Bool {
@@ -346,7 +352,6 @@ final class AgentSessionsService: ObservableObject {
     private let executableURL: URL?
     private var notificationHandler: ((AgentAlert) -> Void)?
     private var notificationTracker: AgentNotificationTracker?
-    private var alertHold = AgentAlertHold()
     private var notificationJump: (sessionID: String, completion: (_ error: String?, _ windowID: UInt32?) -> Void)?
     private var isObserving: Bool { isVisible || notificationHandler != nil || notificationJump != nil }
 
@@ -386,7 +391,6 @@ final class AgentSessionsService: ObservableObject {
             startedAt: Date(),
             minimumReplyTurnDuration: minimumReplyTurnDuration
         )
-        alertHold.reset()
         prunedOrphansForConnection = false
     }
 
@@ -589,9 +593,8 @@ final class AgentSessionsService: ObservableObject {
                     let activeAlertSessionIDs = Set(alerts.map(\.session.id))
                     onOrphanPrune?(activeAlertSessionIDs)
                 }
-                let observed = late ? [] : (notificationTracker?.observe(sessions, now: now) ?? [])
+                let fired = late ? [] : (notificationTracker?.observe(sessions, now: now) ?? [])
                     .filter { notifyOnReplyReady || $0.1 != .replyReady }
-                let fired = alertHold.release(observed, in: sessions, now: now)
                 // Alerts fired by this snapshot are judged from the next one, so a reply that lands in
                 // the pane being watched still sounds before it leaves.
                 let firing = Set(fired.map(\.0.id))

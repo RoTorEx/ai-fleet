@@ -39,6 +39,72 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertTrue(sessions.filter(AgentFilter.working.matches).isEmpty)
     }
 
+    private func sample(_ state: String, at time: Double, text: String? = nil,
+                        project: String = "/work/demo", linked: Bool = true) throws -> AgentSession {
+        var row: [String: Any] = [
+            "id": "7-10", "provider": "codex", "project": project, "title": "Review",
+            "state": state, "explanation": "", "activityState": state, "activityObservedAt": time
+        ]
+        if linked { row["location"] = ["id": "pane", "window": "Work", "tab_index": 0, "pane_index": 0] }
+        row["waitingText"] = text
+        return try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
+    func testHeldHelpRequiresFreshEvidenceFromTheSamePane() throws {
+        for interruption in ["gap", "unlink", "answered", "still waiting"] {
+            var tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 100))
+            func observe(_ session: AgentSession, now: Double) -> [AgentNotificationReason] {
+                tracker.observe([session], now: Date(timeIntervalSince1970: now)).map(\.1)
+            }
+            XCTAssertEqual(observe(try sample("Working", at: 101), now: 101), [])
+            XCTAssertEqual(observe(try sample("Question", at: 102), now: 102), [])
+            XCTAssertEqual(observe(try sample("Question", at: 102, text: "Cached"), now: 112), [])
+            XCTAssertEqual(observe(try sample("Question", at: 103, text: "Late"), now: 119), [])
+            switch interruption {
+            case "gap":
+                XCTAssertEqual(observe(try sample("Question", at: 120, text: "Old"), now: 120), [])
+            case "unlink":
+                XCTAssertEqual(observe(try sample("Question", at: 115, linked: false), now: 119), [])
+                XCTAssertEqual(observe(try sample("Question", at: 116, text: "Old"), now: 120), [])
+            case "answered":
+                XCTAssertEqual(observe(try sample("Working", at: 115), now: 119), [])
+            default:
+                XCTAssertEqual(observe(try sample("Question", at: 115, text: "Choose"), now: 119), [.question])
+                XCTAssertEqual(observe(try sample("Question", at: 116, text: "Choose"), now: 120), [])
+            }
+        }
+    }
+
+    @MainActor
+    func testNativeAlertsKeepSessionIdentityAcrossRenameAndStayQuietAfterRestart() throws {
+        var tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 100))
+        var banners: [(String, String, NotificationSoundEvent)] = []
+        func deliver(_ state: String, _ time: Double, project: String = "/work/renamed") throws {
+            let row = try sample(state, at: time, text: "Choose", project: project)
+            let now = Date(timeIntervalSince1970: time)
+            for (session, reason) in tracker.observe([row], now: now) {
+                let alert = AgentAlert(id: "fixture", session: session, reason: reason, date: now)
+                banners.append((NotificationService.agentIdentifier(session.id), alert.text(showText: false).title,
+                                NotificationSoundEvent(reason: reason)))
+            }
+        }
+        try deliver("Working", 101, project: "/work/original")
+        try deliver("Working", 111)
+        try deliver("New reply", 121)
+        try deliver("New reply", 121)
+        try deliver("New reply", 122)
+        try deliver("Question", 123)
+        try deliver("Question", 124)
+        tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 125))
+        try deliver("Question", 124)
+        try deliver("Question", 126)
+        try deliver("Working", 127)
+        try deliver("Approval", 128)
+        try deliver("Blocked", 129)
+        XCTAssertEqual(banners.map(\.2), [.done, .needsYou, .needsYou, .needsYou])
+        XCTAssertTrue(banners.allSatisfy { $0.0 == "aifleet-agent-7-10" && $0.1.contains("renamed") })
+    }
+
     func testSessionAlertsUseFreshActivityAndRearmAfterKnownChanges() throws {
         let start = Date(timeIntervalSince1970: 100)
         var tracker = AgentNotificationTracker(startedAt: start)
@@ -49,6 +115,7 @@ final class AgentSessionsTests: XCTestCase {
                 "location": ["id": "pane", "window": "Client", "tab_index": 0, "pane_index": 0]
             ]
             row["activityState"] = activity
+            row["waitingText"] = "Example request"
             let data = try JSONSerialization.data(withJSONObject: row)
             let session = try JSONDecoder().decode(AgentSession.self, from: data)
             return tracker.observe([session], now: Date(timeIntervalSince1970: seconds + 1)).map { $0.1 }
@@ -174,47 +241,47 @@ final class AgentSessionsTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1000)
         var hold = AgentAlertHold()
         let blank = try session("Approval")
-        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty, "No text yet: wait")
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], fresh: ["7-10"], now: start).isEmpty, "No text yet: wait")
         let filled = try session("Approval", answer: "Bash: git push")
-        let ready = hold.release([], in: [filled], now: start.addingTimeInterval(5))
+        let ready = hold.release([], in: [filled], fresh: ["7-10"], now: start.addingTimeInterval(5))
         XCTAssertEqual(ready.map(\.0.answer), ["Bash: git push"], "Fires with the text as soon as it arrives")
-        XCTAssertTrue(hold.release([], in: [filled], now: start.addingTimeInterval(6)).isEmpty, "Only once")
+        XCTAssertTrue(hold.release([], in: [filled], fresh: ["7-10"], now: start.addingTimeInterval(6)).isEmpty, "Only once")
 
-        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
-        XCTAssertEqual(hold.release([], in: [blank], now: start.addingTimeInterval(AgentAlertHold.limit)).count, 1,
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], fresh: ["7-10"], now: start).isEmpty)
+        XCTAssertEqual(hold.release([], in: [blank], fresh: ["7-10"], now: start.addingTimeInterval(AgentAlertHold.limit)).count, 1,
                        "Still blank after the limit: fire anyway rather than miss the request")
 
-        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], fresh: ["7-10"], now: start).isEmpty)
         let moved = try session("Working")
-        XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(10)).isEmpty, "Answered meanwhile: no banner")
-        XCTAssertTrue(hold.release([], in: [blank], now: start.addingTimeInterval(11)).isEmpty, "And it stays dropped")
+        XCTAssertTrue(hold.release([], in: [moved], fresh: ["7-10"], now: start.addingTimeInterval(10)).isEmpty, "Answered meanwhile: no banner")
+        XCTAssertTrue(hold.release([], in: [blank], fresh: ["7-10"], now: start.addingTimeInterval(11)).isEmpty, "And it stays dropped")
 
         // Unreadable samples prove nothing; the request then returns with its text.
-        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
-        XCTAssertTrue(hold.release([], in: [try session("Unknown")], now: start.addingTimeInterval(4)).isEmpty)
-        XCTAssertEqual(hold.release([], in: [filled], now: start.addingTimeInterval(8)).count, 1, "Unknown kept the hold")
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], fresh: ["7-10"], now: start).isEmpty)
+        XCTAssertTrue(hold.release([], in: [try session("Unknown")], fresh: ["7-10"], now: start.addingTimeInterval(4)).isEmpty)
+        XCTAssertEqual(hold.release([], in: [filled], fresh: ["7-10"], now: start.addingTimeInterval(8)).count, 1, "Unknown kept the hold")
 
         // A cached snapshot past the limit waits for a fresh sample before firing.
-        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], now: start).isEmpty)
+        XCTAssertTrue(hold.release([(blank, .approval)], in: [blank], fresh: ["7-10"], now: start).isEmpty)
         let cached = try session("Approval", sampled: false)
-        XCTAssertTrue(hold.release([], in: [cached], now: start.addingTimeInterval(20)).isEmpty)
-        XCTAssertTrue(hold.release([], in: [moved], now: start.addingTimeInterval(21)).isEmpty, "The fresh sample shows it was answered")
+        XCTAssertTrue(hold.release([], in: [cached], fresh: [], now: start.addingTimeInterval(20)).isEmpty)
+        XCTAssertTrue(hold.release([], in: [moved], fresh: ["7-10"], now: start.addingTimeInterval(21)).isEmpty, "The fresh sample shows it was answered")
 
         // The row's answer can be the previous reply; only the request's own text releases early.
         let previousReply = try JSONDecoder().decode(AgentSession.self, from: Data(#"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"Approval","activityState":"Approval","explanation":"","location":null,"answer":"Tests pass."}"#.utf8))
-        XCTAssertTrue(hold.release([(previousReply, .approval)], in: [previousReply], now: start).isEmpty)
-        XCTAssertEqual(hold.release([], in: [filled], now: start.addingTimeInterval(5)).map(\.0.answer), ["Bash: git push"])
+        XCTAssertTrue(hold.release([(previousReply, .approval)], in: [previousReply], fresh: ["7-10"], now: start).isEmpty)
+        XCTAssertEqual(hold.release([], in: [filled], fresh: ["7-10"], now: start.addingTimeInterval(5)).map(\.0.answer), ["Bash: git push"])
 
         let done = try session("New reply")
-        XCTAssertEqual(hold.release([(done, .replyReady)], in: [done], now: start).count, 1, "A finished reply never waits")
+        XCTAssertEqual(hold.release([(done, .replyReady)], in: [done], fresh: ["7-10"], now: start).count, 1, "A finished reply never waits")
         let blocked = try session("Blocked")
-        XCTAssertEqual(hold.release([(blocked, .blocked)], in: [blocked], now: start).count, 1, "Nor does a blocker")
+        XCTAssertEqual(hold.release([(blocked, .blocked)], in: [blocked], fresh: ["7-10"], now: start).count, 1, "Nor does a blocker")
     }
 
     func testASecondApprovalBetweenSamplesReplacesTheFirst() throws {
         func sample(_ state: String, id: String?, at seconds: Double) throws -> [AgentSession] {
             let waiting = id.map { #","waitingID":"\#($0)""# } ?? ""
-            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","activityState":"\#(state)","activityObservedAt":\#(seconds),"explanation":"","location":{"id":"p","window":"w","tab_index":0,"pane_index":0}\#(waiting)}"#
+            let row = #"{"id":"7-10","provider":"claude","project":"/work","title":"Claude","state":"\#(state)","waitingText":"Example request","activityState":"\#(state)","activityObservedAt":\#(seconds),"explanation":"","location":{"id":"p","window":"w","tab_index":0,"pane_index":0}\#(waiting)}"#
             return [try JSONDecoder().decode(AgentSession.self, from: Data(row.utf8))]
         }
         var tracker = AgentNotificationTracker(startedAt: Date(timeIntervalSince1970: 0))
@@ -594,6 +661,7 @@ final class AgentSessionsTests: XCTestCase {
                 "state": activity, "activityState": activity, "explanation": "", "activityObservedAt": seconds,
                 "location": ["id": "pane", "window": "Work", "tab_index": 0, "pane_index": 0]
             ]
+            row["waitingText"] = "Example request"
             if let workStartedAt { row["workStartedAt"] = workStartedAt }
             let session = try JSONDecoder().decode(AgentSession.self, from: JSONSerialization.data(withJSONObject: row))
             return tracker.observe([session], now: Date(timeIntervalSince1970: seconds + 1)).map(\.1)

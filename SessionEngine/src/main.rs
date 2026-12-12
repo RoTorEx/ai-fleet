@@ -616,6 +616,29 @@ fn main() {
 mod bridge_tests {
     use super::*;
     #[test]
+    fn qwen_activity_exposes_reply_and_help_events() {
+        let provider = process::Provider::Qwen;
+        assert!(reads_activity(provider));
+        let mut progress = activity::Progress::default();
+        let working = "⠙ Thinking… (esc to cancel · 8s)";
+        let idle = "● Done.\n│ Type a message       │\n12.5% context used · auto-accept edits";
+        let prompt = "Allow execution of: 'run_shell_command'?\n  git status --short\n❯ 1. Yes, allow once\n  2. Always allow in this project\n  3. Reject";
+        for (screen, message, question, expected) in [
+            (working, None, false, "Working"),
+            (idle, Some("Done."), false, "New reply"),
+            (idle, Some("Done."), true, "Question"),
+            (prompt, None, false, "Approval"),
+        ] {
+            let observation =
+                activity::Observation::parse(screen, provider).with_transcript(message, question);
+            assert_eq!(
+                observe_activity(&mut progress, Some(&observation), false),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn focused_pane_exposes_reply_before_opening_it() {
         let mut progress = activity::Progress::default();
         let mut observation = activity::Observation {

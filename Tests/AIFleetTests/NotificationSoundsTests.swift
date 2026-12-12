@@ -16,4 +16,49 @@ final class NotificationSoundsTests: XCTestCase {
         let silent = NotificationSounds.choice(for: .quota, selectedID: "silent", in: choices)
         XCTAssertNil(NotificationSounds.notificationSound(for: silent))
     }
+
+    func testSlowSettingsCallbacksNeverReplayReplacedOrWithdrawnAlerts() {
+        var pending = PendingAgentNotifications()
+        var delivered: [String] = []
+        func deferDelivery(_ id: String, _ label: String) -> () -> Void {
+            let token = pending.begin(id)
+            return {
+                if pending.consume(token, for: id) { delivered.append(label) }
+            }
+        }
+        let old = deferDelivery("one", "old reply")
+        let other = deferDelivery("two", "other pane")
+        let help = deferDelivery("one", "help")
+        old()
+        help()
+        help()
+        other()
+        let retired = deferDelivery("one", "retired")
+        pending.cancel(["one"])
+        retired()
+        let disabled = deferDelivery("two", "disabled")
+        pending = PendingAgentNotifications()
+        let next = deferDelivery("two", "new reply")
+        next()
+        disabled()
+        XCTAssertEqual(delivered, ["help", "other pane", "new reply"])
+    }
+
+    @MainActor
+    func testCleanFleetProfileAndSilentAgentEvents() {
+        let suite = TestDefaults.suite("silent-agent-events")
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { TestDefaults.remove(suite, from: defaults) }
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertFalse(settings.agentNotificationsEnabled)
+        let events: [NotificationSoundEvent] = [.done, .needsYou]
+        for event in events { settings.setNotificationSound("silent", for: event) }
+        let reopened = AppSettings(defaults: defaults)
+        for event in events {
+            let choice = NotificationSounds.choice(for: event, selectedID: reopened.notificationSoundIDs[event.rawValue],
+                                                   in: [.silent, .systemDefault])
+            XCTAssertEqual(choice.id, NotificationSoundChoice.silent.id)
+            XCTAssertNil(NotificationSounds.notificationSound(for: choice))
+        }
+    }
 }

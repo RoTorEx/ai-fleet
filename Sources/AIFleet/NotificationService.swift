@@ -8,6 +8,28 @@ enum FleetNotificationAction: Equatable {
     case menu
 }
 
+/// macOS can return notification settings after the session has moved on.
+/// Keep only a token per pending banner. Never retain the prompt or reply here.
+struct PendingAgentNotifications {
+    private var latest: [String: UUID] = [:]
+
+    mutating func begin(_ identifier: String) -> UUID {
+        let token = UUID()
+        latest[identifier] = token
+        return token
+    }
+
+    mutating func consume(_ token: UUID, for identifier: String) -> Bool {
+        guard latest[identifier] == token else { return false }
+        latest.removeValue(forKey: identifier)
+        return true
+    }
+
+    mutating func cancel(_ identifiers: [String]) {
+        for id in identifiers { latest.removeValue(forKey: id) }
+    }
+}
+
 @MainActor
 final class NotificationService: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationService(defaults: .standard, home: FileManager.default.homeDirectoryForCurrentUser)
@@ -23,6 +45,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
 
     private let accountSignOutAlerts: AccountSignOutAlerts?
     private var expirySweepTimer: Timer?
+    private var pendingAgents = PendingAgentNotifications()
 
     init(defaults: UserDefaults?, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         accountSignOutAlerts = defaults.map { AccountSignOutAlerts(defaults: $0, home: home) }
@@ -205,9 +228,10 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
     }
 
     func removeAgentNotifications(sessionIDs: [String]) {
-        guard notificationsAvailable, !sessionIDs.isEmpty else { return }
-        UNUserNotificationCenter.current()
-            .removeDeliveredNotifications(withIdentifiers: sessionIDs.map(Self.agentIdentifier))
+        let identifiers = sessionIDs.map(Self.agentIdentifier)
+        pendingAgents.cancel(identifiers)
+        guard notificationsAvailable, !identifiers.isEmpty else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
     static func agentIdentifier(_ sessionID: String) -> String { "aifleet-agent-\(sessionID)" }
@@ -232,6 +256,7 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
 
     /// Removes every delivered `aifleet-agent-*` banner (used when the user disables agent alerts).
     func removeAllAgentNotifications() {
+        pendingAgents = PendingAgentNotifications()
         guard notificationsAvailable else { return }
         let prefix = "aifleet-agent-"
         let center = UNUserNotificationCenter.current()
@@ -326,10 +351,15 @@ final class NotificationService: NSObject, ObservableObject, UNUserNotificationC
             return
         }
 
+        let token = isAgentAlert ? pendingAgents.begin(identifier) : nil
         let notificationCenter = UNUserNotificationCenter.current()
         notificationCenter.getNotificationSettings { [weak self] settings in
             Task { @MainActor in
-                guard let self, !isAgentAlert || AppSettings.shared.agentNotificationsEnabled else { return }
+                guard let self else { return }
+                if let token {
+                    guard self.pendingAgents.consume(token, for: identifier),
+                          AppSettings.shared.agentNotificationsEnabled else { return }
+                }
                 self.applySettings(settings)
                 guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
                     if !isAgentAlert { self.lastError = "Notifications disabled in macOS" }
