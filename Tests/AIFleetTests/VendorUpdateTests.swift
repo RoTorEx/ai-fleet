@@ -44,29 +44,6 @@ final class VendorUpdateTests: XCTestCase {
         XCTAssertEqual(VendorUpdateRunner.environment(for: brew)["HOMEBREW_NO_INSTALL_CLEANUP"], "1")
     }
 
-    func testOnlySessionsThatWouldLoseFilesDelayAnUpdate() {
-        func process(_ pid: Int32, _ executable: String, _ provider: String) -> CodexProcess {
-            CodexProcess(pid: pid, uid: 501, terminal: "tty:1", started: "\(pid)", executable: executable, detectedProvider: provider)
-        }
-        let processes = [
-            process(10, "/opt/homebrew/Caskroom/codex/0.174.0/bin/codex", "codex"),
-            process(11, "/Applications/Codex.app/Contents/Resources/codex", "codex"),
-            process(12, "/opt/homebrew/Caskroom/antigravity-cli/1.5.20,1/antigravity", "antigravity"),
-            process(13, "/opt/homebrew/bin/node", "qwen"),
-            process(14, "/opt/homebrew/bin/node", "kimi"),
-        ]
-        let codex = VendorUpdate(providerID: "codex", package: .cask("codex"), installed: "0.174.0", latest: "0.175.0")
-        let qwen = VendorUpdate(providerID: "qwen", package: .npm("@qwen-code/qwen-code"), installed: "0.29.1", latest: "0.29.7")
-        let kimi = VendorUpdate(providerID: "kimi", package: .formula("kimi-code"), installed: "2.8.1", latest: "2.9.1")
-        XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: codex, processes: processes, brewPrefix: "/opt/homebrew"), 1)
-        XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: qwen, processes: processes, brewPrefix: "/opt/homebrew"), 1)
-        XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: kimi, processes: processes, brewPrefix: "/opt/homebrew"), 0)
-        // Sessions left on a version Homebrew already removed lose nothing more.
-        let antigravity = VendorUpdate(providerID: "antigravity", package: .cask("antigravity-cli"),
-                                       installed: "1.5.27,2", latest: "1.5.30,3")
-        XCTAssertEqual(VendorUpdateCatalog.blockingSessions(for: antigravity, processes: processes, brewPrefix: "/opt/homebrew"), 0)
-    }
-
     /// Set FLEET_TEST_LIVE_UPDATES=1 to ask the installed Homebrew and npm. Nothing is installed.
     func testLiveCheckReadsInstalledPackageManagers() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FLEET_TEST_LIVE_UPDATES"] == "1")

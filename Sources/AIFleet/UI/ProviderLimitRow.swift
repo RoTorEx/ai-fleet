@@ -163,16 +163,14 @@ struct ProviderLimitRow: View {
 
     private var providerUpdates: [VendorUpdate] { vendorUpdates.updates(for: status.providerID) }
 
-    /// A quiet arrow for an available CLI update; a clock while it waits for sessions.
+    /// A quiet arrow for an available CLI update; a clock while it installs or waits its turn.
     @ViewBuilder private func updateMark(_ update: VendorUpdate) -> some View {
-        if let sessions = vendorUpdates.waitingSessions(for: status.providerID) {
+        if vendorUpdates.isPending(providerID: status.providerID) {
             Image(systemName: "clock")
                 .font(.system(size: 9, weight: .regular))
                 .foregroundColor(FleetPalette.faint)
-                .help(sessions > 0
-                      ? "\(update.providerName) \(update.versions) installs after \(sessions) running session\(sessions == 1 ? "" : "s") end."
-                      : "\(update.providerName) \(update.versions) is queued.")
-                .accessibilityLabel("Update waiting for sessions")
+                .help("\(update.providerName) \(update.versions) is installing. Running sessions keep their version.")
+                .accessibilityLabel("Update installing")
         } else {
             Image(systemName: "arrow.up")
                 .font(.system(size: 9, weight: .medium))

@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Install provider CLI updates at once instead of waiting for running sessions to end: new sessions start on the new version, running sessions keep theirs, and a newer release can be installed again right away.
+
 ## [2.1.3] - 2026-12-10
 
 - Rename the macOS app bundle to **AI Fleet.app** and set `CFBundleDisplayName` to `AI Fleet` (matching `AI Board.app`), with seamless migration from legacy `AIFleet.app` during install and in the `ai-fleet` shell function.

@@ -34,9 +34,8 @@ Native self-updating installs outside these managers are not offered.
 ## Presentation
 
 - A small gray arrow follows the provider name on each of its rows. Its help
-  shows the installed and available versions. While a requested update waits
-  for sessions, a faint clock replaces the arrow and its help names the number
-  of sessions. The row's action menu lists
+  shows the installed and available versions. While a requested update
+  installs or waits its turn, a faint clock replaces the arrow. The row's action menu lists
   **Update <Provider> <installed> → <available>** at the bottom, below the account actions.
 - The options button carries a small gray dot. A **CLI Updates (n)** submenu
   leads the options menu with each update and, for more than one, **Update All**.
@@ -48,19 +47,19 @@ Native self-updating installs outside these managers are not offered.
 
 ## Running sessions
 
-An update never stops a running session.
+An update installs as soon as it is requested and never stops or waits for a
+running session. Sessions started afterwards run the new version; running
+sessions keep the version they started with, so the user can update again
+whenever a newer release appears.
 
-- Formulae upgrade immediately with `HOMEBREW_NO_INSTALL_CLEANUP=1`, which
-  keeps the previous keg that running sessions still read.
+- Formulae upgrade with `HOMEBREW_NO_INSTALL_CLEANUP=1`, which keeps the
+  previous keg that running sessions still read.
 - A cask upgrade removes the previous version's directory, and npm replaces
-  the package directory. A session started from those files could lose
-  helpers or modules it loads later (Codex starts `codex-exec-server` from its
-  cask directory). Fleet therefore queues such an update while a matching
-  session runs: a cask session runs from the installed version's
-  `Caskroom/<cask>/<version>/` directory (a session left on an older, already
-  removed version loses nothing more and does not wait), an npm session is
-  that provider's Node or Bun process. The item reads `after N sessions end`
-  and Fleet installs it within 30 seconds of the last one ending.
+  the package directory. A running session keeps its loaded executable, but a
+  helper it starts later from those files can be missing (Codex starts
+  `codex-exec-server` from its cask directory). Such a session may then fail a
+  tool call; resuming it starts the new version. Fleet does not copy or keep
+  versions itself, since the package managers own the installation.
 - Updates run one at a time, and a check never runs during an install, since
   Homebrew holds one lock.
 - A formula upgrade also upgrades the dependencies Homebrew requires and the
@@ -71,7 +70,6 @@ An update never stops a running session.
 ## Checks
 
 VendorUpdateTests covers brew and npm parsing, pinned and unrelated packages,
-malformed output, upgrade commands, the kept formula keg and which sessions
-delay an update. MenuContractTests covers the options submenu. Set
+malformed output, upgrade commands and the kept formula keg. MenuContractTests covers the options submenu. Set
 `FLEET_TEST_LIVE_UPDATES=1` to read the installed Homebrew and npm without
 installing anything.

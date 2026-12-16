@@ -10,11 +10,6 @@ struct VendorPackage: Hashable {
     static func formula(_ name: String) -> Self { Self(manager: .formula, name: name) }
     static func cask(_ name: String) -> Self { Self(manager: .cask, name: name) }
     static func npm(_ name: String) -> Self { Self(manager: .npm, name: name) }
-
-    /// Homebrew keeps a formula's previous keg when cleanup is off, so running sessions keep
-    /// their files. A cask upgrade purges the previous version and npm replaces the package
-    /// directory, so a live session could lose helpers or modules it loads later.
-    var keepsPreviousFiles: Bool { manager == .formula }
 }
 
 struct VendorUpdate: Identifiable, Equatable {
@@ -92,23 +87,6 @@ enum VendorUpdateCatalog {
         case .npm: return ["install", "--global", "\(update.package.name)@\(update.latest)"]
         }
     }
-
-    /// Live sessions that could lose files if this package were replaced now. A cask session
-    /// runs from the installed version's Caskroom directory; sessions left on an older, already
-    /// removed version lose nothing more. An npm CLI runs inside a script runtime.
-    static func blockingSessions(for update: VendorUpdate, processes: [CodexProcess],
-                                 brewPrefix: String = VendorUpdateRunner.brewPrefix) -> Int {
-        guard !update.package.keepsPreviousFiles else { return 0 }
-        return processes.filter { process in
-            guard process.providerID == update.providerID else { return false }
-            switch update.package.manager {
-            case .cask:
-                return process.executable.hasPrefix("\(brewPrefix)/Caskroom/\(update.package.name)/\(update.installed)/")
-            case .npm: return ["node", "bun"].contains(process.name)
-            case .formula: return false
-            }
-        }.count
-    }
 }
 
 /// Runs the package managers with the app's environment plus a predictable PATH.
@@ -171,15 +149,16 @@ enum VendorUpdateRunner {
     }
 }
 
-/// Finds new provider CLI versions and installs them without stopping live sessions.
+/// Finds new provider CLI versions and installs them at once. Running sessions keep the
+/// version they started with; sessions started afterwards run the new one.
 @MainActor
 final class VendorUpdateStore: ObservableObject {
     static let shared = VendorUpdateStore()
 
     @Published private(set) var updates: [VendorUpdate] = []
     @Published private(set) var installing: String?
-    /// Updates waiting for the sessions that use the current files to end.
-    @Published private(set) var queued: [String: Int] = [:]
+    /// Requested updates in order. Homebrew holds one lock, so they install one at a time.
+    @Published private(set) var queued: [String] = []
     /// The last failure of each update stays visible until it succeeds or disappears.
     @Published private(set) var failures: [String: String] = [:]
     @Published private(set) var message: String?
@@ -187,7 +166,6 @@ final class VendorUpdateStore: ObservableObject {
 
     private var lastCheck: Date?
     private var checkTimer: Timer?
-    private var queueTimer: Timer?
     private let checkInterval: TimeInterval = 3 * 3600
 
     func start() {
@@ -217,15 +195,15 @@ final class VendorUpdateStore: ObservableObject {
             let found = await Task.detached(priority: .utility) { VendorUpdateRunner.available() }.value
             checking = false
             updates = found
-            queued = queued.filter { id, _ in found.contains { $0.id == id } }
+            queued.removeAll { id in !found.contains { $0.id == id } }
             failures = failures.filter { id, _ in found.contains { $0.id == id } }
-            if queued.isEmpty { stopQueueTimer() } else { processQueue() }
+            processQueue()
         }
     }
 
     func install(_ updates: [VendorUpdate]) {
-        for update in updates where installing != update.id {
-            queued[update.id] = queued[update.id] ?? 0
+        for update in updates where !isPending(update) {
+            queued.append(update.id)
             failures[update.id] = nil
         }
         message = nil
@@ -234,22 +212,10 @@ final class VendorUpdateStore: ObservableObject {
 
     private func processQueue() {
         guard installing == nil, !checking, !queued.isEmpty else { return }
+        let id = queued.removeFirst()
+        guard let update = updates.first(where: { $0.id == id }) else { return processQueue() }
+        installing = id
         Task {
-            let processes = await Task.detached(priority: .utility) { (try? CodexProcessControl.allInventory()) ?? [] }.value
-            guard installing == nil, !checking else { return }
-            var next: VendorUpdate?
-            for (id, _) in queued {
-                guard let update = updates.first(where: { $0.id == id }) else { queued[id] = nil; continue }
-                let sessions = VendorUpdateCatalog.blockingSessions(for: update, processes: processes)
-                queued[id] = sessions
-                if sessions == 0 && next == nil { next = update }
-            }
-            guard let update = next else {
-                if queued.isEmpty { stopQueueTimer() } else { startQueueTimer() }
-                return
-            }
-            queued[update.id] = nil
-            installing = update.id
             let result = await Task.detached(priority: .utility) { Result { try VendorUpdateRunner.install(update) } }.value
             installing = nil
             switch result {
@@ -260,47 +226,23 @@ final class VendorUpdateStore: ObservableObject {
             case .failure(let error):
                 failures[update.id] = error.localizedDescription
             }
-            if queued.isEmpty {
-                stopQueueTimer()
-                check()
-            } else {
-                processQueue()
-            }
+            // Look again once the queue empties, so a newer release is offered right away.
+            if queued.isEmpty { check() } else { processQueue() }
         }
     }
 
-    private func startQueueTimer() {
-        guard queueTimer == nil else { return }
-        queueTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
-            Task { @MainActor in VendorUpdateStore.shared.processQueue() }
-        }
-        queueTimer?.tolerance = 5
-    }
-
-    private func stopQueueTimer() {
-        queueTimer?.invalidate()
-        queueTimer = nil
-    }
-
-    /// Menu title for one update, including why it is waiting.
+    /// Menu title for one update.
     func title(for update: VendorUpdate) -> String {
         if installing == update.id { return "Updating \(update.providerName)…" }
+        if queued.contains(update.id) { return "\(update.providerName) \(update.versions) · queued" }
         if failures[update.id] != nil { return "Retry \(update.providerName) \(update.versions) · failed" }
-        if let sessions = queued[update.id] {
-            return sessions > 0
-                ? "\(update.providerName) \(update.versions) · after \(sessions) session\(sessions == 1 ? "" : "s") end"
-                : "\(update.providerName) \(update.versions) · queued"
-        }
         return "Update \(update.providerName) \(update.versions)"
     }
 
-    func isPending(_ update: VendorUpdate) -> Bool { installing == update.id || queued[update.id] != nil }
+    func isPending(_ update: VendorUpdate) -> Bool { installing == update.id || queued.contains(update.id) }
 
-    /// Sessions that still hold this provider's queued updates; nil when nothing waits.
-    func waitingSessions(for providerID: String) -> Int? {
-        let waiting = updates.filter { $0.providerID == providerID && queued[$0.id] != nil }
-        return waiting.isEmpty ? nil : waiting.compactMap { queued[$0.id] }.max() ?? 0
-    }
+    /// Whether any of this provider's updates is installing or queued.
+    func isPending(providerID: String) -> Bool { updates(for: providerID).contains(where: isPending) }
 
     /// Header line: progress, then failures, then the last success.
     var statusLine: (text: String, error: Bool)? {
