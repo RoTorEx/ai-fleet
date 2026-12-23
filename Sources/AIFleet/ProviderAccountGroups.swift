@@ -76,6 +76,62 @@ func menuAccountSummary(_ rows: [MenuAccountConnection], lowestID: String?) -> [
     }
 }
 
+extension MenuAccountSummaryItem {
+    /// The mark never parts from its name.
+    var label: String { mark.isEmpty ? name : mark + "\u{00A0}" + name }
+}
+
+/// One way to write a folded account's summary on a single line.
+struct MenuFoldedSummary: Equatable {
+    static let separator = "   "
+
+    /// In the order of the unfolded account.
+    let shown: [MenuAccountSummaryItem]
+    let hidden: [MenuAccountSummaryItem]
+
+    /// The line says how many providers it leaves out; unfolding shows them all.
+    var more: String { hidden.isEmpty ? "" : shown.isEmpty ? "\(hidden.count) providers" : "+\(hidden.count)" }
+
+    /// A quota warning that found no room still colours the count.
+    var moreTone: MenuAccountSummaryItem.Tone {
+        hidden.contains { $0.tone == .critical } ? .critical : hidden.contains { $0.tone == .low } ? .low : .spare
+    }
+
+    /// The pieces of the line, in order; `separator` goes between them.
+    var labels: [String] { shown.map(\.label) + (more.isEmpty ? [] : [more]) }
+}
+
+/// Every way to write a folded account's summary on one line, from all providers down to their
+/// count alone; the row takes the first that fits. A line keeps whole names only. Room goes first
+/// to the providers in use, then to quota warnings (critical before low), then to the rest in
+/// their order; a name too long for the room left is counted, and a shorter one after it may stay.
+func menuFoldedSummaries(_ items: [MenuAccountSummaryItem], measure: (String) -> CGFloat) -> [MenuFoldedSummary] {
+    func rank(_ item: MenuAccountSummaryItem) -> Int {
+        if item.mark == "→" || item.mark == "↓" { return 0 }
+        switch item.tone {
+        case .critical: return 1
+        case .low: return 2
+        case .current, .spare, .unavailable: return 3
+        }
+    }
+    func line(_ kept: Set<String>) -> MenuFoldedSummary {
+        MenuFoldedSummary(shown: items.filter { kept.contains($0.id) }, hidden: items.filter { !kept.contains($0.id) })
+    }
+    func width(_ line: MenuFoldedSummary) -> CGFloat {
+        line.labels.map(measure).reduce(0, +) + CGFloat(max(0, line.labels.count - 1)) * measure(MenuFoldedSummary.separator)
+    }
+    let byPriority = items.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    var lines = [line(Set(items.map(\.id)))]
+    while let last = lines.last, !last.shown.isEmpty {
+        // The fullest line that is narrower than the one before.
+        let room = width(last) - 0.5
+        var kept: Set<String> = []
+        for item in byPriority where width(line(kept.union([item.id]))) <= room { kept.insert(item.id) }
+        lines.append(line(kept))
+    }
+    return lines
+}
+
 /// Which accounts are unfolded in the Providers tab. One instance lives for one menu opening.
 final class AccountFoldState: ObservableObject {
     static let key = "menu.accountFolds"

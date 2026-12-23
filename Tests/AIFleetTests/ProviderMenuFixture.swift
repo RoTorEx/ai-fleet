@@ -104,6 +104,29 @@ enum ProviderMenuFixture {
         ("Harbor", [live("claude", claude), dead("codex", .signInRequired)]),
     ]
 
+    /// Accounts with one to nine providers, every mark and long provider names, for folded rows.
+    /// Providers the catalog does not know are shown under the given name.
+    static let oneToNine: [(name: String, links: [Link])] = {
+        let pool: [Link] = [
+            live("claude", claude, current: true), live("codex", codex), dead("kimi", .signInRequired),
+            live("Northwind Assistant", [("5h", 71, 2)]), dead("qwen", .credentialsExpired),
+            live("antigravity", antigravity), live("glm", [("5h", 8, 1)], current: true),
+            live("Long Provider Name Studio", [("5h", 55, 3)]), live("grok", [("5h", 40, 2)]),
+        ]
+        let names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Northwind Research Collective"]
+        return names.enumerated().map { index, name in (name: name, links: Array(pool.prefix(index + 1))) }
+    }()
+
+    /// The warnings sit at the end of a long account, where a line cut by position would lose them.
+    static let warningsLast: [(name: String, links: [Link])] = [
+        ("Personal", [
+            live("antigravity", antigravity), live("claude", claude), dead("kimi", .signInRequired),
+            dead("qwen", .credentialsExpired), live("Northwind Assistant", [("5h", 71, 2)]),
+            live("codex", [("5h", 6, 1)]), live("glm", [("5h", 19, 1)]), live("grok", [("5h", 40, 2)], current: true),
+        ]),
+        ("Work", [live("claude", claude, current: true)]),
+    ]
+
     /// An account that holds every provider, and long names both open and folded.
     static let stress: [(name: String, links: [Link])] = [
         ("Personal", [live("claude", claude, credits: 1), live("codex", codex, current: true)]),

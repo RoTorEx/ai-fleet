@@ -4,6 +4,7 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Keep every folded account on one line, whatever it holds. When its providers do not all fit, the line keeps whole names, the providers in use and quota warnings first, and counts the rest as `+N`; unfolding shows them all.
 - Fix saving a renewed Claude login to the Keychain: a save that succeeded could be reported as failed when its command was slow to be noticed, and each such case left a thread behind for the life of the app. The save now ends as soon as its command ends, a command that hangs is stopped, and the item read back decides whether the renewal was saved.
 - Bound the same wait when Antigravity's login is written to the Keychain and when its sign-in helper is stopped.
 - When the installer cannot quit the running app, it now shows why the quit request failed.

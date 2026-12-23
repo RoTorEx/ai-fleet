@@ -64,6 +64,42 @@ final class ProviderAccountGroupsTests: XCTestCase {
         }
     }
 
+    func testAFoldedLineKeepsProvidersInUseAndQuotaWarningsFirstAndCountsTheRest() {
+        typealias Fixture = ProviderMenuFixture
+        let rows = Fixture.rows(Fixture.warningsLast, setup: [])
+        let group = menuProviderList(rows).accounts[0]
+        let summary = menuAccountSummary(group.rows, lowestID: lowestCurrentQuotaConnectionID(in: rows))
+        let order = summary.map(\.name)
+        XCTAssertEqual(order.count, 8)
+        // One unit for each character.
+        let lines = menuFoldedSummaries(summary) { CGFloat($0.count) }
+        func width(_ line: MenuFoldedSummary) -> Int { line.labels.joined(separator: MenuFoldedSummary.separator).count }
+
+        XCTAssertEqual(lines.first?.shown.map(\.name), order, "With room for all, nothing is left out")
+        XCTAssertEqual(lines.first?.more, "")
+        XCTAssertEqual(lines.last, MenuFoldedSummary(shown: [], hidden: summary), "The narrowest line is the count alone")
+        XCTAssertEqual(lines.last?.more, "8 providers")
+        XCTAssertEqual(lines.last?.moreTone, .critical, "A hidden quota warning colours the count")
+        let named = lines.dropLast()
+        for (wider, narrower) in zip(named, named.dropFirst()) {
+            XCTAssertLessThan(width(narrower), width(wider), "Each line is narrower than the one before")
+        }
+        for line in lines {
+            XCTAssertEqual(line.shown.map(\.name), order.filter(line.shown.map(\.name).contains), "Shown providers keep their order")
+            XCTAssertEqual(line.shown.count + line.hidden.count, 8, "Every provider is shown or counted")
+            XCTAssertEqual(line.more, line.hidden.isEmpty ? "" : line.shown.isEmpty ? "8 providers" : "+\(line.hidden.count)")
+        }
+        // The line a given room gets: the first that fits, as the row chooses it.
+        func names(room: Int) -> [String] { lines.first { width($0) <= room }?.shown.map(\.name) ?? [] }
+        XCTAssertEqual(names(room: 11), ["Grok"], "The provider in use is the last to go")
+        XCTAssertEqual(names(room: 19), ["Codex", "Grok"], "Then the critical quota")
+        XCTAssertEqual(names(room: 25), ["Codex", "GLM", "Grok"], "Then the low quota")
+        XCTAssertEqual(names(room: 34), ["Claude", "Codex", "GLM", "Grok"],
+                       "Antigravity comes first but is too long for the room left; the shorter Claude after it stays")
+        XCTAssertEqual(names(room: 39), ["Antigravity", "Codex", "GLM", "Grok"], "With room, the rest come from the start")
+        XCTAssertEqual(menuFoldedSummaries([]) { CGFloat($0.count) }, [MenuFoldedSummary(shown: [], hidden: [])])
+    }
+
     func testQuotaLevelsKeepTheMenuThresholds() {
         XCTAssertEqual([100, 25.1, 25, 10.1, 10, 0].map { QuotaLevel(remainingPercent: $0) },
                        [.normal, .normal, .low, .low, .critical, .critical])

@@ -15,8 +15,11 @@ Account rows fold and unfold independently, in one step, without moving the
 rows above them or the scroll position. A folded account lists its providers on
 its own line with the marks of their rows: a launch default in the primary
 color, low quota in amber or vermilion, and `×` or `?` for a provider that
-needs sign-in or has no limits. That line wraps between providers, and a long
-account name gives way to it. An account starts unfolded while one of its
+needs sign-in or has no limits. A folded account always takes one line. When its
+providers do not all fit, the line keeps whole names, first the launch defaults,
+then quota warnings, then the rest in their order, and counts the others as
+`+N`, in a warning's color when one of them has low quota. A long
+account name gives way to that line. An account starts unfolded while one of its
 providers is the launch default, signed in or not. A fold or unfold made by
 hand is saved by account ID under `menu.accountFolds`, survives restarts and
 always wins over the start rule. Within one menu opening the rule only

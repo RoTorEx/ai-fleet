@@ -67,6 +67,40 @@ final class ProviderAccountsLayoutTests: XCTestCase {
                        "No provider row wraps at the nested width")
     }
 
+    /// The list with every account folded by hand.
+    @MainActor
+    private func foldedList(_ accounts: [(name: String, links: [ProviderMenuFixture.Link])], defaults: UserDefaults)
+        -> (ProviderAccountsList, [MenuAccountConnection]) {
+        let connections = ProviderMenuFixture.rows(accounts, setup: [])
+        defaults.set(Dictionary(uniqueKeysWithValues: accounts.indices.map { ("account-\($0)", false) }),
+                     forKey: AccountFoldState.key)
+        return (ProviderAccountsList(connections: connections, hideSignedOut: false,
+                                     folds: AccountFoldState(defaults: defaults), openSettings: {}), connections)
+    }
+
+    @MainActor
+    func testEveryFoldedAccountTakesOneLineWhateverItHolds() throws {
+        let (defaults, cleanup) = try foldDefaults()
+        defer { cleanup() }
+        func height(_ accounts: [(name: String, links: [ProviderMenuFixture.Link])], width: CGFloat) throws -> CGFloat {
+            let list = foldedList(accounts, defaults: defaults).0
+            return try XCTUnwrap(ImageRenderer(content: list.frame(width: width)).nsImage).size.height
+        }
+        typealias Fixture = ProviderMenuFixture
+        let one: [(name: String, links: [Fixture.Link])] = [("One", [Fixture.live("claude", [("5h", 64, 1)])])]
+        let line = try height(one, width: contentWidth)
+        XCTAssertLessThan(line, 24, "A folded account is one line of text")
+        // One to nine providers with every mark and long names, at the menu's width and at a narrower one.
+        for width in [contentWidth, contentWidth - 80] {
+            for (index, account) in Fixture.oneToNine.enumerated() {
+                XCTAssertEqual(try height([account], width: width), line, accuracy: 0.5,
+                               "\(index + 1) providers at width \(width) take the height of one")
+            }
+            let all = try height(Fixture.oneToNine, width: width)
+            XCTAssertEqual(all, 9 * line + 8 * AccountRowMetrics.accountSpacing, accuracy: 0.5)
+        }
+    }
+
     @MainActor
     func testFoldingAndUnfoldingKeepTheScrollPosition() throws {
         let (defaults, cleanup) = try foldDefaults()
@@ -181,6 +215,15 @@ final class ProviderAccountsLayoutTests: XCTestCase {
                             to: "\(directory)/accounts-\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
         }
+        // Folded accounts with one to nine providers, and warnings at the end of a long account.
+        for (name, accounts) in [("folded-1-to-9", ProviderMenuFixture.oneToNine), ("folded-warnings-last", ProviderMenuFixture.warningsLast)] {
+            for scheme in [ColorScheme.light, .dark] {
+                let (list, rows) = foldedList(accounts, defaults: defaults)
+                try captureProvidersPage(list, summary: MonitoringSummary(rows: rows, monitoring: true), scheme: scheme,
+                            to: "\(directory)/accounts-\(name)-\(scheme == .dark ? "dark" : "light").png")
+            }
+        }
+        defaults.removeObject(forKey: AccountFoldState.key)
         // The account that holds every provider, unfolded by hand.
         let connections = ProviderMenuFixture.rows(ProviderMenuFixture.stress, setup: [])
         let folds = AccountFoldState(defaults: defaults)
