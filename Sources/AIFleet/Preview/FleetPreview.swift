@@ -27,6 +27,27 @@ enum FleetPreviewMain {
         // The preview's own MCP server: it reads what this preview saved in its own folder and can
         // only ask this preview, whose bundle ID names the signal. It never reaches the installed app.
         if CommandLine.arguments.dropFirst().first == FleetMCP.option { FleetMCP.run() }
+        // The command as a program runs it, with the invented accounts this preview saved:
+        // `--cli-trial <provider> <badge>`. It can only ask this preview, like the real command asks the app.
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--cli-trial"), arguments.count > index + 2 {
+            let snapshot = FleetSnapshot.read(home: home)
+            let provider = arguments[index + 1]
+            let rows = (snapshot?.rows ?? []).filter { $0.connection.providerID == provider && !$0.isSetup }
+            guard let account = FleetCLI.resolveAccount(arguments[index + 2], in: rows.map(\.account), allowEmail: false) else {
+                FileHandle.standardError.write(Data("No clear match in the preview.\n".utf8))
+                exit(1)
+            }
+            let origin = SwitchOrigin.ofThisProcess()
+            print("origin: \(origin)")
+            guard case .program(let program) = origin else { print("typed in the person's own shell: would switch at once"); exit(0) }
+            let result = FleetCLI.requestSwitch(account, providerID: provider, name: rows.first?.status.name ?? provider,
+                                                program: program, snapshot: snapshot, home: home) {
+                FleetMCP.wait(for: $0, home: home)
+            }
+            print(result.text)
+            exit(result.code)
+        }
         let delegate = FleetPreviewDelegate()
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
@@ -124,7 +145,7 @@ final class FleetPreviewState: ObservableObject {
         snapshotTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveSnapshot(home: home) }
         }
-        let center = SwitchRequestCenter(home: home, target: { [weak self] request in
+        let center = SwitchRequestCenter(home: home, asksCommand: { AgentSwitchGate.shared.asks }, target: { [weak self] request in
             guard let self, let row = self.connections.first(where: {
                 $0.account.id == request.accountID && $0.connection.providerID == request.provider && !$0.isSetup
             }) else { return nil }
@@ -137,7 +158,7 @@ final class FleetPreviewState: ObservableObject {
             guard let self else { return "The preview has closed." }
             self.launch[self.scenario.rawValue, default: [:]][request.provider] = target.account.id
             SwitchLog.append(SwitchRecord(at: Date(), provider: request.provider,
-                from: target.current.map(SwitchRecord.Party.init), to: .init(target.account), source: .mcp,
+                from: target.current.map(SwitchRecord.Party.init), to: .init(target.account), source: request.via,
                 outcome: .switched, detail: nil, requester: requester), home: home)
             self.saveSnapshot(home: home)
             self.show("Switched to \(target.providerName) (\(target.account.badge))")
@@ -371,6 +392,28 @@ final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.layoutPanel() }
         }
         let arguments = CommandLine.arguments
+        // Only the preview can be started with the question already turned off, to try that case.
+        if arguments.contains("--trial-do-not-ask") { AgentSwitchGate.shared.asks = false }
+        if let index = arguments.firstIndex(of: "--settings-trial"), arguments.count > index + 1 {
+            // The real Settings view in a window, pictured as the screen shows it, then the preview quits.
+            let directory = URL(fileURLWithPath: arguments[index + 1])
+            let hosting = NSHostingController(rootView: SettingsView().frame(width: 520, height: 640))
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "AI Fleet Preview Settings"
+            window.styleMask = [.titled, .closable]
+            window.center()
+            window.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), directory.appendingPathComponent("settings.png").path]
+                try? capture.run()
+                capture.waitUntilExit()
+                NSApplication.shared.terminate(nil)
+            }
+            return
+        }
         if let index = arguments.firstIndex(of: "--mcp-trial"), arguments.count > index + 2 {
             // A trial of Switch requests: no panel, only the confirmation window when a request comes.
             // "wait" presses nothing, so the request runs out of time.
