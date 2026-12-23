@@ -47,8 +47,8 @@ struct AIFleetMenuView: View {
                       count: processes.processes.isEmpty && processes.refreshing ? nil : "\(processes.processes.count)",
                       attention: false),
             ]) {
-                // Only the active tab's content scrolls, once the menu reaches 80% of the screen.
-                MenuRowsViewport(maxHeight: tabBudget) {
+                // Only the active tab's content scrolls, once the menu reaches its height limit.
+                MenuRowsViewport {
                     switch screen.tab {
                     case .providers:
                         ProviderAccountsList(connections: connections, hideSignedOut: settings.hideSignedOutAccounts,
@@ -71,6 +71,9 @@ struct AIFleetMenuView: View {
         .padding(.top, 12)
         .padding(.bottom, 10)
         .frame(width: FleetMenuLayout.width)
+        // The menu may grow to 90% of the visible height of the screen it is open on; past that
+        // only the active tab scrolls. Header, tabs and footer always stay whole.
+        .menuHeightLimit(FleetMenuLayout.heightLimit(visibleHeight: screen.visibleHeight))
         .onAppear {
             if screen.tab == .processes { processes.start() }
             else { processes.refresh() }
@@ -120,15 +123,6 @@ struct AIFleetMenuView: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    /// The menu may grow to 80% of the screen's visible height; past that only the
-    /// active tab scrolls. Header, tabs and footer always stay whole.
-    private var tabBudget: CGFloat {
-        let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
-        // Header, tab bar, footer, dividers and paddings around the content.
-        let chrome: CGFloat = 120
-        return max(160, screenHeight * 0.8 - chrome)
     }
 
     private func showSwitchToast(_ target: String) {

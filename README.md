@@ -40,7 +40,7 @@ No dock icon. AI Fleet monitors and opens native sign-in for each provider’s g
 
 The **Agents** tab groups live Codex, Claude, Kimi, Qwen, Grok and Antigravity sessions
 by project, with filters, collapsible groups, observed statuses and working
-indicators. Its list scrolls when the menu reaches 80% of the visible screen.
+indicators. Its list scrolls only when the menu reaches 90% of the visible screen.
 Click a row to open its exact iTerm2 window/tab/split; the overview stays open.
 Escape or an outside click closes it. The engine ships inside the app; installed
 releases need no separate tool or Rust toolchain. Source

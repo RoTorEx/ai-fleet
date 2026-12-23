@@ -13,6 +13,9 @@ final class FleetMenuScreen: ObservableObject {
         didSet { UserDefaults.standard.set(tab.rawValue, forKey: "menu.tab") }
     }
 
+    /// The visible height of the screen the menu is open on, which bounds the menu's height.
+    @Published var visibleHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 800
+
     /// ← / → move between tabs and wrap around at the ends.
     func step(_ delta: Int) {
         let all = MenuTab.allCases
@@ -352,10 +355,12 @@ final class StatusBarController: NSObject {
             return
         }
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = buttonWindow.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main
-        guard let visibleFrame = screen?.visibleFrame else {
+        // The screen that shows the status item, which is not always the one with the key window.
+        let display = buttonWindow.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main
+        guard let visibleFrame = display?.visibleFrame else {
             return
         }
+        if screen.visibleHeight != visibleFrame.height { screen.visibleHeight = visibleFrame.height }
         hostingController.view.layoutSubtreeIfNeeded()
         var size = hostingController.preferredContentSize
         if size.width < 1 || size.height < 1 {
