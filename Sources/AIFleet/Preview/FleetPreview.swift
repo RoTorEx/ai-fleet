@@ -167,12 +167,43 @@ final class FleetPreviewState: ObservableObject {
                 func buttons(_ view: NSView) -> [NSButton] {
                     ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
                 }
-                if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
-                    content.cacheDisplay(in: content.bounds, to: bitmap)
-                    try? FileManager.default.createDirectory(at: trial.directory, withIntermediateDirectories: true)
-                    try? bitmap.representation(using: .png, properties: [:])?
-                        .write(to: trial.directory.appendingPathComponent("confirmation-\(trial.answer).png"))
+                // The window is drawn from its layers: a view bitmap leaves out the text and the
+                // buttons of an alert. The frame view also carries the window's own background.
+                let frame = content.superview ?? content
+                frame.layoutSubtreeIfNeeded()
+                let scale = window.backingScaleFactor
+                let size = frame.bounds.size
+                if let layer = frame.layer,
+                   let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+                                           bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    context.scaleBy(x: scale, y: scale)
+                    context.setFillColor(NSColor.windowBackgroundColor.usingColorSpace(.deviceRGB)?.cgColor
+                        ?? CGColor(gray: 0.93, alpha: 1))
+                    window.effectiveAppearance.performAsCurrentDrawingAppearance {
+                        context.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                    }
+                    context.fill(CGRect(origin: .zero, size: size))
+                    if layer.isGeometryFlipped || frame.isFlipped {
+                        context.translateBy(x: 0, y: size.height)
+                        context.scaleBy(x: 1, y: -1)
+                    }
+                    layer.render(in: context)
+                    if let image = context.makeImage() {
+                        try? FileManager.default.createDirectory(at: trial.directory, withIntermediateDirectories: true)
+                        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                            .write(to: trial.directory.appendingPathComponent("confirmation-\(trial.answer).png"))
+                    }
                 }
+                // What the window says, read from its own text fields.
+                func texts(_ view: NSView) -> [String] {
+                    ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+                }
+                try? FileManager.default.createDirectory(at: trial.directory, withIntermediateDirectories: true)
+                try? Data(texts(frame).filter { !$0.isEmpty }.joined(separator: "\n---\n").utf8)
+                    .write(to: trial.directory.appendingPathComponent("confirmation-text.txt"))
+                try? Data("window \(Int(window.frame.width))x\(Int(window.frame.height)) level \(window.level.rawValue) key \(window.isKeyWindow) default button: \(window.defaultButtonCell?.title ?? "none")".utf8)
+                    .write(to: trial.directory.appendingPathComponent("confirmation-window.txt"))
                 let titles = buttons(content).map(\.title)
                 try? Data(titles.joined(separator: "\n").utf8)
                     .write(to: trial.directory.appendingPathComponent("confirmation-buttons.txt"))
