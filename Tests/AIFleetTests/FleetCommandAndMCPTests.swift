@@ -270,6 +270,24 @@ final class FleetCommandAndMCPTests: XCTestCase {
         XCTAssertNotEqual(SwitchOrigin.ofThisProcess(), .ownShell)
     }
 
+    func testParentsAreReadPastProcessesOfAnotherUser() throws {
+        // launchd runs as root, like the `login` that stands between a terminal and its shell.
+        XCTAssertEqual(ProcessLineage.parent(of: 1), 0, "A root-owned process still tells its parent")
+        XCTAssertEqual(ProcessLineage.parent(of: getpid()), getppid())
+        XCTAssertNil(ProcessLineage.parent(of: Int32.max - 1))
+        // The chain of this process reaches a child of launchd, whoever owns the steps on the way.
+        let chain = ProcessLineage.chain(from: getpid(), limit: 64)
+        XCTAssertEqual(ProcessLineage.parent(of: try XCTUnwrap(chain.last).pid), 1, "The chain stops only at launchd")
+
+        // The chain a typed command has on a Mac with iTerm2, including the root-owned login.
+        func step(_ path: String) -> ProcessLineage.Step { .init(pid: 100, path: path) }
+        let typed = [step("/bin/zsh"), step("/usr/bin/login"), step("/opt/terminal-support/iTermServer-3.7.10"),
+                     step("/Applications/iTerm.app/Contents/MacOS/iTerm2")]
+        XCTAssertEqual(SwitchOrigin.classify(parents: typed), .ownShell)
+        // Cut at login, as it was read before, the same command looked like a program.
+        XCTAssertEqual(SwitchOrigin.classify(parents: Array(typed.prefix(2))), .program("a program without a terminal"))
+    }
+
     @MainActor
     func testACommandStartedByAProgramOnlyFilesARequestAndReportsTheAnswer() throws {
         let home = try root()
