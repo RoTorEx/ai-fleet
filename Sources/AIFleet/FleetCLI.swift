@@ -142,6 +142,8 @@ enum FleetCLI {
         Account:   Greek badge (α/β), letter (a/b), name (alpha/beta), number (1/2), account name, or email.
                    A badge always means that badge; without a clear match nothing is switched.
         A switch changes new sessions only. Running agents keep their accounts.
+        Typed in your own terminal, a switch happens at once. Started by an agent or a script,
+        it waits for your confirmation in AI Fleet.
         """)
     }
 
@@ -209,10 +211,18 @@ enum FleetCLI {
             return 1
         }
 
-        // The checks read what the running app observes. Without it, only an account whose own
-        // profile is already saved can be chosen, because those checks then have nothing to verify.
         let snapshot = FleetSnapshot.read(home: home)
         let live = snapshot?.isLive == true
+        // A command that a program started does not switch by itself: the person confirms it in the app.
+        if case .program(let program) = SwitchOrigin.ofThisProcess() {
+            let result = requestSwitch(account, providerID: providerID, name: name, program: program, snapshot: snapshot,
+                                       home: home, awaitDecision: { FleetMCP.wait(for: $0, home: home) })
+            if result.code == 0 { print(result.text) } else { writeError(result.text + "\n") }
+            return result.code
+        }
+
+        // The checks read what the running app observes. Without it, only an account whose own
+        // profile is already saved can be chosen, because those checks then have nothing to verify.
         let unknown = ProviderCatalog.definition(for: providerID).map(LocalProviderAuth.unknown.status(for:))
         let observed = live ? snapshot?.rows.first { $0.account.id == account.id && $0.connection.providerID == providerID }?.status : nil
         if providerID != "codex", !live,
@@ -233,6 +243,35 @@ enum FleetCLI {
         print("\(name) → \(account.badge) \(account.menuTitle)")
         print("New \(name) sessions use this account. Running agents keep their accounts.")
         return 0
+    }
+
+    /// Hands a switch to the running app, which asks the person unless they chose there not to be
+    /// asked, and waits for the answer. Nothing is switched in this process.
+    static func requestSwitch(_ account: FleetAccount, providerID: String, name: String, program: String,
+                              snapshot: FleetSnapshot?, home: URL,
+                              awaitDecision: (SwitchRequest) -> SwitchDecision?) -> (code: Int32, text: String) {
+        let why = "This switch was started by \(program), not typed in your own terminal, so AI Fleet asks the person first."
+        guard let snapshot, snapshot.isLive else {
+            return (1, "\(why) AI Fleet is not running, so nobody can confirm. Nothing was switched.")
+        }
+        let title = SwitchRecord.Party(account).title
+        if snapshot.rows.contains(where: { $0.account.id == account.id && $0.connection.providerID == providerID && $0.isCurrentCLI == true }) {
+            return (0, "New \(name) sessions already use \(title). Nothing was switched.")
+        }
+        let request = SwitchRequest(provider: providerID, accountID: account.id, statedName: nil, source: .cli)
+        do {
+            try SwitchRequests.submit(request, home: home)
+        } catch {
+            return (1, "The request could not be handed to AI Fleet: \(error.localizedDescription) Nothing was switched.")
+        }
+        writeError("\(why) Waiting for the answer in AI Fleet…\n")
+        let decision = awaitDecision(request)
+        SwitchRequests.discard(request.id, home: home)
+        guard let decision else { return (1, "Not switched: nobody answered in AI Fleet in time.") }
+        switch decision.outcome {
+        case .switched: return (0, "\(name) → \(title)\n\(decision.message)")
+        case .declined, .expired, .failed: return (1, "Not switched: \(decision.message)")
+        }
     }
 
     private static func writeError(_ text: String) {

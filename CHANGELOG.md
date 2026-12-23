@@ -4,6 +4,13 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- `ai-fleet status` now shows accounts by badge and name with their vendors, limits, reset times and what new sessions use; `--json` prints the same data, `--emails` adds account emails, and unknown options are errors.
+- A badge letter given to `ai-fleet use` only ever means that badge and no longer falls back to the start of an email. Without one clear match nothing is switched and the choices are listed.
+- The command switches through the same identity checks as the menu and says afterwards that running agents keep their accounts.
+- Add an MCP server (`AIFleet --fleet-mcp`): agents can read accounts, vendors, limits and reset times without emails or login data, and can ask for a switch, which happens only after you confirm it in the app. No answer in two minutes means no switch.
+- A switch that an agent or a script starts with the `ai-fleet` command waits for the same confirmation; your own terminal switches at once. **Settings → General → Ask before an agent switches an account** turns that question off until the app quits, and only the app can change it.
+- Keep a local record of every switch: when, from, to, through the menu, the command or MCP, and who asked. `ai-fleet switches` prints it.
+
 ## [2.2.1] - 2026-12-23
 
 - Add **Expand all** / **Collapse all** above the accounts in the Providers tab. The result is remembered like single folds.

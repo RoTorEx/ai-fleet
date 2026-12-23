@@ -173,7 +173,9 @@ ai-fleet switches              # the local record of switches: when, from, to, h
 
 A badge only ever means that badge: without one clear match nothing is switched
 and the choices are listed. A switch changes new sessions only; running agents
-keep their accounts. Agents can read the same status and ask for a switch
+keep their accounts. Typed in your own terminal, the command switches at once;
+when an agent or a script runs it, the switch waits for your confirmation in
+the app. Agents can read the same status and ask for a switch
 through the MCP server, where every switch waits for your confirmation in the
 app: see [the command and MCP contract](docs/contracts/command-and-mcp.md).
 

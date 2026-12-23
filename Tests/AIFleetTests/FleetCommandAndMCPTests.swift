@@ -186,10 +186,11 @@ final class FleetCommandAndMCPTests: XCTestCase {
     /// In these tests the test process files the requests, as the MCP server does. `ownPID` is the
     /// process the centre takes for the app; by default it is some other process.
     private func center(home: URL, accounts: [FleetAccount], answer: Bool?, serverPath: String? = ProcessLineage.path(of: getpid()),
-                        ownPID: Int32 = -1, failure: String? = nil,
+                        ownPID: Int32 = -1, asksCommand: Bool = true, failure: String? = nil,
                         asked: @escaping (inout Asked) -> Void = { _ in }) -> (SwitchRequestCenter, () -> Asked) {
         var seen = Asked()
-        let center = SwitchRequestCenter(home: home, serverPath: serverPath, ownPID: ownPID, target: { request in
+        let center = SwitchRequestCenter(home: home, serverPath: serverPath, ownPID: ownPID, asksCommand: { asksCommand },
+                                         target: { request in
             accounts.first { $0.id == request.accountID }.map { .init(account: $0, providerName: "Claude", current: accounts[0]) }
         }, confirm: { prompt in
             seen.prompts.append(prompt)
@@ -236,6 +237,137 @@ final class FleetCommandAndMCPTests: XCTestCase {
             }
             SwitchRequests.discard(request.id, home: home)
         }
+    }
+
+    // MARK: Switches a program starts with the command
+
+    private func step(_ path: String, _ pid: Int32 = 100) -> ProcessLineage.Step { .init(pid: pid, path: path) }
+
+    func testOnlyAShellUnderATerminalCountsAsThePersonsOwn() {
+        let zsh = step("/bin/zsh"), login = step("/usr/bin/login")
+        let iterm = step("/Applications/iTerm.app/Contents/MacOS/iTerm2")
+        let server = step("/opt/terminal-support/iTermServer-3.7.10")
+        XCTAssertEqual(SwitchOrigin.classify(parents: [zsh, login, server, iterm]), .ownShell)
+        XCTAssertEqual(SwitchOrigin.classify(parents: [step("/opt/homebrew/bin/fish"), zsh, login,
+            step("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")]), .ownShell)
+
+        // An agent between the shell and the terminal, as agents run their commands.
+        XCTAssertEqual(SwitchOrigin.classify(parents: [zsh, step("/opt/homebrew/bin/claude"), zsh, login, server, iterm]),
+                       .program("claude"))
+        XCTAssertEqual(SwitchOrigin.classify(parents: [step("/bin/sh"), step("/usr/local/bin/node"), zsh, login, iterm]),
+                       .program("node"), "An agent that runs under an interpreter is still a program")
+        XCTAssertEqual(SwitchOrigin.classify(parents: [step("/usr/bin/make"), zsh, login, iterm]), .program("make"))
+        // No terminal above the shell: a detached process, tmux, ssh or a job started by the system.
+        XCTAssertEqual(SwitchOrigin.classify(parents: [zsh]), .program("a program without a terminal"))
+        XCTAssertEqual(SwitchOrigin.classify(parents: []), .program("a program without a terminal"))
+        XCTAssertEqual(SwitchOrigin.classify(parents: [zsh, step("/opt/homebrew/bin/tmux")]), .program("tmux"))
+        // A terminal that started the command without a shell did not have it typed.
+        XCTAssertEqual(SwitchOrigin.classify(parents: [iterm]), .program("iTerm2"))
+        // An editor's terminal is not told apart from the editor's own agents.
+        XCTAssertEqual(SwitchOrigin.classify(parents: [zsh, step("/Applications/Editor.app/Contents/MacOS/Editor Helper")]),
+                       .program("Editor Helper"))
+        // These tests are run by a test runner, not typed.
+        XCTAssertNotEqual(SwitchOrigin.ofThisProcess(), .ownShell)
+    }
+
+    @MainActor
+    func testACommandStartedByAProgramOnlyFilesARequestAndReportsTheAnswer() throws {
+        let home = try root()
+        let personal = account(0, "Personal", mail("one")), work = account(1, "Work", mail("two"))
+        let rows = [personal, work].enumerated().map { index, account in
+            MenuAccountConnection(account: account, connection: account.connections[0],
+                status: ProviderStatus(id: account.connections[0].statusID, name: "Claude", state: .ok, detail: "",
+                                       lastUpdated: nil, providerID: "claude", authentication: .signedIn),
+                isSelected: true, isCurrentCLI: index == 0)
+        }
+        func ask(_ account: FleetAccount, snapshot: FleetSnapshot?, answer: SwitchRecord.Outcome? = nil) -> (code: Int32, text: String, filed: SwitchRequest?) {
+            var filed: SwitchRequest?
+            let result = FleetCLI.requestSwitch(account, providerID: "claude", name: "Claude", program: "claude",
+                                                snapshot: snapshot, home: home) { request in
+                filed = SwitchRequests.pending(home: home).first
+                return answer.map { SwitchDecision(id: request.id, outcome: $0, message: "The app's answer.") }
+            }
+            return (result.code, result.text, filed)
+        }
+
+        // Without a running app nobody can confirm, so nothing is even asked.
+        let dead = FleetSnapshot(connections: rows, globals: [:], writerPID: Int32.max - 1)
+        XCTAssertFalse(dead.isLive)
+        let refused = ask(work, snapshot: dead, answer: .switched)
+        XCTAssertEqual(refused.code, 1)
+        XCTAssertNil(refused.filed)
+        XCTAssertTrue(refused.text.contains("started by claude, not typed in your own terminal"))
+        XCTAssertTrue(refused.text.contains("AI Fleet is not running, so nobody can confirm. Nothing was switched."))
+        XCTAssertEqual(ask(work, snapshot: nil, answer: .switched).code, 1)
+
+        let live = FleetSnapshot(connections: rows, globals: [:])
+        XCTAssertTrue(live.isLive)
+        let pointless = ask(personal, snapshot: live, answer: .switched)
+        XCTAssertEqual(pointless.code, 0)
+        XCTAssertNil(pointless.filed, "An account already in use is not asked about")
+
+        for (answer, code) in [(SwitchRecord.Outcome.switched, Int32(0)), (.declined, 1), (.expired, 1), (.failed, 1)] {
+            let result = ask(work, snapshot: live, answer: answer)
+            XCTAssertEqual(result.code, code, "\(answer)")
+            let request = try XCTUnwrap(result.filed)
+            XCTAssertEqual(request.via, .cli)
+            XCTAssertEqual(request.accountID, work.id)
+            XCTAssertEqual(request.serverPID, getpid(), "The app reads who started this command from macOS")
+            XCTAssertTrue(result.text.contains("The app's answer."))
+            XCTAssertEqual(result.text.hasPrefix("Not switched"), answer != .switched)
+            XCTAssertTrue(SwitchRequests.pending(home: home).isEmpty, "The request is taken back after the answer")
+        }
+        let silent = ask(work, snapshot: live, answer: nil)
+        XCTAssertEqual(silent.code, 1)
+        XCTAssertEqual(silent.text, "Not switched: nobody answered in AI Fleet in time.")
+        XCTAssertTrue(SwitchLog.read(home: home).isEmpty, "The command itself switched and recorded nothing")
+    }
+
+    func testOnlyTheAppsOwnChoiceLetsACommandSwitchWithoutTheQuestion() async throws {
+        let home = try root()
+        let accounts = [account(0, "Personal", mail("one")), account(1, "Work", mail("two"))]
+
+        // Asked by default, and the window says that the command was used.
+        let (asking, askingSeen) = center(home: home, accounts: accounts, answer: false)
+        let first = SwitchRequest(provider: "claude", accountID: "acc-1", statedName: nil, source: .cli)
+        try SwitchRequests.submit(first, home: home)
+        await asking.handlePending()
+        XCTAssertEqual(SwitchRequests.decision(first.id, home: home)?.outcome, .declined)
+        XCTAssertTrue(try XCTUnwrap(askingSeen().prompts.first).detail.contains("Asked through the ai-fleet command by: "))
+        XCTAssertEqual(SwitchLog.read(home: home).last?.source, .cli)
+        XCTAssertEqual(SwitchLog.read(home: home).last?.requester?.processesConfirmed, true)
+        SwitchRequests.discard(first.id, home: home)
+
+        // The person turned the question off in the app: the command's request is performed at once.
+        let (quiet, quietSeen) = center(home: home, accounts: accounts, answer: false, asksCommand: false)
+        let second = SwitchRequest(provider: "claude", accountID: "acc-1", statedName: nil, source: .cli)
+        try SwitchRequests.submit(second, home: home)
+        await quiet.handlePending()
+        XCTAssertEqual(SwitchRequests.decision(second.id, home: home)?.outcome, .switched)
+        XCTAssertTrue(quietSeen().prompts.isEmpty)
+        XCTAssertEqual(quietSeen().performed.count, 1)
+        XCTAssertEqual(quietSeen().performed.first?.1.processesConfirmed, true, "Who asked is still read and recorded")
+        SwitchRequests.discard(second.id, home: home)
+
+        // A request through MCP is asked about all the same.
+        let third = SwitchRequest(provider: "claude", accountID: "acc-1", statedName: "agent")
+        try SwitchRequests.submit(third, home: home)
+        await quiet.handlePending()
+        XCTAssertEqual(SwitchRequests.decision(third.id, home: home)?.outcome, .declined)
+        XCTAssertEqual(quietSeen().prompts.count, 1)
+        XCTAssertEqual(quietSeen().performed.count, 1)
+    }
+
+    @MainActor
+    func testTheQuestionIsOnAtEveryStartAndNoCommandOrToolCanTurnItOff() {
+        XCTAssertTrue(AgentSwitchGate().asks, "A new start of the app asks again")
+        // Nothing on disk holds the choice, so no preference can be written from outside.
+        XCTAssertFalse(UserDefaults.standard.dictionaryRepresentation().keys.contains { $0.lowercased().contains("agentswitch") })
+        // The command and the MCP server have no way to change it.
+        for words in [["gate", "off"], ["use", "claude", "b", "--no-ask"], ["status", "--ask", "off"], ["config"]] {
+            guard case .refused = FleetCLI.parse(words) else { XCTFail("\(words) must not be accepted"); continue }
+        }
+        XCTAssertEqual(FleetMCP.tools.compactMap { $0["name"] as? String }.sorted(), ["fleet_request_switch", "fleet_status"])
     }
 
     func testRequestsThatAreLateForeignOrPointlessNeverReachThePerson() async throws {
