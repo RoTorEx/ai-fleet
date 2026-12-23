@@ -64,10 +64,11 @@ final class AntigravityAuthentication: @unchecked Sendable {
             child = nil
             if process.isRunning { process.terminate() }
             lock.unlock()
-            if exited.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
+            // Bounded on the termination handler: `waitUntilExit` can outlast the child.
+            if exited.wait(timeout: .now() + 0.25) == .timedOut {
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                _ = exited.wait(timeout: .now() + 1)
             }
-            process.waitUntilExit()
         }
 
         let deadline = DispatchTime.now() + timeout

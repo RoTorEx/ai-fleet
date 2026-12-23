@@ -3,6 +3,16 @@ import SwiftUI
 
 enum FleetMenuLayout {
     static let width: CGFloat = 354
+    /// The menu grows with its content up to this share of the visible height of its screen.
+    static let screenShare: CGFloat = 0.9
+    /// The rows never get less than this, however small the screen.
+    static let minimumRows: CGFloat = 160
+
+    /// The tallest the whole menu may be on a screen with this visible height.
+    static func heightLimit(visibleHeight: CGFloat) -> CGFloat { floor(visibleHeight * screenShare) }
+
+    /// What is left for the rows once the header, tabs and footer took `chrome`.
+    static func rowsBudget(limit: CGFloat, chrome: CGFloat) -> CGFloat { max(minimumRows, limit - chrome) }
 }
 
 enum FleetPalette {

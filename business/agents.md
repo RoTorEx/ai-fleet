@@ -9,8 +9,9 @@ are one shape. Click a tab or press ← / →, which wrap around; the last tab i
 remembered across openings and restarts. An amber dot on Agents flags a session waiting for approval or
 an answer. The session engine runs while the menu is open or agent session
 alerts are enabled. Processes reads the count when the menu opens and rescans
-while its tab is selected. The menu grows up to
-80% of the screen's visible height; past that only the active tab scrolls, with
+while its tab is selected. The menu grows with its content up to
+90% of the visible height of the screen it is open on. Below that nothing
+scrolls and no scroll bar appears; past that only the active tab scrolls, with
 a terminal-style overlay scroller. No Command-A registration remains.
 
 Each row shows the terminal session name without spinner glyphs or the iTerm

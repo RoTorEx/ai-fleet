@@ -197,14 +197,18 @@ legacy_backup_app="$stage_dir/legacy.app"
 ditto "$source_app" "$stage_app"
 
 if pgrep -x AIFleet >/dev/null 2>&1; then
-    osascript -e 'with timeout of 5 seconds' -e 'tell application id "dev.ai-fleet" to quit' -e 'end timeout' >/dev/null 2>&1 || true
+    # The reason a quit request fails (no permission to control the app, no answer) is kept for the error below.
+    quit_error=$(osascript -e 'with timeout of 5 seconds' -e 'tell application id "dev.ai-fleet" to quit' -e 'end timeout' 2>&1 >/dev/null) || true
     attempt=0
     while pgrep -x AIFleet >/dev/null 2>&1 && [ "$attempt" -lt 60 ]; do
         sleep 1
         attempt=$((attempt + 1))
     done
 fi
-pgrep -x AIFleet >/dev/null 2>&1 && fail "quit the running AI Fleet app and retry"
+if pgrep -x AIFleet >/dev/null 2>&1; then
+    [ -z "${quit_error:-}" ] || printf 'The request to quit AI Fleet failed: %s\n' "$quit_error" >&2
+    fail "quit the running AI Fleet app and retry"
+fi
 
 if [ -e "$destination" ]; then
     mv "$destination" "$backup_app"

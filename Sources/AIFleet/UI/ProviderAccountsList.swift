@@ -9,7 +9,11 @@ enum AccountRowMetrics {
     /// Extra room below an unfolded account, so the next account does not read as one of its providers.
     static let openBottom: CGFloat = 6
     static let summaryFont = Font.system(size: 11, weight: .medium)
+    /// The same font for measuring which providers fit on a folded account's line.
+    static let summaryNSFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     static let maxFoldedNameWidth: CGFloat = 96
+    /// The line of the control that opens or folds all accounts.
+    static let foldAllHeight: CGFloat = 12
 
     /// Folded accounts share one name column, so their summaries start at the same place.
     static func nameColumn(_ names: [String]) -> CGFloat {
@@ -41,6 +45,10 @@ struct ProviderAccountsList: View {
             }
             if !list.accounts.isEmpty {
                 VStack(alignment: .leading, spacing: AccountRowMetrics.accountSpacing) {
+                    if list.accounts.count > 1 {
+                        let allOpen = list.accounts.allSatisfy { folds.isOpen($0.id, inUse: $0.inUse) }
+                        FoldAllButton(allOpen: allOpen) { folds.setAll(list.accounts.map(\.id), open: !allOpen) }
+                    }
                     ForEach(list.accounts) { group in
                         account(group, lowestID: lowestID, nameWidth: nameWidth,
                                 isLast: group.id == list.accounts.last?.id)
@@ -81,6 +89,30 @@ extension FleetAccount {
     var menuTitle: String { name.isEmpty ? email : name }
 }
 
+/// Opens every account, or folds them all once every one is open.
+private struct FoldAllButton: View {
+    let allOpen: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(allOpen ? "Collapse all" : "Expand all")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(isHovered ? FleetPalette.value : FleetPalette.muted)
+                .padding(.horizontal, 4)
+                .frame(height: AccountRowMetrics.foldAllHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .padding(.horizontal, -4)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .onHover { isHovered = $0 }
+        .help(allOpen ? "Fold every account" : "Unfold every account")
+        .accessibilityLabel(allOpen ? "Collapse all accounts" : "Expand all accounts")
+    }
+}
+
 private struct AccountRow: View {
     let account: FleetAccount
     let isOpen: Bool
@@ -105,10 +137,8 @@ private struct AccountRow: View {
                     // A long name gives way to the summary; unfolding shows it whole.
                     Text(account.menuTitle).lineLimit(1).truncationMode(.tail)
                         .frame(width: nameWidth, alignment: .leading)
-                    summaryText
+                    summaryLine
                         .font(AccountRowMetrics.summaryFont)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 4)
                 }
             }
@@ -133,14 +163,30 @@ private struct AccountRow: View {
         .accessibilityValue(isOpen ? "expanded" : (["collapsed"] + summary.map(spoken)).joined(separator: ", "))
     }
 
-    /// Every provider stays whole on its line; the summary wraps only between providers.
-    private var summaryText: Text {
-        summary.enumerated().reduce(Text(verbatim: "")) { text, item in
-            let label = (item.element.mark.isEmpty ? "" : item.element.mark + "\u{00A0}")
-                + item.element.name.replacingOccurrences(of: " ", with: "\u{00A0}")
-            return text + Text(verbatim: item.offset == 0 ? "" : "   ")
-                + Text(verbatim: label).foregroundColor(color(item.element.tone))
+    /// A folded account is always one line. When its providers do not all fit, the line keeps the
+    /// whole names it has room for and counts the rest; nothing shrinks or is cut short.
+    private var summaryLine: some View {
+        let lines = menuFoldedSummaries(summary) {
+            ($0 as NSString).size(withAttributes: [.font: AccountRowMetrics.summaryNSFont]).width
         }
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(lines.dropLast().enumerated()), id: \.offset) { line in
+                summaryText(line.element).lineLimit(1).fixedSize()
+            }
+            // The count alone is the last resort and may not grow the row either.
+            if let count = lines.last { summaryText(count).lineLimit(1) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summaryText(_ line: MenuFoldedSummary) -> Text {
+        let providers = line.shown.enumerated().reduce(Text(verbatim: "")) { text, item in
+            text + Text(verbatim: item.offset == 0 ? "" : MenuFoldedSummary.separator)
+                + Text(verbatim: item.element.label).foregroundColor(color(item.element.tone))
+        }
+        guard !line.hidden.isEmpty else { return providers }
+        return providers + Text(verbatim: line.shown.isEmpty ? "" : MenuFoldedSummary.separator)
+            + Text(verbatim: line.more).foregroundColor(color(line.moreTone))
     }
 
     private func color(_ tone: MenuAccountSummaryItem.Tone) -> Color {
