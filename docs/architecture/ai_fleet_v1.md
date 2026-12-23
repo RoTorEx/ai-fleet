@@ -8,7 +8,10 @@ AI Fleet is a native macOS menu-bar application (SwiftUI + AppKit) paired with a
 
 - **Lifecycle & Shell Integration**
   - `App.swift`: `.accessory` app entry point, `--fleet-cli` / `--fleet-launch` routing, hotkey registration, `DistributedNotificationCenter` sync for CLI switches, and unified quota/agent polling coordination.
-  - `FleetCLI.swift`: Non-interactive CLI invoked via `ai-fleet` in `ai-fleet.zsh` (`status`, `use <provider> <account>`, shorthand `<provider> <account>`).
+  - `FleetCLI.swift`: Non-interactive CLI invoked via `ai-fleet` in `ai-fleet.zsh` (`status [--json]`, `use <provider> <account>`, shorthand `<provider> <account>`, `switches`).
+  - `FleetSnapshot.swift`: The Providers rows the running app saves for the command and the MCP server, and the status report built from them.
+  - `FleetMCP.swift`: MCP server over standard input and output (`--fleet-mcp`): read-only status and Switch requests. It cannot switch or confirm.
+  - `FleetSwitching.swift`: The record of switches, Switch requests and the confirmation the running app shows for them.
   - `ShellLaunchEnvironment.swift`: Generates `~/Library/Application Support/AI Fleet/Shell/ai-fleet.zsh` and `launch.env` using documented provider home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`) without modifying `PATH` or wrapping binaries.
   - `FileSafety.swift`, `ShellUtils.swift`: Shared atomic writes, symlink containment checks, exclusive transition locks, and shell/AppleScript escaping.
 

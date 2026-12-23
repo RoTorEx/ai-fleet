@@ -74,23 +74,65 @@ enum FleetActions {
         return true
     }
 
-    /// Performs a next-launch switch for any switchable provider. Returns the switched-to label on success.
+    /// The account new sessions of a provider use now: the stored choice, or else the account whose
+    /// email the provider's own login reports. Nil when Fleet cannot tell.
+    static func launchAccount(providerID: String, accounts: [FleetAccount], global: ProviderStatus,
+                              codex: CodexMonitoringStore? = nil, launch: ProviderLaunchStore? = nil) -> FleetAccount? {
+        let chosen = providerID == "codex" ? (codex ?? .shared).nextLaunchAccountID
+            : ProviderTerminalLaunch.switchProviders.contains(providerID) ? (launch ?? .shared).selected[providerID] : nil
+        if let chosen { return accounts.first { $0.id == chosen } }
+        guard global.authentication == .signedIn, let email = global.account?.email, !email.isEmpty else { return nil }
+        return accounts.filter { $0.connection(for: providerID) != nil }.first { !$0.email.isEmpty && $0.email.caseInsensitiveCompare(email) == .orderedSame }
+    }
+
+    /// The one Switch behind the menu, the `ai-fleet` command and a confirmed MCP request: the same
+    /// identity checks, then the next-launch selection, then a line in the local record.
+    /// `global` is the provider-wide status and `observed` the status of the row being switched to;
+    /// a caller that cannot vouch for them passes an unknown status and the checks then refuse or stay cautious.
+    /// Returns the switched-to label on success; `switchFailure` then explains a nil.
     @discardableResult
     static func switchAccount(_ account: FleetAccount, providerID: String, observed: ProviderStatus? = nil,
+                              global: ProviderStatus? = nil, source: SwitchSource = .menu,
+                              requester: SwitchRequester? = nil,
+                              codex: CodexMonitoringStore? = nil, launch: ProviderLaunchStore? = nil,
+                              accounts: [FleetAccount]? = nil,
+                              home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                              environment: [String: String] = ProcessInfo.processInfo.environment,
                               confirmTerminalSetup: (() -> Bool)? = nil) -> String? {
-        if providerID == "codex" {
-            let codex = CodexMonitoringStore.shared
-            codex.switchAccount(account, confirmTerminalSetup: confirmTerminalSetup)
-            guard codex.error == nil, codex.nextLaunchAccountID == account.id else { return nil }
-            return account.badge.isEmpty ? "Codex" : "Codex (\(account.badge))"
-        }
-        let launch = ProviderLaunchStore.shared
-        let service = StatusService.shared
-        launch.switchAccount(account, providerID: providerID, global: service.status(for: providerID),
-                             observed: observed, confirmTerminalSetup: confirmTerminalSetup)
-        guard !launch.messageIsError, launch.selected[providerID] == account.id else { return nil }
+        let accounts = accounts ?? AccountStore.shared.accounts
+        let global = global ?? StatusService.shared.status(for: providerID)
         let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
+        let before = launchAccount(providerID: providerID, accounts: accounts, global: global, codex: codex, launch: launch)
+        let switched: Bool
+        if providerID == "codex" {
+            let codex = codex ?? .shared
+            codex.switchAccount(account, interactive: source == .menu, confirmTerminalSetup: confirmTerminalSetup)
+            switched = codex.error == nil && codex.nextLaunchAccountID == account.id
+        } else {
+            let launch = launch ?? .shared
+            // Only the running app refreshes limits; a command leaves that to the app it signals.
+            launch.switchAccount(account, providerID: providerID, global: global, observed: observed,
+                                 accounts: accounts, environment: environment, refreshStatus: source != .cli,
+                                 confirmTerminalSetup: confirmTerminalSetup)
+            switched = !launch.messageIsError && launch.selected[providerID] == account.id
+        }
+        let failure = switched ? nil : switchFailure(providerID: providerID, codex: codex, launch: launch)
+        // A Switch the person cancelled at the terminal-setup note is neither a switch nor a failure.
+        if switched || failure != nil {
+            SwitchLog.append(SwitchRecord(at: Date(), provider: providerID, from: before.map(SwitchRecord.Party.init),
+                to: .init(account), source: source, outcome: switched ? .switched : .failed, detail: failure,
+                requester: requester), home: home)
+        }
+        guard switched else { return nil }
         return account.badge.isEmpty ? name : "\(name) (\(account.badge))"
+    }
+
+    /// Why the last Switch of this provider did not happen, when the stores recorded a reason.
+    static func switchFailure(providerID: String, codex: CodexMonitoringStore? = nil,
+                              launch: ProviderLaunchStore? = nil) -> String? {
+        if providerID == "codex" { return (codex ?? .shared).error }
+        let launch = launch ?? .shared
+        return launch.messageIsError && launch.messageProviderID == providerID ? launch.message : nil
     }
 
     static func signIn(_ account: FleetAccount, providerID: String) {

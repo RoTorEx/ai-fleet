@@ -29,6 +29,12 @@ quota measurement nor account sign-in changes the selection automatically.
 
 ## Command integration and adapters
 
+The menu, the `ai-fleet` command and a confirmed MCP request switch through one
+function with the same identity checks, and each Switch is written to a local
+record. An agent that asks through MCP gets a Switch only after the person
+confirms it in the app. [The command and MCP contract](../docs/contracts/command-and-mcp.md)
+owns the details.
+
 **Invariant: switching never changes how or from where a provider executable
 runs.** Fleet adds no `PATH` entries, command shims or wrappers and edits no
 shell startup file. `which codex` and `which claude` always resolve to the

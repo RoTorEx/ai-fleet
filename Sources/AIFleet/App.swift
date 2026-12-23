@@ -14,6 +14,9 @@ struct AIFleetApp: App {
         if CommandLine.arguments.dropFirst().first == FleetCLI.option {
             FleetCLI.run(Array(CommandLine.arguments.dropFirst(2)))
         }
+        if CommandLine.arguments.dropFirst().first == FleetMCP.option {
+            FleetMCP.run()
+        }
         if CommandLine.arguments.dropFirst().first == AccountTerminalLaunch.option {
             AccountTerminalLaunch.run(Array(CommandLine.arguments.dropFirst(2)))
         }
@@ -51,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyObserver: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
     private var terminating = false
+    private lazy var switchRequests = SwitchRequestCenter.forApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -146,6 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         registerToggleHotKey()
+        // What the menu shows, for the `ai-fleet` command and the MCP server, and the requests they file.
+        FleetSnapshotWriter.shared.start()
+        switchRequests.start()
     }
 
     /// Launching the running app again (Finder, Spotlight, `open`) shows the menu.
