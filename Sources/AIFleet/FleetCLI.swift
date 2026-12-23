@@ -32,7 +32,10 @@ enum FleetCLI {
         }
     }
 
-    static func resolveAccount(_ query: String, in candidates: [FleetAccount]) -> FleetAccount? {
+    /// Matches what the person typed against the accounts that hold a login for the provider.
+    /// A badge (Greek letter, Latin letter, Greek name or number) only ever means that badge: when
+    /// no candidate carries it there is no match, and it is never read as the start of an email.
+    static func resolveAccount(_ query: String, in candidates: [FleetAccount], allowEmail: Bool = true) -> FleetAccount? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
@@ -42,43 +45,87 @@ enum FleetCLI {
             return match
         }
         // 2. ASCII alias / Greek name / 1-based position (a/alpha/1 -> α, b/beta/2 -> β, ...).
-        if let entry = badgeAliases.first(where: { $0.names.contains(lower) }),
-           let match = candidates.first(where: { $0.badgeIndex == entry.index }) {
-            return match
+        if let entry = badgeAliases.first(where: { $0.names.contains(lower) }) {
+            return candidates.first { $0.badgeIndex == entry.index }
         }
+        // A single character is too little to name anything but a badge.
+        guard trimmed.count > 1 else { return nil }
         // 3. Exact email or name (case-insensitive).
-        let exactEmail = candidates.filter { !$0.email.isEmpty && $0.email.caseInsensitiveCompare(trimmed) == .orderedSame }
-        if exactEmail.count == 1 { return exactEmail[0] }
+        if allowEmail {
+            let exactEmail = candidates.filter { !$0.email.isEmpty && $0.email.caseInsensitiveCompare(trimmed) == .orderedSame }
+            if exactEmail.count == 1 { return exactEmail[0] }
+        }
         let exactName = candidates.filter { !$0.name.isEmpty && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
         if exactName.count == 1 { return exactName[0] }
         // 4. Unique email prefix match (e.g. "work@" or "alex").
+        guard allowEmail else { return nil }
         let prefixMatches = candidates.filter { $0.email.lowercased().hasPrefix(lower) }
         if prefixMatches.count == 1 { return prefixMatches[0] }
         return nil
     }
 
-    static func run(_ arguments: [String]) -> Never {
+    /// The accounts a person can choose from, as the menu names them.
+    static func choices(_ candidates: [FleetAccount]) -> String {
+        candidates.map { "\($0.badge) \($0.menuTitle)" }.joined(separator: ", ")
+    }
+
+    /// What one command line asks for. Parsing changes nothing, so it can be tested as is.
+    enum Command: Equatable {
+        case help
+        case status(json: Bool, emails: Bool)
+        case switches(json: Bool)
+        case use(provider: String, account: String)
+        /// Nothing runs: the message goes to standard error and the command exits with 2.
+        case refused(String)
+    }
+
+    static func parse(_ arguments: [String]) -> Command {
         let command = arguments.first?.lowercased() ?? "status"
+        let rest = Array(arguments.dropFirst())
         switch command {
         case "help", "-h", "--help":
-            printUsage()
-            exit(0)
+            return .help
         case "status", "list", "ls":
-            printStatus()
-            exit(0)
-        case "use", "switch":
-            let rest = Array(arguments.dropFirst())
-            guard rest.count == 2 else {
-                writeError("Usage: ai-fleet use <codex|claude|agy|kimi> <badge|email|name>\n")
-                exit(2)
+            if let unknown = rest.first(where: { !["--json", "--emails"].contains($0) }) {
+                return .refused("Unknown option '\(unknown)' for 'ai-fleet \(command)'. It accepts --json and --emails.")
             }
-            exit(performSwitch(providerInput: rest[0], targetInput: rest[1]))
+            return .status(json: rest.contains("--json"), emails: rest.contains("--emails"))
+        case "switches":
+            if let unknown = rest.first(where: { $0 != "--json" }) {
+                return .refused("Unknown option '\(unknown)' for 'ai-fleet switches'. It accepts --json.")
+            }
+            return .switches(json: rest.contains("--json"))
+        case "use", "switch":
+            guard rest.count == 2, !rest.contains(where: { $0.hasPrefix("-") }) else {
+                return .refused("Usage: ai-fleet use <codex|claude|agy|kimi> <badge|name|email>")
+            }
+            return .use(provider: rest[0], account: rest[1])
         default:
             // Shorthand: `ai-fleet codex b` works like `ai-fleet use codex b`.
-            if arguments.count == 2, resolveProvider(arguments[0]) != nil {
-                exit(performSwitch(providerInput: arguments[0], targetInput: arguments[1]))
+            if arguments.count == 2, resolveProvider(arguments[0]) != nil, !arguments[1].hasPrefix("-") {
+                return .use(provider: arguments[0], account: arguments[1])
             }
-            writeError("Unknown command '\(command)'. Run 'ai-fleet help' for usage.\n")
+            return .refused("Unknown \(command.hasPrefix("-") ? "option" : "command") '\(command)'. Run 'ai-fleet help' for usage.")
+        }
+    }
+
+    static func run(_ arguments: [String]) -> Never {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch parse(arguments) {
+        case .help:
+            printUsage()
+            exit(0)
+        case .status(let json, let emails):
+            let report = statusReport(home: home, includeEmails: emails)
+            print(json ? report.json() : report.text())
+            exit(0)
+        case .switches(let json):
+            printSwitches(home: home, json: json)
+            exit(0)
+        case .use(let provider, let account):
+            exit(performSwitch(providerInput: provider, targetInput: account, home: home))
+        case .refused(let message):
+            writeError(message + "\n")
             exit(2)
         }
     }
@@ -86,95 +133,105 @@ enum FleetCLI {
     private static func printUsage() {
         print("""
         Usage:
-          ai-fleet status                        Show current and available accounts per provider
-          ai-fleet use <provider> <account>      Switch default account for next launches
+          ai-fleet status [--json] [--emails]    Accounts, vendors, limits, reset times and what new sessions use
+          ai-fleet use <provider> <account>      Switch the account new sessions of a provider use
           ai-fleet <provider> <account>          Shorthand for 'ai-fleet use'
+          ai-fleet switches [--json]             The local record of switches: when, from, to, how and who asked
 
         Providers: codex, claude, agy (antigravity), kimi
-        Account:   Greek badge (α/β), letter (a/b), name (alpha/beta), number (1/2), email, or account name
+        Account:   Greek badge (α/β), letter (a/b), name (alpha/beta), number (1/2), account name, or email.
+                   A badge always means that badge; without a clear match nothing is switched.
+        A switch changes new sessions only. Running agents keep their accounts.
         """)
     }
 
-    private static func printStatus() {
-        let accounts = AccountStore.shared
-        let codex = CodexMonitoringStore.shared
-        let launch = ProviderLaunchStore.shared
-        let providers = ["codex", "claude", AntigravityProfile.providerID, "kimi"]
-        var printedAny = false
-
-        for providerID in providers {
-            let linked = accounts.visibleAccounts.filter { $0.connection(for: providerID) != nil }
-            guard !linked.isEmpty else { continue }
-            printedAny = true
-            let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
-            let selectedID: String? = providerID == "codex" ? codex.nextLaunchAccountID : launch.selected[providerID]
-            let rows = linked.map { account -> String in
-                let marker = account.id == selectedID ? "→" : " "
-                let label = account.email.isEmpty ? account.name : account.email
-                return "  \(marker) \(account.badge)  \(label)"
-            }
-            print("\(name):")
-            for row in rows { print(row) }
+    /// The menu's rows for a command: accounts and the stored choice for new sessions are read now,
+    /// limits and logins come from what the running app last saved.
+    static func statusRows(home: URL, snapshot: FleetSnapshot?) -> [MenuAccountConnection] {
+        let saved = Dictionary((snapshot?.rows ?? []).map { ($0.connection.statusID, $0.status) }, uniquingKeysWith: { first, _ in first })
+        func unknown(_ providerID: String) -> ProviderStatus {
+            ProviderCatalog.definition(for: providerID).map(LocalProviderAuth.unknown.status(for:))
+                ?? ProviderStatus(id: providerID, name: providerID, state: .offline, detail: "", lastUpdated: nil)
         }
-        if !printedAny {
-            print("No accounts configured in AI Fleet yet.")
+        let rows = menuProviderRows(accounts: AccountStore.shared.accounts, enabled: AppSettings.shared.isEnabled,
+            global: { snapshot?.globals[$0] ?? unknown($0) }, statusForConnection: { saved[$0.statusID] },
+            codex: CodexMonitoringStore.shared)
+        // Codex limits live in the running app as well, so its rows take the saved status too.
+        return rows.map { row in
+            guard let status = saved[row.id] else { return row }
+            return MenuAccountConnection(account: row.account, connection: row.connection, status: status,
+                isSelected: status.authentication == .signedIn, isCurrentCLI: row.isCurrentCLI,
+                usesAccountLogin: row.usesAccountLogin, isSetup: row.isSetup)
         }
     }
 
-    private static func performSwitch(providerInput: String, targetInput: String) -> Int32 {
+    static func statusReport(home: URL, includeEmails: Bool) -> FleetStatusReport {
+        let snapshot = FleetSnapshot.read(home: home)
+        return FleetStatusReport(connections: statusRows(home: home, snapshot: snapshot), asOf: snapshot?.generatedAt,
+                                 live: snapshot?.isLive == true, includeEmails: includeEmails, emailAsTitle: true)
+    }
+
+    private static func printSwitches(home: URL, json: Bool) {
+        let records = SwitchLog.read(home: home).suffix(50)
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            encoder.dateEncodingStrategy = .iso8601
+            print((try? encoder.encode(Array(records))).flatMap { String(data: $0, encoding: .utf8) } ?? "[]")
+            return
+        }
+        guard !records.isEmpty else { print("No switches recorded yet."); return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "d MMM HH:mm"
+        for record in records {
+            let name = ProviderCatalog.definition(for: record.provider)?.name ?? record.provider
+            let asked = record.requester.map { requester -> String in
+                let stated = requester.statedName.map { " calling itself “\($0)” (unconfirmed)" } ?? ""
+                return "  asked by \(requester.processLine.isEmpty ? "unknown" : requester.processLine)\(stated)"
+            } ?? ""
+            print("\(formatter.string(from: record.at))  \(name): \(record.from?.title ?? "?") → \(record.to.title)"
+                  + "  \(record.outcome.rawValue) via \(record.source.rawValue)\(asked)")
+        }
+    }
+
+    private static func performSwitch(providerInput: String, targetInput: String, home: URL) -> Int32 {
         guard let providerID = resolveProvider(providerInput) else {
             writeError("Unsupported provider '\(providerInput)'. Choose codex, claude, agy, or kimi.\n")
             return 2
         }
         let accounts = AccountStore.shared
         let linked = accounts.visibleAccounts.filter { $0.connection(for: providerID) != nil }
+        let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
         guard let account = resolveAccount(targetInput, in: linked) else {
-            let available = linked.map { "\($0.badge) (\($0.email.isEmpty ? $0.name : $0.email))" }.joined(separator: ", ")
-            let hint = available.isEmpty ? "No accounts linked for \(providerID)." : "Available: \(available)"
-            writeError("Could not match account '\(targetInput)' for \(providerID). \(hint)\n")
+            let hint = linked.isEmpty ? "No accounts hold a \(name) login." : "Choose one of: \(choices(linked))"
+            writeError("No clear match for account '\(targetInput)' for \(name). Nothing was switched. \(hint)\n")
             return 1
         }
 
-        let name = ProviderCatalog.definition(for: providerID)?.name ?? providerID
-        let displayEmail = account.email.isEmpty ? account.name : account.email
-
-        if providerID == "codex" {
-            let store = CodexMonitoringStore.shared
-            store.switchAccount(account, interactive: false)
-            if let error = store.error {
-                writeError("AI Fleet: \(error)\n")
-                return 1
-            }
-        } else if providerID == AntigravityProfile.providerID {
-            let store = ProviderLaunchStore.shared
-            do {
-                try store.switchAntigravityLogin(to: account, accounts: accounts.accounts)
-            } catch {
-                writeError("AI Fleet: \(error.localizedDescription)\n")
-                return 1
-            }
-        } else {
-            let store = ProviderLaunchStore.shared
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            do {
-                guard ProviderTerminalLaunch.nativeExecutable(providerID, environment: ProcessInfo.processInfo.environment) != nil else {
-                    throw ProviderTerminalLaunch.Failure.missingCLI(providerID)
-                }
-                let existing = store.profile(providerID, accountID: account.id)
-                let profile = existing ?? ProviderLaunchProfile(providerID: providerID, accountID: account.id,
-                                                               email: account.email, native: true)
-                let transition = try ProviderTransitionLock(provider: providerID, home: home, exclusive: true)
-                defer { withExtendedLifetime(transition) {} }
-                try ProviderTerminalLaunch.choose(profile, home: home)
-                store.recordExternalSelection(profile, isNew: existing == nil)
-            } catch {
-                writeError("AI Fleet: \(error.localizedDescription)\n")
-                return 1
-            }
+        // The checks read what the running app observes. Without it, only an account whose own
+        // profile is already saved can be chosen, because those checks then have nothing to verify.
+        let snapshot = FleetSnapshot.read(home: home)
+        let live = snapshot?.isLive == true
+        let unknown = ProviderCatalog.definition(for: providerID).map(LocalProviderAuth.unknown.status(for:))
+        let observed = live ? snapshot?.rows.first { $0.account.id == account.id && $0.connection.providerID == providerID }?.status : nil
+        if providerID != "codex", !live,
+           providerID == AntigravityProfile.providerID || ProviderLaunchStore.shared.profile(providerID, accountID: account.id) == nil {
+            writeError("AI Fleet is not running, so it cannot check whose \(name) login this is. Nothing was switched. Open AI Fleet and try again.\n")
+            return 1
+        }
+        let label = FleetActions.switchAccount(account, providerID: providerID, observed: observed,
+                                               global: live ? snapshot?.globals[providerID] ?? unknown : unknown,
+                                               source: .cli, requester: .thisProcess(), home: home)
+        guard label != nil else {
+            let reason = FleetActions.switchFailure(providerID: providerID) ?? "AI Fleet is busy with another operation."
+            writeError("AI Fleet: \(reason) Nothing was switched.\n")
+            return 1
         }
 
         DistributedNotificationCenter.default().postNotificationName(.fleetSelectionChanged, object: nil, userInfo: nil, deliverImmediately: true)
-        print("\(name) → \(account.badge) (\(displayEmail))")
+        print("\(name) → \(account.badge) \(account.menuTitle)")
+        print("New \(name) sessions use this account. Running agents keep their accounts.")
         return 0
     }
 

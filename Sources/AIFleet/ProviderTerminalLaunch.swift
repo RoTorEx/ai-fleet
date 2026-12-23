@@ -429,6 +429,7 @@ final class ProviderLaunchStore: ObservableObject {
                        observed: ProviderStatus? = nil,
                        accounts: [FleetAccount]? = nil,
                        environment: [String: String] = ProcessInfo.processInfo.environment,
+                       refreshStatus: Bool = true,
                        confirmTerminalSetup: (() -> Bool)? = nil) {
         guard !busy else { return }
         messageAccountID = account.id; messageProviderID = providerID
@@ -444,7 +445,7 @@ final class ProviderLaunchStore: ObservableObject {
                 try switchAntigravityLogin(to: account, accounts: accounts)
                 message = "agy now uses \(account.email). Sessions already running keep the login they started with."
                 messageIsError = false
-                StatusService.shared.refresh()
+                if refreshStatus { StatusService.shared.refresh() }
                 return
             }
             if !ShellLaunchEnvironment.isHookLoaded(home: home), let confirmTerminalSetup, !confirmTerminalSetup() { return }

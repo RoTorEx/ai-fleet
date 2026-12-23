@@ -163,11 +163,19 @@ Switch reaches terminals only through each CLI's documented home variable
 Sourcing `ai-fleet.zsh` also provides the `ai-fleet` CLI helper directly in your shell:
 
 ```sh
-ai-fleet status                # show current and linked accounts per provider
+ai-fleet status                # accounts, vendors, limits, reset times and what new sessions use
+ai-fleet status --json         # the same as JSON; --emails adds account emails
 ai-fleet use codex b           # switch Codex to β and update current shell immediately
 ai-fleet claude a              # shorthand for `ai-fleet use claude a`
 ai-fleet agy work@example.com  # switch Antigravity Keychain login by email or badge
+ai-fleet switches              # the local record of switches: when, from, to, how and who asked
 ```
+
+A badge only ever means that badge: without one clear match nothing is switched
+and the choices are listed. A switch changes new sessions only; running agents
+keep their accounts. Agents can read the same status and ask for a switch
+through the MCP server, where every switch waits for your confirmation in the
+app: see [the command and MCP contract](docs/contracts/command-and-mcp.md).
 
 Before each prompt the hook exports the selected accounts' homes and unsets
 them again for a native default, so open terminals follow a later Switch at
