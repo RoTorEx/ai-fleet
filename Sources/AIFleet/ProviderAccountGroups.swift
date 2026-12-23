@@ -159,6 +159,12 @@ final class AccountFoldState: ObservableObject {
         defaults.set(chosen, forKey: Self.key)
     }
 
+    /// Opens or folds all these accounts at once. It is a choice made by hand for each of them.
+    func setAll(_ accountIDs: [String], open: Bool) {
+        for accountID in accountIDs { chosen[accountID] = open }
+        defaults.set(chosen, forKey: Self.key)
+    }
+
     /// Drops the choices of removed accounts. A hidden provider does not remove its account.
     func forget<IDs: Sequence>(except accountIDs: IDs) where IDs.Element == String {
         let existing = Set(accountIDs)

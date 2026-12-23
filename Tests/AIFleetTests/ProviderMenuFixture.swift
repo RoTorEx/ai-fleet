@@ -127,6 +127,17 @@ enum ProviderMenuFixture {
         ("Work", [live("claude", claude, current: true)]),
     ]
 
+    /// One account with five providers, two of them without quota and one signed out, next to three small ones.
+    static let fiveProviders: [(name: String, links: [Link])] = [
+        ("Personal", [
+            live("antigravity", antigravity), live("codex", [("5h", 7, 2), ("7d", 44, 60)]),
+            dead("claude", .credentialsExpired), dead("kimi", .signInRequired), dead("qwen", .credentialsExpired),
+        ]),
+        ("Work", [live("codex", codex, current: true), dead("claude", .credentialsExpired)]),
+        ("Studio", [live("claude", claude)]),
+        ("Spare", [live("antigravity", antigravity, current: true)]),
+    ]
+
     /// An account that holds every provider, and long names both open and folded.
     static let stress: [(name: String, links: [Link])] = [
         ("Personal", [live("claude", claude, credits: 1), live("codex", codex, current: true)]),

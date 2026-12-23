@@ -100,6 +100,27 @@ final class ProviderAccountGroupsTests: XCTestCase {
         XCTAssertEqual(menuFoldedSummaries([]) { CGFloat($0.count) }, [MenuFoldedSummary(shown: [], hidden: [])])
     }
 
+    func testOpeningOrFoldingAllAccountsIsSavedAsAChoiceForEach() throws {
+        let (store, cleanup) = try defaults()
+        defer { cleanup() }
+        let folds = AccountFoldState(defaults: store)
+        let ids = ["a", "b", "c"]
+        folds.toggle("b", inUse: false)
+        XCTAssertEqual(ids.map { folds.isOpen($0, inUse: $0 == "a") }, [true, true, false])
+
+        folds.setAll(ids, open: true)
+        XCTAssertEqual(ids.map { folds.isOpen($0, inUse: false) }, [true, true, true])
+        XCTAssertEqual(store.dictionary(forKey: AccountFoldState.key) as? [String: Bool], ["a": true, "b": true, "c": true])
+
+        folds.setAll(ids, open: false)
+        XCTAssertEqual(ids.map { folds.isOpen($0, inUse: true) }, [false, false, false], "Folding all also folds accounts in use")
+        let reopened = AccountFoldState(defaults: store)
+        XCTAssertEqual(ids.map { reopened.isOpen($0, inUse: true) }, [false, false, false], "The choice survives the next opening")
+
+        reopened.toggle("c", inUse: true)
+        XCTAssertEqual(ids.map { reopened.isOpen($0, inUse: true) }, [false, false, true], "Single folds still work afterwards")
+    }
+
     func testQuotaLevelsKeepTheMenuThresholds() {
         XCTAssertEqual([100, 25.1, 25, 10.1, 10, 0].map { QuotaLevel(remainingPercent: $0) },
                        [.normal, .normal, .low, .low, .critical, .critical])

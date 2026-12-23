@@ -24,7 +24,9 @@ providers is the launch default, signed in or not. A fold or unfold made by
 hand is saved by account ID under `menu.accountFolds`, survives restarts and
 always wins over the start rule. Within one menu opening the rule only
 unfolds: an account opens once it is seen in use, and a Switch never folds an
-account in an open menu. A new account follows the start rule, and removing an
+account in an open menu. **Expand all** above the accounts unfolds every account, and reads
+**Collapse all** once all are open; either is saved as a choice made by hand
+for each account. A new account follows the start rule, and removing an
 account drops its saved choice; hiding a provider or signed-out accounts does
 not.
 

@@ -12,6 +12,8 @@ enum AccountRowMetrics {
     /// The same font for measuring which providers fit on a folded account's line.
     static let summaryNSFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     static let maxFoldedNameWidth: CGFloat = 96
+    /// The line of the control that opens or folds all accounts.
+    static let foldAllHeight: CGFloat = 12
 
     /// Folded accounts share one name column, so their summaries start at the same place.
     static func nameColumn(_ names: [String]) -> CGFloat {
@@ -43,6 +45,10 @@ struct ProviderAccountsList: View {
             }
             if !list.accounts.isEmpty {
                 VStack(alignment: .leading, spacing: AccountRowMetrics.accountSpacing) {
+                    if list.accounts.count > 1 {
+                        let allOpen = list.accounts.allSatisfy { folds.isOpen($0.id, inUse: $0.inUse) }
+                        FoldAllButton(allOpen: allOpen) { folds.setAll(list.accounts.map(\.id), open: !allOpen) }
+                    }
                     ForEach(list.accounts) { group in
                         account(group, lowestID: lowestID, nameWidth: nameWidth,
                                 isLast: group.id == list.accounts.last?.id)
@@ -81,6 +87,30 @@ struct ProviderAccountsList: View {
 
 extension FleetAccount {
     var menuTitle: String { name.isEmpty ? email : name }
+}
+
+/// Opens every account, or folds them all once every one is open.
+private struct FoldAllButton: View {
+    let allOpen: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(allOpen ? "Collapse all" : "Expand all")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(isHovered ? FleetPalette.value : FleetPalette.muted)
+                .padding(.horizontal, 4)
+                .frame(height: AccountRowMetrics.foldAllHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .padding(.horizontal, -4)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .onHover { isHovered = $0 }
+        .help(allOpen ? "Fold every account" : "Unfold every account")
+        .accessibilityLabel(allOpen ? "Collapse all accounts" : "Expand all accounts")
+    }
 }
 
 private struct AccountRow: View {
