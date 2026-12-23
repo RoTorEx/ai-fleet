@@ -31,8 +31,9 @@ quota measurement nor account sign-in changes the selection automatically.
 
 The menu, the `ai-fleet` command and a confirmed MCP request switch through one
 function with the same identity checks, and each Switch is written to a local
-record. An agent that asks through MCP gets a Switch only after the person
-confirms it in the app. [The command and MCP contract](../docs/contracts/command-and-mcp.md)
+record. An agent that asks through MCP, or that runs the command itself, gets
+a Switch only after the person confirms it in the app; the command typed in
+the person's own terminal switches at once. [The command and MCP contract](../docs/contracts/command-and-mcp.md)
 owns the details.
 
 **Invariant: switching never changes how or from where a provider executable
