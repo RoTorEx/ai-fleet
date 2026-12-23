@@ -7,9 +7,10 @@ Codex, Kimi, Qwen, Antigravity, GLM and Grok. Labels are app metadata.
 ## Account model and interface
 
 A Greek badge identifies one real account, independent of provider or credential
-storage. Provider rows use only `Provider (badge)` in the compact menu, Settings
-and Settings. One account may connect several different providers but
-may contain at most one connection for each provider. The Providers tab lists working
+storage. The menu's Providers tab groups provider rows under their account's
+badge and name, and an account folds to one line there; Settings and the menu's
+actions name a connection as `Provider (badge)`. One account may connect several different providers but
+may contain at most one connection for each provider. Inside an account the Providers tab lists working
 connections first and unavailable ones after them. Internal fallback metadata
 is not a visible account and consumes no Greek badge. Letters express the
 user's order: the first account is α, the next β, and so on. A new account takes
@@ -44,7 +45,8 @@ Codex and Claude stopping modes follow [Switch recovery](switch-recovery.md). Ne
 Sign in remains a separate action and never silently changes the default. The
 → mark means default for the next launch, falling back to observed native identity
 before integration. Independently measured accounts keep their own colors/limits.
-Rows sort by tool name, then strictly by Greek badge.
+The Providers tab orders accounts strictly by Greek badge and, inside an account, providers by tool name.
+The [menu contract](../docs/contracts/menu-monitoring.md) owns folding and its remembered state.
 
 Codex Save current login retains existing authorization without repeating browser
 login. Its adapter and guarded internal recovery path are documented in

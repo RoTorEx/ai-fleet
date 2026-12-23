@@ -17,6 +17,8 @@ struct AIFleetMenuView: View {
     @State private var switchToastID = UUID()
     // Keep the most recent count in the tab strip even when another tab is selected.
     @StateObject private var processes = CodexProcessesService()
+    // Lives for one opening: the menu content is rebuilt every time the panel opens.
+    @StateObject private var folds = AccountFoldState()
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
     @ObservedObject private var providerLaunch = ProviderLaunchStore.shared
@@ -49,7 +51,9 @@ struct AIFleetMenuView: View {
                 MenuRowsViewport(maxHeight: tabBudget) {
                     switch screen.tab {
                     case .providers:
-                        providerRows(connections).padding(.horizontal, 10)
+                        ProviderAccountsList(connections: connections, hideSignedOut: settings.hideSignedOutAccounts,
+                                             folds: folds, openSettings: openSettings, onSwitched: showSwitchToast)
+                            .padding(.horizontal, 10)
                     case .agents:
                         MenuAgentsSection(service: agents)
                     case .processes:
@@ -76,6 +80,8 @@ struct AIFleetMenuView: View {
             else { processes.stopMonitoring() }
         }
         .onDisappear { processes.stopMonitoring() }
+        .onAppear { folds.forget(except: accounts.accounts.map(\.id)) }
+        .onChange(of: accounts.accounts.map(\.id)) { folds.forget(except: $0) }
         .overlay(alignment: .bottom) {
             if let toast = switchToast {
                 HStack(spacing: 5) {
@@ -123,24 +129,6 @@ struct AIFleetMenuView: View {
         // Header, tab bar, footer, dividers and paddings around the content.
         let chrome: CGFloat = 120
         return max(160, screenHeight * 0.8 - chrome)
-    }
-
-    private func providerRows(_ connections: [MenuAccountConnection]) -> some View {
-        let rows = menuRowsAvailableFirst(connections, hideSignedOut: settings.hideSignedOutAccounts)
-        let lowestID = lowestCurrentQuotaConnectionID(in: connections)
-        return VStack(alignment: .leading, spacing: 10) {
-            if rows.isEmpty && !connections.isEmpty {
-                Text("Signed-out accounts are hidden.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(FleetPalette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-            ForEach(rows) { entry in
-                ProviderLimitRow(entry: entry, mark: menuConnectionMark(entry, lowestID: lowestID),
-                                 openSettings: openSettings, onSwitched: showSwitchToast)
-            }
-        }
     }
 
     private func showSwitchToast(_ target: String) {

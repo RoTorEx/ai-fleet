@@ -42,6 +42,8 @@ struct ProviderLimitRow: View {
     let mark: String
     let openSettings: () -> Void
     var onSwitched: (String) -> Void = { _ in }
+    /// Inside an account block the badge is already on the account row.
+    var showsAccountScope = true
     @ObservedObject private var accounts = AccountStore.shared
     @ObservedObject private var service = StatusService.shared
     @ObservedObject private var codexProfiles = CodexMonitoringStore.shared
@@ -76,8 +78,10 @@ struct ProviderLimitRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(status.name)
                             .font(.system(size: FleetRowMetrics.nameFontSize, weight: .medium))
-                        Text("(\(entry.accountScope))")
-                            .font(.system(size: 10, weight: .medium))
+                        if showsAccountScope {
+                            Text("(\(entry.accountScope))")
+                                .font(.system(size: 10, weight: .medium))
+                        }
                         if let update = providerUpdates.first {
                             updateMark(update)
                         }
@@ -420,24 +424,24 @@ struct LimitWindowLine: View {
         if blockingWindow != nil {
             return FleetPalette.faint
         }
-        if window.remainingPercent <= 10 {
-            return FleetPalette.danger
+        return QuotaLevel(remainingPercent: window.remainingPercent).color
+    }
+}
+
+extension QuotaLevel {
+    var color: Color {
+        switch self {
+        case .critical: return FleetPalette.danger
+        case .low: return FleetPalette.warning
+        case .normal: return FleetPalette.value
         }
-        if window.remainingPercent <= 25 {
-            return FleetPalette.warning
-        }
-        return FleetPalette.value
     }
 }
 
 private func rowColor(for status: ProviderStatus) -> Color {
     if status.authentication.needsAccess || status.authentication == .notInstalled { return FleetPalette.faint }
     if status.authentication == .unknown { return FleetPalette.muted }
-    if let remaining = status.remainingPercent {
-        if remaining <= 10 { return FleetPalette.danger }
-        if remaining <= 25 { return FleetPalette.warning }
-    }
-    return FleetPalette.value
+    return status.remainingPercent.map { QuotaLevel(remainingPercent: $0).color } ?? FleetPalette.value
 }
 
 /// Quota rows omit today's date. Credit expiries always include the day and disambiguate later years.

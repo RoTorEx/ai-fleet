@@ -189,6 +189,10 @@ and ? limits unavailable (gray even with a configured CLI login). Other saved
 logins have no arrow. Switch is hidden for the current signed-in account in
 both the menu and Settings. Important account notes
 appear in the Status section of the ⓘ card.
+The Providers tab groups providers under their account. Click an account row to
+fold or unfold it: accounts in use start unfolded, and the menu remembers what
+you fold or unfold by hand, also after a restart. A folded account still shows
+its providers with their marks and low-quota colors.
 The header shows whether AI Fleet monitoring is Active or Paused, with Refresh
 (⌘R) and Options (⋯) on the right. Click the
 Providers, Agents and Processes tabs or use ← / → to switch. Providers displays a

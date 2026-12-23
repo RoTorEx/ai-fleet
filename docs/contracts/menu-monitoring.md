@@ -3,11 +3,27 @@
 ## Menu data
 
 Enabled providers remain visible without an installed CLI or verified login.
-Rows sort by provider name, then stable account badge. Setup rows have no saved
+The Providers tab lists labelled accounts in stable badge order. An account row
+shows the badge and name and holds that account's provider rows: working ones
+first, each half by provider name. A provider row inside an account omits the
+badge; its actions and confirmations still name it. Setup rows have no saved
 account, create no records and only open connection setup. Existing internal
-native-default metadata remains readable without consuming a badge. Each row
-shows its account scope in parentheses. Rows with no labelled account show
-`(Unassigned)`.
+native-default metadata remains readable without consuming a badge. Rows with
+no labelled account follow the accounts and show `(Unassigned)`.
+
+Account rows fold and unfold independently, in one step, without moving the
+rows above them or the scroll position. A folded account lists its providers on
+its own line with the marks of their rows: a launch default in the primary
+color, low quota in amber or vermilion, and `×` or `?` for a provider that
+needs sign-in or has no limits. That line wraps between providers, and a long
+account name gives way to it. An account starts unfolded while one of its
+providers is the launch default, signed in or not. A fold or unfold made by
+hand is saved by account ID under `menu.accountFolds`, survives restarts and
+always wins over the start rule. Within one menu opening the rule only
+unfolds: an account opens once it is seen in use, and a Switch never folds an
+account in an open menu. A new account follows the start rule, and removing an
+account drops its saved choice; hiding a provider or signed-out accounts does
+not.
 
 MonitoringSummary counts saved, labelled connections of enabled providers.
 Setup and internal fallback rows are excluded. A current zero quota counts as
