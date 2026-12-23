@@ -24,6 +24,9 @@ enum FleetPreviewMain {
             FileHandle.standardError.write(Data("AI Fleet Preview could not isolate its home folder.\n".utf8))
             exit(1)
         }
+        // The preview's own MCP server: it reads what this preview saved in its own folder and can
+        // only ask this preview, whose bundle ID names the signal. It never reaches the installed app.
+        if CommandLine.arguments.dropFirst().first == FleetMCP.option { FleetMCP.run() }
         let delegate = FleetPreviewDelegate()
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
@@ -103,6 +106,81 @@ final class FleetPreviewState: ObservableObject {
             })
         }
         return ActionMenu(items: items + [inert("Launch in Terminal"), inert("Remove…")])
+    }
+
+    // MARK: Switch requests through MCP, with invented accounts
+
+    private var switchRequests: SwitchRequestCenter?
+    private var snapshotTimer: Timer?
+    /// For a trial without a person: the answer to give ("switch" or "decline") and where to
+    /// save a picture of the confirmation window. Only the preview can answer for anybody.
+    var trial: (answer: String, directory: URL)?
+
+    /// Saves what the Providers tab shows, as the real app does, and shows the real confirmation
+    /// window for requests of the preview's MCP server. A confirmed Switch moves invented state only.
+    func startSwitchRequests() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        saveSnapshot(home: home)
+        snapshotTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveSnapshot(home: home) }
+        }
+        let center = SwitchRequestCenter(home: home, target: { [weak self] request in
+            guard let self, let row = self.connections.first(where: {
+                $0.account.id == request.accountID && $0.connection.providerID == request.provider && !$0.isSetup
+            }) else { return nil }
+            let current = self.connections.first { $0.connection.providerID == request.provider && $0.isCurrentAccount }
+            return .init(account: row.account, providerName: row.status.name, current: current?.account)
+        }, confirm: { [weak self] prompt in
+            self?.answerForTrial()
+            return await SwitchConfirmationAlert.ask(prompt)
+        }, perform: { [weak self] target, request, requester in
+            guard let self else { return "The preview has closed." }
+            self.launch[self.scenario.rawValue, default: [:]][request.provider] = target.account.id
+            SwitchLog.append(SwitchRecord(at: Date(), provider: request.provider,
+                from: target.current.map(SwitchRecord.Party.init), to: .init(target.account), source: .mcp,
+                outcome: .switched, detail: nil, requester: requester), home: home)
+            self.saveSnapshot(home: home)
+            self.show("Switched to \(target.providerName) (\(target.account.badge))")
+            return nil
+        })
+        center.start()
+        switchRequests = center
+    }
+
+    private var savedRows: [String] = []
+
+    private func saveSnapshot(home: URL) {
+        let rows = connections
+        let key = rows.map { "\($0.id) \($0.isCurrentAccount)" }
+        let snapshot = FleetSnapshot.read(home: home)
+        guard key != savedRows || snapshot?.isLive != true else { return }
+        savedRows = key
+        try? FleetSnapshot(connections: rows, globals: [:]).write(home: home)
+    }
+
+    /// In a trial, pictures the confirmation window once it is up and presses the chosen button.
+    private func answerForTrial() {
+        guard let trial else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                guard let window = NSApp.modalWindow, let content = window.contentView else { return }
+                func buttons(_ view: NSView) -> [NSButton] {
+                    ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
+                }
+                if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+                    content.cacheDisplay(in: content.bounds, to: bitmap)
+                    try? FileManager.default.createDirectory(at: trial.directory, withIntermediateDirectories: true)
+                    try? bitmap.representation(using: .png, properties: [:])?
+                        .write(to: trial.directory.appendingPathComponent("confirmation-\(trial.answer).png"))
+                }
+                let titles = buttons(content).map(\.title)
+                try? Data(titles.joined(separator: "\n").utf8)
+                    .write(to: trial.directory.appendingPathComponent("confirmation-buttons.txt"))
+                let wanted = trial.answer == "switch" ? "Switch" : "Don’t Switch"
+                buttons(content).first { $0.title == wanted }?.performClick(nil)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
     }
 
     func reset() {
@@ -258,6 +336,16 @@ final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.layoutPanel() }
         }
         let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--mcp-trial"), arguments.count > index + 2 {
+            // A trial of Switch requests: no panel, only the confirmation window when a request comes.
+            // "wait" presses nothing, so the request runs out of time.
+            if arguments[index + 2] != "wait" {
+                state.trial = (arguments[index + 2], URL(fileURLWithPath: arguments[index + 1]))
+            }
+            state.startSwitchRequests()
+            return
+        }
+        state.startSwitchRequests()
         if let index = arguments.firstIndex(of: "--self-check"), arguments.count > index + 2 {
             selfChecking = true
             Task { await runSelfCheck(directory: URL(fileURLWithPath: arguments[index + 1]), phase: arguments[index + 2]) }
