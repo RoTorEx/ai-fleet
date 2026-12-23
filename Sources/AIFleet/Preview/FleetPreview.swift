@@ -218,6 +218,7 @@ struct FleetPreviewMenu: View {
             .labelsHidden()
             .controlSize(.small)
             .fixedSize()
+            .focusable(false)
             .help("4 accounts, 8 accounts, or every provider with long names")
             HeaderIconButton(systemName: "arrow.counterclockwise", help: "Forget saved folds and switches") { state.reset() }
             HeaderIconButton(systemName: "xmark.circle", help: "Quit AI Fleet Preview (⌘Q)") {
@@ -466,6 +467,41 @@ extension FleetPreviewDelegate {
                 await pause()
                 record(name)
             }
+
+            // The provider menu of a spare login, opened by a click on its name; its Switch is chosen.
+            var menuTitles: [String] = []
+            let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                               object: nil, queue: nil) { note in
+                MainActor.assumeIsolated {
+                    guard let menu = note.object as? NSMenu else { return }
+                    menuTitles = menu.items.map(\.title)
+                    RunLoop.main.perform(inModes: [.eventTracking, .default]) {
+                        if let index = menu.items.firstIndex(where: { $0.title.hasPrefix("Switch to") }) {
+                            menu.performActionForItem(at: index)
+                        }
+                        menu.cancelTrackingWithoutAnimation()
+                    }
+                }
+            }
+            click(at: inList(x: 10 + AccountRowMetrics.indent + 34, fromTop: 30))
+            NotificationCenter.default.removeObserver(token)
+            await pause()
+            record("switch-from-menu", [
+                "menu": menuTitles, "toast": state.toast ?? "",
+                "launchDefaults": state.launch[state.scenario.rawValue] ?? [:],
+                "claudeArrowOn": state.connections.filter { $0.connection.providerID == "claude" && $0.isCurrentAccount }
+                    .map(\.account.name),
+            ])
+            // A composited picture of the panel, if this Mac lets the caller record the screen.
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", String(panel.windowNumber),
+                                 directory.appendingPathComponent("composited.png").path]
+            try? capture.run()
+            capture.waitUntilExit()
+            report["compositedCaptureStatus"] = Int(capture.terminationStatus)
+            state.reset()
+            await pause()
 
             // Scrolling at the height limit, by the wheel.
             if let scroll = scroll(), let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,

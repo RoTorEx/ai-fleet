@@ -14,6 +14,12 @@ build="$work/swift-build"
 mkdir -p "$work"
 swift build --build-path "$build" -Xswiftc -DFLEET_PREVIEW
 
+# A running preview would keep showing the old build: stop it before replacing its bundle.
+# The exact name cannot match the installed app's process, AIFleet.
+if pgrep -x AIFleetPreview >/dev/null 2>&1; then
+    pkill -x AIFleetPreview || true
+    sleep 1
+fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$build/debug/ai-fleet" "$app/Contents/MacOS/AIFleetPreview"
