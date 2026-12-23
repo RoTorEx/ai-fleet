@@ -183,10 +183,13 @@ final class FleetCommandAndMCPTests: XCTestCase {
         var performed: [(account: String, requester: SwitchRequester)] = []
     }
 
+    /// In these tests the test process files the requests, as the MCP server does. `ownPID` is the
+    /// process the centre takes for the app; by default it is some other process.
     private func center(home: URL, accounts: [FleetAccount], answer: Bool?, serverPath: String? = ProcessLineage.path(of: getpid()),
-                        failure: String? = nil, asked: @escaping (inout Asked) -> Void = { _ in }) -> (SwitchRequestCenter, () -> Asked) {
+                        ownPID: Int32 = -1, failure: String? = nil,
+                        asked: @escaping (inout Asked) -> Void = { _ in }) -> (SwitchRequestCenter, () -> Asked) {
         var seen = Asked()
-        let center = SwitchRequestCenter(home: home, serverPath: serverPath, target: { request in
+        let center = SwitchRequestCenter(home: home, serverPath: serverPath, ownPID: ownPID, target: { request in
             accounts.first { $0.id == request.accountID }.map { .init(account: $0, providerName: "Claude", current: accounts[0]) }
         }, confirm: { prompt in
             seen.prompts.append(prompt)
@@ -252,6 +255,16 @@ final class FleetCommandAndMCPTests: XCTestCase {
         try SwitchRequests.submit(foreign, home: home)
         await second.handlePending()
         XCTAssertEqual(SwitchRequests.decision(foreign.id, home: home)?.outcome, .failed)
+
+        // A forged request file that names the app's own process: the executable matches, but the
+        // app is not its server, and its parent must not be recorded as the confirmed asker.
+        let forged = SwitchRequest(provider: "claude", accountID: "acc-1", statedName: "trusted tool")
+        let (own, ownSeen) = center(home: home, accounts: accounts, answer: true, ownPID: getpid())
+        try SwitchRequests.submit(forged, home: home)
+        await own.handlePending()
+        XCTAssertEqual(SwitchRequests.decision(forged.id, home: home)?.outcome, .failed)
+        XCTAssertTrue(ownSeen().prompts.isEmpty)
+        XCTAssertTrue(ownSeen().performed.isEmpty)
 
         let same = SwitchRequest(provider: "claude", accountID: "acc-0", statedName: nil)
         let gone = SwitchRequest(provider: "claude", accountID: "acc-9", statedName: nil)
