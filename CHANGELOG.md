@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
 - Group the Providers tab by account: each account is a foldable row with its badge and name, and its vendors sit below it in the same rows as before. Accounts in use start open, the rest start folded.
 - Show a folded account's vendors in one line, with the launch default marked and warnings for low quota, an expired login and a required sign-in.
 - Remember which accounts are open or folded across menu openings and app restarts. A choice made by hand always wins.
