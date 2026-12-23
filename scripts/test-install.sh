@@ -66,4 +66,32 @@ test -d "$test_root/install/AI Fleet.app"
 test ! -e "$test_root/install/AIFleet.app"
 grep -Fq "$test_root/install/AI Fleet.app" "$test_root/open.log"
 
+# A running app that does not quit stops the installation and says why the quit request failed.
+cat > "$test_root/bin/pgrep" <<'EOF'
+#!/usr/bin/env sh
+exit 0
+EOF
+cat > "$test_root/bin/osascript" <<'EOF'
+#!/usr/bin/env sh
+echo 'execution error: Not authorized to send Apple events to AI Fleet. (-1743)' >&2
+exit 1
+EOF
+cat > "$test_root/bin/sleep" <<'EOF'
+#!/usr/bin/env sh
+exit 0
+EOF
+chmod +x "$test_root/bin/pgrep" "$test_root/bin/osascript" "$test_root/bin/sleep"
+printf 'kept\n' > "$test_root/install/AI Fleet.app/kept"
+if output=$(OPEN_LOG="$test_root/open.log" PATH="$test_root/bin:$PATH" \
+    sh "$repo_root/scripts/install.sh" --install-dir "$test_root/install" --from-bundle "$bundle" 2>&1); then
+    echo 'ERROR: installer replaced an app that was still running' >&2
+    exit 1
+fi
+printf '%s\n' "$output" | grep -Fq 'The request to quit AI Fleet failed: execution error: Not authorized' \
+    || { printf '%s\n' "$output" >&2; echo 'ERROR: installer hid why the quit request failed' >&2; exit 1; }
+printf '%s\n' "$output" | grep -Fq 'quit the running AI Fleet app and retry' \
+    || { printf '%s\n' "$output" >&2; echo 'ERROR: installer did not ask to quit the app' >&2; exit 1; }
+test -f "$test_root/install/AI Fleet.app/kept"
+test -z "$(find "$test_root/install" -name '.ai-fleet-install.*')"
+
 echo 'Installer flow test passed.'

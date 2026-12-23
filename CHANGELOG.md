@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Fix saving a renewed Claude login to the Keychain: a save that succeeded could be reported as failed when its command was slow to be noticed, and each such case left a thread behind for the life of the app. The save now ends as soon as its command ends, a command that hangs is stopped, and the item read back decides whether the renewal was saved.
+- Bound the same wait when Antigravity's login is written to the Keychain and when its sign-in helper is stopped.
+- When the installer cannot quit the running app, it now shows why the quit request failed.
+
 ## [2.2.0] - 2026-12-23
 
 - Group the Providers tab by account: each account is a foldable row with its badge and name, and its vendors sit below it in the same rows as before. Accounts in use start open, the rest start folded.

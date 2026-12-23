@@ -24,6 +24,10 @@ enum ClaudeTokenRefresh {
     struct Store {
         let directory: URL
         let keychainService: String?
+        /// The command that reads and writes the Keychain item; tests put a fake in its place.
+        var security = URL(fileURLWithPath: "/usr/bin/security")
+        /// How long one Keychain write may take before it is stopped.
+        var writeTimeout: TimeInterval = 10
 
         static func of(_ profile: ClaudeProfile, source: ClaudeQuotaCredential.Resolution.Source?) -> Store? {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -122,7 +126,7 @@ enum ClaudeTokenRefresh {
         if isDead(submitted, defaults: defaults) { return .rejected }
         // Prove the save works before a refresh token is spent: write the item back unchanged.
         // This exercises the real destination, its permissions and its size limit.
-        guard write(current, to: store), read(store) == current else { return .failed }
+        guard write(current, to: store) == .saved, read(store) == current else { return .failed }
 
         var request = URLRequest(url: tokenURL)
         request.httpMethod = "POST"
@@ -140,9 +144,11 @@ enum ClaudeTokenRefresh {
         // Save only while Fleet still holds the lock and the item still carries the exchanged
         // token; the reply merges into the latest record so fields written meanwhile survive.
         guard lease.isOwned(), let latest = read(store), oauthObject(latest)?["refreshToken"] as? String == submitted,
-              let updated = updatedCredentials(latest, response: data, now: Date()),
-              write(updated, to: store), read(store) == updated else { return .failed }
-        return .refreshed
+              let updated = updatedCredentials(latest, response: data, now: Date()) else { return .failed }
+        // What the store holds afterwards decides, not what the write reported: a save that
+        // finished while its command was slow to end, or was stopped after it, is still a save.
+        _ = write(updated, to: store)
+        return read(store) == updated ? .refreshed : .failed
     }
 
     /// Cheap checks before taking the lock; the trial write under the lock is the real proof.
@@ -240,7 +246,7 @@ enum ClaudeTokenRefresh {
 
     static func read(_ store: Store) -> Data? {
         guard let service = store.keychainService else { return ProviderFile.read(store.file) }
-        guard let result = LocalCommandReader.read(executableURL: URL(fileURLWithPath: "/usr/bin/security"),
+        guard let result = LocalCommandReader.read(executableURL: store.security,
                                                    arguments: ["find-generic-password", "-a", keychainAccount, "-s", service, "-w"]),
               result.exitCode == 0 else { return nil }
         var data = result.data
@@ -248,35 +254,37 @@ enum ClaudeTokenRefresh {
         return data
     }
 
+    enum WriteResult: Equatable {
+        /// The command ended in time and reported success.
+        case saved
+        /// The command reported failure, or could not run.
+        case failed
+        /// The command had to be stopped, so only reading the item back tells whether it saved.
+        case unknown
+    }
+
     /// Updates an existing item only: a login removed meanwhile is never recreated.
-    private static func write(_ data: Data, to store: Store) -> Bool {
+    static func write(_ data: Data, to store: Store) -> WriteResult {
         guard let service = store.keychainService else {
             var info = stat()
-            guard lstat(store.file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+            guard lstat(store.file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .failed }
             do {
                 try FileSafety.atomicWrite(data, to: store.file, mode: 0o600)
-                return true
-            } catch { return false }
+                return .saved
+            } catch { return .failed }
         }
         // `-U` adds an item that is missing; the item is re-read under the lock just before this.
-        guard let command = keychainCommand(account: keychainAccount, service: service, secret: data) else { return false }
+        guard let command = keychainCommand(account: keychainAccount, service: service, secret: data) else { return .failed }
         let process = Process()
-        let input = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        process.executableURL = store.security
         process.arguments = ["-i"]
-        process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        input.fileHandleForWriting.write(Data(command.utf8))
-        try? input.fileHandleForWriting.close()
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async { process.waitUntilExit(); done.signal() }
-        guard done.wait(timeout: .now() + 10) == .success else {
-            process.terminate()
-            return false
+        switch BoundedProcess.run(process, input: Data(command.utf8), timeout: store.writeTimeout) {
+        case .exited(0): return .saved
+        case .exited, .notStarted: return .failed
+        case .stopped: return .unknown
         }
-        return process.terminationStatus == 0
     }
 
     /// Claude Code's refresh locks are proper-lockfile directories: held while their mtime is
