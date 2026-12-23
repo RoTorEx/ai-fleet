@@ -212,6 +212,8 @@ final class SwitchRequestCenter {
     private let home: URL
     /// The executable whose MCP server may file requests: this app's own.
     private let serverPath: String?
+    /// The app's own process, which is never its MCP server.
+    private let ownPID: Int32
     private let target: (SwitchRequest) -> Target?
     /// True to switch, false to decline, nil when the prompt ran out of time.
     private let confirm: (SwitchPrompt) async -> Bool?
@@ -220,11 +222,11 @@ final class SwitchRequestCenter {
     private var observer: NSObjectProtocol?
     private var working = false
 
-    init(home: URL, serverPath: String? = ProcessLineage.path(of: getpid()),
+    init(home: URL, serverPath: String? = ProcessLineage.path(of: getpid()), ownPID: Int32 = getpid(),
          target: @escaping (SwitchRequest) -> Target?,
          confirm: @escaping (SwitchPrompt) async -> Bool?,
          perform: @escaping (Target, SwitchRequest, SwitchRequester) -> String?) {
-        self.home = home; self.serverPath = serverPath
+        self.home = home; self.serverPath = serverPath; self.ownPID = ownPID
         self.target = target; self.confirm = confirm; self.perform = perform
     }
 
@@ -260,7 +262,10 @@ final class SwitchRequestCenter {
             return record(.expired, "The request ran out of time before it was shown.", nil, nil)
         }
         // Only this app's own MCP server may file a request, and Fleet reads who started it itself.
-        guard let serverPath, ProcessLineage.path(of: request.serverPID) == serverPath,
+        // The app runs from the same executable as its server, so its own pid proves nothing:
+        // a forged request naming it would show launchd as the confirmed asker.
+        guard let serverPath, request.serverPID != ownPID,
+              ProcessLineage.path(of: request.serverPID) == serverPath,
               let parent = ProcessLineage.parent(of: request.serverPID) else {
             return record(.failed, "The request did not come from AI Fleet's MCP server.", nil, nil)
         }
