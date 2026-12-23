@@ -24,6 +24,7 @@ struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     @ObservedObject var service = StatusService.shared
     @ObservedObject private var navigation = SettingsNavigation.shared
+    @ObservedObject private var agentSwitches = AgentSwitchGate.shared
     @State private var newThresholdText = ""
     @State private var isAddingThreshold = false
     @FocusState private var thresholdInputFocused: Bool
@@ -79,6 +80,13 @@ struct SettingsView: View {
                 ))
                     .help("Updates running sessions and tracks replies or requests for input. With the menu closed, this runs when Agent session alerts are on.")
             } header: { Text("Monitoring") }
+
+            Section {
+                Toggle(isOn: $agentSwitches.asks) {
+                    Text("Ask before an agent switches an account")
+                    Text("Applies to the ai-fleet command when a program runs it; your own terminal switches at once. Turning this off lasts until AI Fleet quits. Requests through MCP always ask.")
+                }
+            } header: { Text("Account switching") }
 
             Section {
                 Toggle("Hide signed-out accounts", isOn: $settings.hideSignedOutAccounts)

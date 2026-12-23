@@ -44,6 +44,28 @@ saved login, and Claude or Kimi accounts whose own profile is already saved;
 anything else is refused with the advice to open AI Fleet. After a switch it
 says that new sessions use the account and that running agents keep theirs.
 
+### A command that a program starts
+
+The command reads from macOS which programs started it. When only shells stand
+between it and a terminal app, the person typed it, and it switches at once.
+In every other case (an agent such as Claude or Codex, a script, an editor's
+terminal, tmux, ssh, or no terminal at all) it does not switch by itself: it
+files a request with the running app and waits, as the MCP server does, and
+the person sees the same confirmation window, which names the command and the
+programs that started it. Declined, unanswered and failed requests end with
+exit code 1. Without a running app nobody can confirm, so nothing is asked or
+switched.
+
+**Settings → General → Ask before an agent switches an account** turns the
+question for the command off: its requests are then performed at once and
+still recorded with the programs that asked. The choice is kept in the running
+app's memory only. No file or preference holds it, the command and the MCP
+server have no way to change it, and every start of the app asks again.
+Requests through MCP are always asked about.
+
+This keeps agents from switching by the ordinary route. It is not a security
+boundary: see the end of the MCP section.
+
 `ai-fleet switches [--json]` prints the record below.
 
 ## The record of switches
@@ -84,9 +106,9 @@ running agents keep their accounts. The default button declines. Only **Switch**
 performs it, through the shared Switch. A request lives for two minutes; no
 answer means no switch. Declined and expired requests are recorded too.
 
-This confirms requests made through MCP. It does not stop a program that runs
-as the same user from running `ai-fleet use` or writing the selection files
-itself.
+This confirms requests made through MCP and through the command. It does not
+stop a program that runs as the same user from writing Fleet's selection files
+itself: Fleet has no store that such a program cannot write.
 
 ### Registering the server
 
