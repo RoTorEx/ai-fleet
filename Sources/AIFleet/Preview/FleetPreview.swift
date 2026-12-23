@@ -195,6 +195,13 @@ final class FleetPreviewState: ObservableObject {
                             .write(to: trial.directory.appendingPathComponent("confirmation-\(trial.answer).png"))
                     }
                 }
+                // The window as the screen shows it, when this Mac lets the caller record it. No sound.
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-o", "-l", String(window.windowNumber),
+                                     trial.directory.appendingPathComponent("confirmation-\(trial.answer)-screen.png").path]
+                try? capture.run()
+                capture.waitUntilExit()
                 // What the window says, read from its own text fields.
                 func texts(_ view: NSView) -> [String] {
                     ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
@@ -202,7 +209,7 @@ final class FleetPreviewState: ObservableObject {
                 try? FileManager.default.createDirectory(at: trial.directory, withIntermediateDirectories: true)
                 try? Data(texts(frame).filter { !$0.isEmpty }.joined(separator: "\n---\n").utf8)
                     .write(to: trial.directory.appendingPathComponent("confirmation-text.txt"))
-                try? Data("window \(Int(window.frame.width))x\(Int(window.frame.height)) level \(window.level.rawValue) key \(window.isKeyWindow) default button: \(window.defaultButtonCell?.title ?? "none")".utf8)
+                try? Data("window \(Int(window.frame.width))x\(Int(window.frame.height)) level \(window.level.rawValue) key \(window.isKeyWindow) default button: \(window.defaultButtonCell?.title ?? "none") focus: \((window.firstResponder as? NSButton)?.title ?? String(describing: type(of: window.firstResponder as Any)))".utf8)
                     .write(to: trial.directory.appendingPathComponent("confirmation-window.txt"))
                 let titles = buttons(content).map(\.title)
                 try? Data(titles.joined(separator: "\n").utf8)
