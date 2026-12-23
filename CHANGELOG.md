@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-23
+
 - Add **Expand all** / **Collapse all** above the accounts in the Providers tab. The result is remembered like single folds.
 - Let the menu grow with its content up to 90% of the visible height of the screen it is open on, measured on that screen. Below that nothing scrolls: no scroll bar, no movement under the wheel and no fade. Past it only the rows of the active tab scroll.
 - Keep every folded account on one line, whatever it holds. When its providers do not all fit, the line keeps whole names, the providers in use and quota warnings first, and counts the rest as `+N`; unfolding shows them all.
