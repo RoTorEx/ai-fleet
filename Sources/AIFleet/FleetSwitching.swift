@@ -336,9 +336,11 @@ enum SwitchConfirmationAlert {
         alert.alertStyle = .informational
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
-        alert.addButton(withTitle: "Don’t Switch")
+        let decline = alert.addButton(withTitle: "Don’t Switch")
         let approve = alert.addButton(withTitle: "Switch")
         approve.keyEquivalent = ""
+        // Keyboard focus starts on the declining button too, so neither Return nor Space switches.
+        alert.window.initialFirstResponder = decline
         let timer = Timer(fire: prompt.expiresAt, interval: 0, repeats: false) { _ in
             MainActor.assumeIsolated { NSApp.abortModal() }
         }
