@@ -63,6 +63,8 @@ enum AntigravityNativeLogin {
         let command = "add-generic-password -U -s \(service) -a \(account) -w \"\(encoded(json))\"\n"
         try input.fileHandleForWriting.write(contentsOf: Data(command.utf8))
         try input.fileHandleForWriting.close()
+        // Deliberately without a time limit: macOS may ask for the Keychain password here, and
+        // the person needs time to answer. The wait is on the thread that started the command.
         process.waitUntilExit()
         guard process.terminationStatus == 0, let stored = try read(), email(stored) == expected, stored == json else {
             throw Failure(errorDescription: "Keychain did not accept the Antigravity login. The previous login is unchanged or saved in AI Fleet.")

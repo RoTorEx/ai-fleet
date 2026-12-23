@@ -67,6 +67,41 @@ final class ProviderAccountsLayoutTests: XCTestCase {
                        "No provider row wraps at the nested width")
     }
 
+    /// The list with every account folded by hand.
+    @MainActor
+    private func foldedList(_ accounts: [(name: String, links: [ProviderMenuFixture.Link])], defaults: UserDefaults)
+        -> (ProviderAccountsList, [MenuAccountConnection]) {
+        let connections = ProviderMenuFixture.rows(accounts, setup: [])
+        defaults.set(Dictionary(uniqueKeysWithValues: accounts.indices.map { ("account-\($0)", false) }),
+                     forKey: AccountFoldState.key)
+        return (ProviderAccountsList(connections: connections, hideSignedOut: false,
+                                     folds: AccountFoldState(defaults: defaults), openSettings: {}), connections)
+    }
+
+    @MainActor
+    func testEveryFoldedAccountTakesOneLineWhateverItHolds() throws {
+        let (defaults, cleanup) = try foldDefaults()
+        defer { cleanup() }
+        func height(_ accounts: [(name: String, links: [ProviderMenuFixture.Link])], width: CGFloat) throws -> CGFloat {
+            let list = foldedList(accounts, defaults: defaults).0
+            return try XCTUnwrap(ImageRenderer(content: list.frame(width: width)).nsImage).size.height
+        }
+        typealias Fixture = ProviderMenuFixture
+        let one: [(name: String, links: [Fixture.Link])] = [("One", [Fixture.live("claude", [("5h", 64, 1)])])]
+        let line = try height(one, width: contentWidth)
+        XCTAssertLessThan(line, 24, "A folded account is one line of text")
+        // One to nine providers with every mark and long names, at the menu's width and at a narrower one.
+        for width in [contentWidth, contentWidth - 80] {
+            for (index, account) in Fixture.oneToNine.enumerated() {
+                XCTAssertEqual(try height([account], width: width), line, accuracy: 0.5,
+                               "\(index + 1) providers at width \(width) take the height of one")
+            }
+            // Nine accounts under the line of the control that opens or folds them all.
+            let all = try height(Fixture.oneToNine, width: width)
+            XCTAssertEqual(all, AccountRowMetrics.foldAllHeight + 9 * line + 9 * AccountRowMetrics.accountSpacing, accuracy: 0.5)
+        }
+    }
+
     @MainActor
     func testFoldingAndUnfoldingKeepTheScrollPosition() throws {
         let (defaults, cleanup) = try foldDefaults()
@@ -181,6 +216,27 @@ final class ProviderAccountsLayoutTests: XCTestCase {
                             to: "\(directory)/accounts-\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
         }
+        // Folded accounts with one to nine providers, and warnings at the end of a long account.
+        for (name, accounts) in [("folded-1-to-9", ProviderMenuFixture.oneToNine), ("folded-warnings-last", ProviderMenuFixture.warningsLast)] {
+            for scheme in [ColorScheme.light, .dark] {
+                let (list, rows) = foldedList(accounts, defaults: defaults)
+                try captureProvidersPage(list, summary: MonitoringSummary(rows: rows, monitoring: true), scheme: scheme,
+                            to: "\(directory)/accounts-\(name)-\(scheme == .dark ? "dark" : "light").png")
+            }
+        }
+        // All folded, all open, and all open on a small screen, where the rows scroll past 90% of it.
+        for (name, open, visible) in [("all-collapsed", false, 949.0), ("all-expanded", true, 949), ("above-90-percent", true, 715)] {
+            for scheme in [ColorScheme.light, .dark] {
+                let rows = ProviderMenuFixture.rows(ProviderMenuFixture.fiveProviders, setup: [])
+                let folds = AccountFoldState(defaults: defaults)
+                folds.setAll((0..<4).map { "account-\($0)" }, open: open)
+                let list = ProviderAccountsList(connections: rows, hideSignedOut: false, folds: folds, openSettings: {})
+                try captureProvidersPage(list, summary: MonitoringSummary(rows: rows, monitoring: true), scheme: scheme,
+                                         limit: FleetMenuLayout.heightLimit(visibleHeight: visible),
+                                         to: "\(directory)/menu-\(name)-\(scheme == .dark ? "dark" : "light").png")
+            }
+        }
+        defaults.removeObject(forKey: AccountFoldState.key)
         // The account that holds every provider, unfolded by hand.
         let connections = ProviderMenuFixture.rows(ProviderMenuFixture.stress, setup: [])
         let folds = AccountFoldState(defaults: defaults)
@@ -195,7 +251,8 @@ final class ProviderAccountsLayoutTests: XCTestCase {
 
 /// Renders Providers-tab content inside the menu's tab page at the menu's real width.
 @MainActor
-private func captureProvidersPage<Content: View>(_ content: Content, summary: MonitoringSummary, scheme: ColorScheme, to path: String) throws {
+private func captureProvidersPage<Content: View>(_ content: Content, summary: MonitoringSummary, scheme: ColorScheme,
+                                                 limit: CGFloat? = nil, to path: String) throws {
     let saved = UserDefaults.standard.string(forKey: "menu.tab")
     defer { UserDefaults.standard.set(saved, forKey: "menu.tab") }
     let screen = FleetMenuScreen()
@@ -205,10 +262,16 @@ private func captureProvidersPage<Content: View>(_ content: Content, summary: Mo
         .init(tab: .agents, title: "Agents", count: "0", attention: false),
         .init(tab: .processes, title: "Processes", count: "0", attention: false),
     ]) {
-        content.padding(.horizontal, 10).padding(.vertical, 10)
+        // With a limit, the rows sit in the menu's own viewport and scroll past it.
+        if limit == nil {
+            content.padding(.horizontal, 10).padding(.vertical, 10)
+        } else {
+            MenuRowsViewport { content.padding(.horizontal, 10) }.padding(.vertical, 10)
+        }
     }
     .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 8)
     .frame(width: FleetMenuLayout.width)
+    .menuHeightLimit(limit ?? .infinity)
     .background(Color(nsColor: .windowBackgroundColor))
     .environment(\.colorScheme, scheme)
     let host = NSHostingView(rootView: page)
@@ -221,6 +284,7 @@ private func captureProvidersPage<Content: View>(_ content: Content, summary: Mo
     for _ in 0..<5 {
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        window.setContentSize(host.fittingSize)
     }
     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)

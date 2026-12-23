@@ -1,29 +1,40 @@
 import AppKit
 import SwiftUI
 
+/// The rows of the active tab. They take the height of their content and nothing scrolls, until
+/// the menu reaches its height limit; from there the rows alone scroll inside what is left.
 struct MenuRowsViewport<Content: View>: View {
-    let maxHeight: CGFloat
+    /// A fixed limit; without one the rows take what `menuHeightLimit` leaves them.
+    let maxHeight: CGFloat?
     let content: Content
     let onContentHeightChange: ((CGFloat) -> Void)?
+    @Environment(\.menuRowsBudget) private var budget
     @State private var contentHeight: CGFloat = 1
 
-    init(maxHeight: CGFloat, onContentHeightChange: ((CGFloat) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(maxHeight: CGFloat? = nil, onContentHeightChange: ((CGFloat) -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.maxHeight = maxHeight
         self.content = content()
         self.onContentHeightChange = onContentHeightChange
     }
 
     var body: some View {
-        let scrolls = contentHeight > maxHeight
+        let limit = maxHeight ?? budget
+        let scrolls = contentHeight > limit + 0.5
         ScrollView {
             content
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, scrolls ? 14 : 0)
                 .background(GeometryReader { geometry in
                     Color.clear.preference(key: MenuRowsHeightKey.self, value: geometry.size.height)
                 })
+                // Room for the last row above the fade. It is not part of the measured content,
+                // so rows that fit again stop scrolling at once.
+                .padding(.bottom, scrolls ? 14 : 0)
                 .background(OverlayScrollers())
         }
+        // Rows that fit do not move under the wheel and never show a scroll bar, not even for
+        // the moment in which a growing list is measured.
+        .scrollDisabled(!scrolls)
+        .scrollIndicators(scrolls ? .automatic : .never)
         .mask {
             VStack(spacing: 0) {
                 Color.black
@@ -31,12 +42,71 @@ struct MenuRowsViewport<Content: View>: View {
                     .frame(height: 22)
             }
         }
-        .frame(height: min(maxHeight, contentHeight))
+        .frame(height: min(limit, contentHeight))
+        .background(GeometryReader { geometry in
+            Color.clear.preference(key: MenuViewportHeightKey.self, value: geometry.size.height)
+        })
         .onPreferenceChange(MenuRowsHeightKey.self) { height in
             contentHeight = max(1, height)
             onContentHeightChange?(height)
         }
     }
+}
+
+private struct MenuRowsBudgetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = .infinity
+}
+
+extension EnvironmentValues {
+    /// The height the rows may take before they scroll.
+    var menuRowsBudget: CGFloat {
+        get { self[MenuRowsBudgetKey.self] }
+        set { self[MenuRowsBudgetKey.self] = newValue }
+    }
+}
+
+/// The height the rows viewport takes at the moment.
+private struct MenuViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Everything in the menu that is not rows: header, tabs, footer and the padding around them.
+private struct MenuChromeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Keeps the whole menu within `limit`. The parts around the rows are measured, not assumed, so the
+/// menu reaches the limit exactly before its rows start to scroll.
+private struct MenuHeightLimit: ViewModifier {
+    /// The last measured height of the parts around the rows. The menu is rebuilt at every
+    /// opening, and starting from the last measure lets it open at its final height.
+    /// Read and written only while views are laid out, on the main thread.
+    private static var remembered: CGFloat = 120
+
+    let limit: CGFloat
+    @State private var chrome: CGFloat = MenuHeightLimit.remembered
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.menuRowsBudget, FleetMenuLayout.rowsBudget(limit: limit, chrome: chrome))
+            .backgroundPreferenceValue(MenuViewportHeightKey.self) { viewport in
+                GeometryReader { geometry in
+                    Color.clear.preference(key: MenuChromeHeightKey.self, value: geometry.size.height - viewport)
+                }
+            }
+            .onPreferenceChange(MenuChromeHeightKey.self) { height in
+                guard height > 0, abs(height - chrome) > 0.5 else { return }
+                chrome = height
+                Self.remembered = height
+            }
+    }
+}
+
+extension View {
+    /// The menu may be this tall; past that only its `MenuRowsViewport` scrolls.
+    func menuHeightLimit(_ limit: CGFloat) -> some View { modifier(MenuHeightLimit(limit: limit)) }
 }
 
 /// Terminal-style scrolling: the scroller slides in while scrolling and fades out,
