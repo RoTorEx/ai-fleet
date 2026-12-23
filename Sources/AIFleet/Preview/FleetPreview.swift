@@ -222,10 +222,6 @@ struct FleetPreviewMenu: View {
     @ObservedObject var state: FleetPreviewState
     @StateObject private var folds = AccountFoldState()
 
-    static var tabBudget: CGFloat {
-        max(160, (NSScreen.main?.visibleFrame.height ?? 800) * 0.8 - 120)
-    }
-
     var body: some View {
         let connections = state.connections
         let summary = MonitoringSummary(rows: connections, monitoring: true)
@@ -236,7 +232,7 @@ struct FleetPreviewMenu: View {
                 .init(tab: .agents, title: "Agents", count: "0", attention: false),
                 .init(tab: .processes, title: "Processes", count: "0", attention: false),
             ]) {
-                MenuRowsViewport(maxHeight: Self.tabBudget) {
+                MenuRowsViewport {
                     if screen.tab == .providers {
                         ProviderAccountsList(connections: connections, hideSignedOut: false, folds: folds, openSettings: {})
                             .padding(.horizontal, 10)
@@ -265,6 +261,7 @@ struct FleetPreviewMenu: View {
         .padding(.top, 12)
         .padding(.bottom, 10)
         .frame(width: FleetMenuLayout.width)
+        .menuHeightLimit(FleetMenuLayout.heightLimit(visibleHeight: screen.visibleHeight))
         .onAppear { state.folds = folds }
         .overlay(alignment: .bottom) {
             if let toast = state.toast {
@@ -401,6 +398,7 @@ final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button, let buttonWindow = button.window,
               let visibleFrame = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame else { return }
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        if screen.visibleHeight != visibleFrame.height { screen.visibleHeight = visibleFrame.height }
         hosting.view.layoutSubtreeIfNeeded()
         var size = hosting.preferredContentSize
         if size.width < 1 || size.height < 1 { size = hosting.view.fittingSize }
@@ -540,9 +538,46 @@ extension FleetPreviewDelegate {
 
         let visible = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? 0
         report["screenVisibleHeight"] = Double(visible)
-        report["heightLimit"] = Double(visible * 0.8)
-        report["tabBudget"] = Double(FleetPreviewMenu.tabBudget)
+        report["heightLimit"] = Double(FleetMenuLayout.heightLimit(visibleHeight: visible))
         record("open")
+
+        if phase == "limit" {
+            // The menu grows to 90% of the screen and only then scrolls; one control opens or folds all.
+            func wheel(_ name: String) async {
+                guard let scroll = scroll(), let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                                                 wheel1: -160, wheel2: 0, wheel3: 0),
+                      let event = NSEvent(cgEvent: wheel) else { return }
+                scroll.scrollWheel(with: event)
+                await pause(0.5)
+                record(name, ["hasScroller": scroll.hasVerticalScroller])
+            }
+            func setAll(_ open: Bool, _ name: String) async {
+                let ids = menuProviderList(state.connections).accounts.map(\.id)
+                state.folds?.setAll(ids, open: open)
+                await pause(0.5)
+                record(name, ["hasScroller": scroll()?.hasVerticalScroller ?? false])
+            }
+            for scenario in [FleetPreviewState.Scenario.four, .eight, .all] {
+                state.scenario = scenario
+                await pause(0.5)
+                await setAll(false, "\(scenario.rawValue)-all-collapsed")
+                await wheel("\(scenario.rawValue)-all-collapsed-wheel")
+                // One account unfolded by a real click on its row.
+                click(at: inList(x: 10 + 60, fromTop: AccountRowMetrics.foldAllHeight + AccountRowMetrics.accountSpacing + 8))
+                await pause(0.5)
+                record("\(scenario.rawValue)-first-unfolded-by-click", ["hasScroller": scroll()?.hasVerticalScroller ?? false])
+                await setAll(true, "\(scenario.rawValue)-all-expanded")
+                await wheel("\(scenario.rawValue)-all-expanded-wheel")
+                await scrollTo(0)
+            }
+            // The control itself, by a real click: all are open, so it folds them all.
+            if let document = scroll()?.documentView {
+                click(at: document.convert(NSPoint(x: document.bounds.width - 30,
+                                                   y: document.isFlipped ? 6 : document.bounds.height - 6), to: nil))
+                await pause(0.5)
+                record("control-clicked-collapses-all", ["hasScroller": scroll()?.hasVerticalScroller ?? false])
+            }
+        }
 
         if phase == "run" {
             // Points are taken again before every use: a fold resizes the panel under them.
