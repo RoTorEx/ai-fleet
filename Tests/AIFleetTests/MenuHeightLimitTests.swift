@@ -94,6 +94,25 @@ final class MenuHeightLimitTests: XCTestCase {
     }
 
     @MainActor
+    func testAMenuOverItsLimitOpensAtItsFinalHeight() {
+        let limit = FleetMenuLayout.heightLimit(visibleHeight: 715)
+        let many = 3 * Int((limit - Menu.chrome) / Menu.row)
+        // An earlier opening measured the parts around the rows.
+        let (first, firstWindow) = host(Rows(many), limit: limit)
+        settle(first, firstWindow)
+        firstWindow.contentViewController = nil
+
+        // The next opening is a new view, as the menu is rebuilt each time it opens.
+        let (second, window) = host(Rows(many), limit: limit)
+        defer { window.contentViewController = nil }
+        second.view.layoutSubtreeIfNeeded()
+        let opened = second.view.fittingSize.height
+        settle(second, window)
+        XCTAssertEqual(second.view.fittingSize.height, limit, accuracy: 0.5)
+        XCTAssertEqual(opened, limit, accuracy: 0.5, "The first layout already has the final height: nothing jumps after opening")
+    }
+
+    @MainActor
     func testGrowingAndShrinkingRowsCrossTheLimitBothWays() throws {
         let limit = FleetMenuLayout.heightLimit(visibleHeight: 715)
         let fitting = Int((limit - Menu.chrome) / Menu.row)

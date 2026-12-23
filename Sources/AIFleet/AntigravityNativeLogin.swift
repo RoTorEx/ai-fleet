@@ -53,15 +53,20 @@ enum AntigravityNativeLogin {
             throw Failure(errorDescription: "The saved Antigravity login is incomplete. Sign in again for this account.")
         }
         let process = Process()
+        let input = Pipe()
         process.executableURL = security
         process.arguments = ["-i"]
+        process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        try process.run()
         let command = "add-generic-password -U -s \(service) -a \(account) -w \"\(encoded(json))\"\n"
-        // A Keychain that never answers must not hold the caller forever. The command's own
-        // report is not asked for: the item read back below is what counts.
-        _ = BoundedProcess.run(process, input: Data(command.utf8), timeout: 10)
-        guard let stored = try read(), email(stored) == expected, stored == json else {
+        try input.fileHandleForWriting.write(contentsOf: Data(command.utf8))
+        try input.fileHandleForWriting.close()
+        // Deliberately without a time limit: macOS may ask for the Keychain password here, and
+        // the person needs time to answer. The wait is on the thread that started the command.
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, let stored = try read(), email(stored) == expected, stored == json else {
             throw Failure(errorDescription: "Keychain did not accept the Antigravity login. The previous login is unchanged or saved in AI Fleet.")
         }
     }

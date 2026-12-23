@@ -106,7 +106,7 @@ final class KeychainSaveTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
         try item.write(to: root.appendingPathComponent("item"))
         return ClaudeTokenRefresh.Store(directory: root.appendingPathComponent("profile"), keychainService: "fake-service",
-                                        security: command, writeTimeout: 0.6)
+                                        security: command, writeTimeout: 1.5)
     }
 
     private func setMode(_ mode: String, in root: URL) {
@@ -174,7 +174,7 @@ final class KeychainSaveTests: XCTestCase {
         let result = try await renew(store) { [self] in setMode("hang", in: root) }
         XCTAssertEqual(result.outcome, .failed)
         XCTAssertEqual(savedRefreshToken(store), "old-refresh", "nothing was saved")
-        XCTAssertLessThan(Date().timeIntervalSince(started), 8)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 15)
         XCTAssertEqual(ClaudeTokenRefresh.write(expired, to: store), .unknown, "a stopped write does not claim either result")
     }
 

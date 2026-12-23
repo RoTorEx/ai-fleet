@@ -8,7 +8,7 @@ Tracks real product and release progress.
 - Let the menu grow with its content up to 90% of the visible height of the screen it is open on, measured on that screen. Below that nothing scrolls: no scroll bar, no movement under the wheel and no fade. Past it only the rows of the active tab scroll.
 - Keep every folded account on one line, whatever it holds. When its providers do not all fit, the line keeps whole names, the providers in use and quota warnings first, and counts the rest as `+N`; unfolding shows them all.
 - Fix saving a renewed Claude login to the Keychain: a save that succeeded could be reported as failed when its command was slow to be noticed, and each such case left a thread behind for the life of the app. The save now ends as soon as its command ends, a command that hangs is stopped, and the item read back decides whether the renewal was saved.
-- Bound the same wait when Antigravity's login is written to the Keychain and when its sign-in helper is stopped.
+- Bound the wait for Antigravity's sign-in helper after it is stopped.
 - When the installer cannot quit the running app, it now shows why the quit request failed.
 
 ## [2.2.0] - 2026-12-23

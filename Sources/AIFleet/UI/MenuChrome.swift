@@ -80,8 +80,13 @@ private struct MenuChromeHeightKey: PreferenceKey {
 /// Keeps the whole menu within `limit`. The parts around the rows are measured, not assumed, so the
 /// menu reaches the limit exactly before its rows start to scroll.
 private struct MenuHeightLimit: ViewModifier {
+    /// The last measured height of the parts around the rows. The menu is rebuilt at every
+    /// opening, and starting from the last measure lets it open at its final height.
+    /// Read and written only while views are laid out, on the main thread.
+    private static var remembered: CGFloat = 120
+
     let limit: CGFloat
-    @State private var chrome: CGFloat = 120
+    @State private var chrome: CGFloat = MenuHeightLimit.remembered
 
     func body(content: Content) -> some View {
         content
@@ -92,7 +97,9 @@ private struct MenuHeightLimit: ViewModifier {
                 }
             }
             .onPreferenceChange(MenuChromeHeightKey.self) { height in
-                if height > 0, abs(height - chrome) > 0.5 { chrome = height }
+                guard height > 0, abs(height - chrome) > 0.5 else { return }
+                chrome = height
+                Self.remembered = height
             }
     }
 }
