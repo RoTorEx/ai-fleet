@@ -26,6 +26,17 @@ final class ProviderAccountGroupsTests: XCTestCase {
                        "Nimbus is the Kimi default although that login has expired")
     }
 
+    func testInventedSwitchMovesTheLaunchDefaultInTheFixtureOnly() {
+        let seeded = menuProviderList(ProviderMenuFixture.rows(ProviderMenuFixture.fourAccounts, idPrefix: "p-"))
+        XCTAssertEqual(seeded.accounts.filter(\.inUse).map(\.id), ["p-account-0", "p-account-1", "p-account-3"])
+        let switched = menuProviderList(ProviderMenuFixture.rows(
+            ProviderMenuFixture.fourAccounts, idPrefix: "p-",
+            launch: ["claude": "p-account-2", "codex": "p-account-0", "antigravity": "p-account-0"]))
+        XCTAssertEqual(switched.accounts.filter(\.inUse).map(\.id), ["p-account-0", "p-account-2"])
+        let claude = switched.accounts[2].rows.first { $0.connection.providerID == "claude" }
+        XCTAssertEqual(claude?.isCurrentAccount, true)
+    }
+
     func testHidingSignedOutAccountsDropsThoseRowsAndAccountsLeftEmpty() {
         typealias Fixture = ProviderMenuFixture
         let rows = Fixture.rows([

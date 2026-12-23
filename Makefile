@@ -1,4 +1,4 @@
-.PHONY: dist-dir build bundle-app run test check public-audit release release-push release-publish clean stop-app reinstall
+.PHONY: dist-dir build bundle-app run test check public-audit release release-push release-publish clean stop-app reinstall preview
 
 -include local.mk
 CODE_SIGN_IDENTITY ?= -
@@ -58,6 +58,10 @@ test:
 		-framework ScriptingBridge SessionEngine/tests/iterm_bridge_test.m -o "$$work/test"; \
 		"$$work/test"
 	swift test --build-path "$(SWIFT_BUILD_PATH)"
+
+# The Providers tab with invented accounts, as a separate app that never touches the installed one.
+preview:
+	@./scripts/preview.sh
 
 check: public-audit check-session-engine test
 	swift build --build-path "$(SWIFT_BUILD_PATH)" --target AIFleet

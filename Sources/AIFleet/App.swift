@@ -3,7 +3,10 @@ import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
+// The preview build has its own entry point and never starts the real app.
+#if !FLEET_PREVIEW
 @main
+#endif
 struct AIFleetApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 

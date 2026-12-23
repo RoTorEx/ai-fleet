@@ -71,6 +71,24 @@ support remains; ten is a tested capacity, not a maximum. Letters follow the
 user's order: reordering renumbers, removal closes the gap, and restarts or
 provider selection never renumber accounts.
 
+## Menu preview
+
+`make preview` builds and opens `AI Fleet Preview`, a separate app for judging
+the Providers tab by hand. It is the same Providers views inside a copy of the
+menu's header and footer, with invented accounts: 4 accounts, 8 accounts, or
+every provider with long names. Its bundle ID is `dev.ai-fleet.preview`, its
+menu-bar item carries the word Preview, and it lives under
+`~/construction_side/<project>.noindex/preview`, never in `/Applications`.
+
+The preview starts none of the real app's services: no login or provider
+profile is read, no agent session, process or network request is made, and no
+notification, update, login item or shortcut is registered. Its provider menu
+lists the same entries, but only Switch does anything, and only to the invented
+launch default. Settings are saved under its own bundle ID. The preview code is
+compiled only with the `FLEET_PREVIEW` flag that `scripts/preview.sh` passes;
+the invented fixture is compiled only in debug builds. Release builds contain
+neither.
+
 ## Signing and permission diagnosis
 
 `make signing-info` inspects the local bundle and `/Applications/AI Fleet.app`:

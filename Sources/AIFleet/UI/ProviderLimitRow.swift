@@ -161,7 +161,12 @@ struct ProviderLimitRow: View {
 
     /// The native menu acts on the provider and account from this row.
     private func showActions() {
+        #if FLEET_PREVIEW
+        // The preview can reach no real sign-in, switch, launch or removal.
+        let menu = FleetPreviewState.shared.actions(for: entry)
+        #else
         let menu = accountActions()
+        #endif
         withExtendedLifetime(menu) { menu.popUp(below: nameFrame) }
     }
 

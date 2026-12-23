@@ -1,7 +1,8 @@
+#if DEBUG || FLEET_PREVIEW
 import Foundation
-@testable import AIFleet
 
-/// Invented accounts and limits for Providers-tab tests and captures. Nothing here reads a real login.
+/// Invented accounts and limits for Providers-tab tests, captures and the preview app.
+/// Nothing here reads a real login, and release builds leave this file out.
 enum ProviderMenuFixture {
     struct Link {
         let provider: String
@@ -22,11 +23,13 @@ enum ProviderMenuFixture {
     }
 
     /// Rows in the order the menu receives them: by provider name, then badge, with setup rows included.
+    /// `launch` names the account that is the launch default of a provider, in place of the seeded one.
     static func rows(_ accounts: [(name: String, links: [Link])], setup: [String] = ["grok"],
+                     idPrefix: String = "", launch: [String: String] = [:],
                      now: Date = Date()) -> [MenuAccountConnection] {
         var rows: [MenuAccountConnection] = []
         for (index, seed) in accounts.enumerated() {
-            let id = "account-\(index)"
+            let id = "\(idPrefix)account-\(index)"
             let connections = seed.links.map {
                 ProviderConnection(id: "\($0.provider)-\(index)", providerID: $0.provider, globalAssociation: true)
             }
@@ -35,7 +38,8 @@ enum ProviderMenuFixture {
             for (link, connection) in zip(seed.links, connections) {
                 rows.append(MenuAccountConnection(account: account, connection: connection,
                                                   status: status(link, id: connection.statusID, now: now),
-                                                  isSelected: link.failure == nil, isCurrentCLI: link.current))
+                                                  isSelected: link.failure == nil,
+                                                  isCurrentCLI: launch[link.provider].map { $0 == id } ?? link.current))
             }
         }
         for provider in setup {
@@ -118,3 +122,4 @@ enum ProviderMenuFixture {
         ("A spare account with a very long folded name", [live("claude", claude), dead("codex", .signInRequired)]),
     ]
 }
+#endif
