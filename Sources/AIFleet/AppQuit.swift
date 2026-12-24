@@ -22,8 +22,14 @@ enum TermSignalQuit {
         sigaction(SIGTERM, &action, nil)
 
         source?.cancel()
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { quit() } }
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+        source.setEventHandler {
+            // Quitting waits in a nested run loop for work on the main queue. Started from a block
+            // of the main queue itself, it would wait for ever, because that queue runs one block
+            // at a time. The run loop therefore calls it directly, as it does for the Quit command.
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { quit() } }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
         source.resume()
         self.source = source
     }
