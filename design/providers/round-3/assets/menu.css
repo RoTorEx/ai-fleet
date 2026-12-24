@@ -1,0 +1,184 @@
+/* AI Fleet menu sketches, round 3: today's menu, nested under accounts.
+   Sizes are in CSS px and map 1:1 to SwiftUI points (menu width 354). */
+
+:root {
+  color-scheme: dark;
+  --desk: #15171b; --desk-2: #1c1f25; --ink: #eef0f4; --ink-2: #a5adba; --rule: #2e333c;
+  --note: #20242b; --link: #8fb6ff;
+  /* Popover, after FleetPalette on a dark vibrant menu */
+  --pop: #2b2c2f; --pop-edge: rgb(255 255 255 / .14);
+  --value: rgb(255 255 255 / .88); --muted: rgb(255 255 255 / .56); --faint: rgb(255 255 255 / .27);
+  --divider: rgb(255 255 255 / .11); --page: rgb(255 255 255 / .07); --hover: rgb(255 255 255 / .1);
+  --card: #36373b;
+  --ready: #30d158; --warning: #ffb347; --danger: #ff665b;
+  --shadow: 0 22px 60px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .35);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --desk: #dfe4ec; --desk-2: #eef1f6; --ink: #18202c; --ink-2: #566175; --rule: #c7cedb;
+  --note: #f6f8fb; --link: #1a55a8;
+  --pop: #ececed; --pop-edge: rgb(0 0 0 / .16);
+  --value: rgb(0 0 0 / .86); --muted: rgb(0 0 0 / .54); --faint: rgb(0 0 0 / .28);
+  --divider: rgb(0 0 0 / .11); --page: rgb(0 0 0 / .07); --hover: rgb(0 0 0 / .09);
+  --card: #f8f8f9;
+  --ready: #28a745; --warning: #915400; --danger: #a12d24;
+  --shadow: 0 22px 60px rgb(40 50 70 / .26), 0 2px 8px rgb(40 50 70 / .16);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--desk); }
+body { margin: 0; color: var(--ink); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font: inherit; color: inherit; }
+
+/* ---------- Board ---------- */
+.bar {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px clamp(14px, 3vw, 40px); background: var(--desk-2); border-bottom: 1px solid var(--rule);
+  position: sticky; top: 0; z-index: 20;
+}
+.bar h1 { margin: 0; font-size: 15px; font-weight: 650; }
+.bar nav { display: flex; gap: 4px; flex-wrap: wrap; }
+.bar nav a { padding: 3px 9px; border-radius: 6px; color: var(--ink-2); font-size: 13px; }
+.bar nav a[aria-current] { background: var(--rule); color: var(--ink); }
+.bar .grow { flex: 1; }
+.bar .rounds { font-size: 12.5px; display: flex; gap: 10px; }
+.bar button {
+  border: 1px solid var(--rule); background: transparent; border-radius: 6px; padding: 3px 10px;
+  font-size: 12.5px; cursor: pointer; color: var(--ink-2);
+}
+.bar button:hover { color: var(--ink); }
+.bar .seg { display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.bar .seg a { padding: 3px 10px; font-size: 12.5px; color: var(--ink-2); }
+.bar .seg a[aria-current] { background: var(--rule); color: var(--ink); }
+.board { padding: 26px clamp(14px, 3vw, 40px) 60px; }
+.lede { max-width: 860px; color: var(--ink-2); margin: 0 0 24px; }
+.lede b { color: var(--ink); font-weight: 600; }
+
+.stage, .gallery { display: flex; gap: 30px; align-items: flex-start; }
+.stage { flex-wrap: wrap; }
+.gallery { padding: 4px 4px 30px; }
+.frame { width: 354px; flex: none; }
+.frame > header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; min-height: 22px; }
+.frame > header b, .frame > header a { font-size: 13px; font-weight: 650; }
+.frame > header span { font-size: 12px; color: var(--ink-2); }
+.frame > header em { font-style: normal; font: 12px var(--mono); color: var(--ink-2); margin-left: auto; }
+.frame > header em.over { color: var(--danger); }
+.frame > footer { margin-top: 10px; font-size: 12px; color: var(--ink-2); }
+
+.notes { flex: 1 1 340px; max-width: 520px; min-width: 300px; }
+.notes h2 { font-size: 19px; margin: 0 0 4px; font-weight: 680; letter-spacing: -.01em; }
+.notes .tag { color: var(--ink-2); margin: 0 0 14px; }
+.notes h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); margin: 16px 0 4px; font-weight: 650; }
+.notes p { margin: 0; }
+.notes p.fine { color: var(--ink-2); font-size: 13px; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fact { background: var(--note); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; }
+.fact b { display: block; font: 600 17px var(--mono); }
+.fact b.over { color: var(--danger); }
+.fact span { font-size: 11.5px; color: var(--ink-2); }
+
+table.cmp { border-collapse: collapse; width: 100%; max-width: 1180px; font-size: 13px; margin-top: 8px; }
+table.cmp th, table.cmp td { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+table.cmp th { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); font-weight: 650; }
+table.cmp td.n { font-family: var(--mono); white-space: nowrap; }
+table.cmp td.n.over { color: var(--danger); }
+.board h2.sec { font-size: 15px; margin: 34px 0 6px; }
+
+/* ---------- Menu chrome (kept as shipped) ---------- */
+.menu {
+  width: 354px; padding: 12px 0 10px; border-radius: 13px; background: var(--pop);
+  border: 1px solid var(--pop-edge); box-shadow: var(--shadow); color: var(--value);
+  font: 500 12px/1.3 var(--sans); position: relative; cursor: default; user-select: none;
+}
+.m-head { display: flex; align-items: center; gap: 7px; padding: 0 16px; height: 22px; }
+.m-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ready); }
+.m-title { font-size: 12.5px; font-weight: 600; }
+.m-info { width: 18px; height: 18px; display: grid; place-items: center; color: var(--warning); }
+.m-grow { flex: 1; }
+.m-icon { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); position: relative; }
+.m-icon:hover { background: var(--hover); color: var(--value); }
+.m-icon i { position: absolute; top: 3px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.m-body { padding: 10px 8px 8px; }
+.m-tabs { display: flex; height: 28px; }
+.m-tab { flex: 1; display: flex; align-items: baseline; justify-content: center; gap: 4px; padding-top: 6px; border-radius: 9px 9px 0 0; color: var(--muted); font-size: 13px; font-weight: 600; }
+.m-tab small { font: 500 11px var(--sans); font-variant-numeric: tabular-nums; opacity: .75; }
+.m-tab.on { background: var(--page); color: var(--value); }
+.m-tab.on small { opacity: 1; color: var(--muted); }
+.m-tab u { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); align-self: flex-start; margin: 1px 0 0 -1px; }
+.m-page { background: var(--page); border-radius: 0 9px 9px 9px; padding: 10px; }
+.m-foot { display: flex; justify-content: space-between; padding: 0 16px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.m-toast {
+  position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); white-space: nowrap;
+  background: var(--card); border: 1px solid var(--pop-edge); border-radius: 8px; padding: 5px 10px;
+  font-size: 11px; box-shadow: 0 2px 6px rgb(0 0 0 / .16); display: flex; gap: 5px; align-items: center; z-index: 5;
+}
+.m-toast::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--ready); }
+
+/* The native menu that opens from a vendor name, as shipped */
+.popup {
+  position: absolute; z-index: 7; min-width: 190px; background: var(--card); border: 1px solid var(--pop-edge);
+  border-radius: 8px; padding: 5px; box-shadow: 0 8px 24px rgb(0 0 0 / .3); font: 400 13px var(--sans); color: var(--value);
+}
+.popup div { padding: 3px 9px; border-radius: 5px; white-space: nowrap; }
+.popup div.dis { color: var(--faint); font-size: 12px; }
+.popup div.sel, .popup div:not(.dis):hover { background: #2f6fe0; color: #fff; }
+.popup hr { border: 0; height: 1px; background: var(--divider); margin: 4px 8px; }
+
+/* ---------- Today's rows (as shipped) ---------- */
+.muted { color: var(--muted); }
+.low { color: var(--warning); } .crit { color: var(--danger); }
+.mark { width: 14px; text-align: center; font: 500 12px var(--mono); flex: none; }
+.badge { font-size: 10px; font-weight: 500; }
+.up { font-size: 9px; color: var(--muted); }
+.sand { font: 500 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.sand svg { vertical-align: -1px; margin-right: 3px; }
+.sand.urgent svg { color: var(--warning); }
+.cur { display: flex; flex-direction: column; gap: 10px; }
+.hd { display: flex; align-items: baseline; gap: 5px; margin-bottom: 3px; }
+.hd .nm { display: flex; align-items: baseline; gap: 4px; width: 140px; white-space: nowrap; }
+.wl { display: flex; align-items: baseline; gap: 7px; font: 500 11px/14px var(--mono); }
+.wl + .wl { margin-top: 3px; }
+.wl .l { width: 80px; white-space: nowrap; } .wl .l small, .vl .l small { font-size: 9px; }
+.wl .v { width: 32px; text-align: right; }
+.wl .r { padding-left: 4px; color: var(--muted); white-space: nowrap; }
+.wins { padding-left: 29px; }
+.dead { font: 500 11px/14px var(--mono); color: var(--muted); }
+.is-dead, .is-dead .nm { color: var(--muted); }
+.is-seldead .mark, .is-seldead .nm, .is-seldead .dead, .is-seldead .msg { color: var(--warning); }
+[data-menu], [data-acct], [data-vendor], [data-switch] { cursor: pointer; }
+
+/* ---------- Round 3: the account row and what sits inside it ---------- */
+.nest { display: flex; flex-direction: column; gap: 14px; }
+.nest.folding { gap: 6px; }
+.ar { display: flex; align-items: baseline; gap: 5px; font-size: 12px; font-weight: 600; line-height: 16px; }
+.ar .chev { width: 9px; flex: none; text-align: center; color: var(--muted); font: 500 12px/1 var(--sans); }
+.ar.open .chev { transform: rotate(90deg); }
+.ar .ab { width: 14px; flex: none; text-align: center; }
+.ar.fold .an { width: 58px; flex: none; }
+/* Vendor marks sit under the account badge and vendor names under the account name: no extra indent. */
+.in { margin-top: 6px; display: flex; flex-direction: column; gap: 10px; }
+.folding .in { padding-left: 14px; }
+.ag.open:not(:last-child) { margin-bottom: 6px; }
+.loose { color: var(--muted); }
+
+/* What a folded account says */
+.sum { display: flex; flex-wrap: wrap; gap: 0 9px; min-width: 0; font: 500 11px/16px var(--sans); color: var(--muted); }
+.sum .it { white-space: nowrap; }
+.sum .it.use { color: var(--value); }
+.sum .it.low { color: var(--warning); } .sum .it.crit { color: var(--danger); }
+.sum.below { padding-left: 33px; font-variant-numeric: tabular-nums; }
+
+/* One vendor on one line: its tightest window */
+.in.rows { gap: 3px; margin-top: 4px; }
+.in.rows .vb { margin: 4px 0 6px; }
+.vl { display: flex; align-items: baseline; gap: 5px; line-height: 16px; }
+.vl .nm { width: 76px; flex: none; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.vl .l, .vl .v, .vl .r, .vl .msg { font: 500 11px/16px var(--mono); white-space: nowrap; }
+.vl .l { width: 62px; flex: none; }
+.vl .v { width: 30px; flex: none; text-align: right; }
+.vl .r { padding-left: 6px; color: var(--muted); }
+.vl .msg { color: var(--muted); }

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI Fleet · Providers tab · built 02 "In use open" vs today</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --bg: #17181a; --panel: #1f2023; --line: #303236; --text: #e8e8ea; --muted: #9a9ca3; --accent: #ffb347; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: rgba(23, 24, 26, .94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); padding: 14px 28px; display: flex; gap: 22px; align-items: baseline; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header nav { display: flex; gap: 14px; flex-wrap: wrap; }
+  header a { color: var(--muted); text-decoration: none; font-size: 13px; }
+  header a:hover { color: var(--text); }
+  main { padding: 22px 28px 80px; max-width: 1700px; }
+  .lead { max-width: 900px; color: var(--muted); margin: 0 0 8px; }
+  .lead b { color: var(--text); font-weight: 600; }
+  h2 { font-size: 15px; margin: 44px 0 4px; font-weight: 600; }
+  h2 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .row { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; margin-top: 14px; }
+  figure { margin: 0; padding: 14px; border-radius: 14px; border: 1px solid var(--line); }
+  figure.dark { background: #101113; }
+  figure.light { background: #d9dade; }
+  figure img { display: block; width: 354px; height: auto; border-radius: 12px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); }
+  figcaption { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; margin-bottom: 10px; width: 354px; }
+  figure.dark figcaption { color: #c9cbd1; }
+  figure.light figcaption { color: #33353a; }
+  figcaption b { font-weight: 600; }
+  figcaption span { font-variant-numeric: tabular-nums; opacity: .75; }
+  .note { max-width: 900px; color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  ul { max-width: 900px; padding-left: 20px; color: var(--muted); }
+  ul b, .note b { color: var(--text); font-weight: 600; }
+  code { font: 12px/1.4 "SF Mono", Menlo, monospace; background: var(--panel); padding: 1px 5px; border-radius: 4px; color: #d7d9de; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Fleet · Providers tab · built 02 "In use open" vs today</h1>
+  <nav>
+    <a href="#a4">4 accounts</a>
+    <a href="#a8">8 accounts</a>
+    <a href="#stress">All providers · long names</a>
+    <a href="#live">Live preview</a>
+    <a href="#notes">Notes</a>
+    <a href="../round-3/02-in-use-open.html">The sketch</a>
+  </nav>
+</header>
+<main>
+  <p class="lead">Every image is rendered by the <b>real SwiftUI views</b> of the app, from the branch <code>feat/providers-in-use-open</code>, at the menu's real width of 354 pt (shown 1:1, 2× pixels). "Today" is the flat order of v2.1.4 (by provider, then badge), drawn with the same shipped row view and the same invented accounts and limits by a throwaway test on this branch; that test was removed before the commit. It is not a screenshot of the installed app. Only the Providers tab page is shown: the header and footer of the menu are unchanged and not drawn here.</p>
+  <p class="lead">Start state in the built images: nothing saved yet, so the accounts in use are open and the spare ones folded.</p>
+
+  <h2 id="a4">4 accounts <small>today 778 pt → built 744 pt</small></h2>
+  <div class="row">
+    <figure class="dark"><figcaption><b>Today</b><span>dark · 778 pt</span></figcaption><img src="shots/today-4-dark.webp" alt="Today's menu, 4 accounts, dark"></figure>
+    <figure class="dark"><figcaption><b>Built</b><span>dark · 744 pt</span></figcaption><img src="shots/accounts-4-dark.webp" alt="Built menu, 4 accounts, dark"></figure>
+    <figure class="light"><figcaption><b>Today</b><span>light · 778 pt</span></figcaption><img src="shots/today-4-light.webp" alt="Today's menu, 4 accounts, light"></figure>
+    <figure class="light"><figcaption><b>Built</b><span>light · 744 pt</span></figcaption><img src="shots/accounts-4-light.webp" alt="Built menu, 4 accounts, light"></figure>
+  </div>
+
+  <h2 id="a8">8 accounts <small>today 1317 pt → built 941 pt</small></h2>
+  <div class="row">
+    <figure class="dark"><figcaption><b>Today</b><span>dark · 1317 pt</span></figcaption><img src="shots/today-8-dark.webp" alt="Today's menu, 8 accounts, dark"></figure>
+    <figure class="dark"><figcaption><b>Built</b><span>dark · 941 pt</span></figcaption><img src="shots/accounts-8-dark.webp" alt="Built menu, 8 accounts, dark"></figure>
+    <figure class="light"><figcaption><b>Today</b><span>light · 1317 pt</span></figcaption><img src="shots/today-8-light.webp" alt="Today's menu, 8 accounts, light"></figure>
+    <figure class="light"><figcaption><b>Built</b><span>light · 941 pt</span></figcaption><img src="shots/accounts-8-light.webp" alt="Built menu, 8 accounts, light"></figure>
+  </div>
+  <p class="note">ζ Nimbus is open because it is the Kimi launch default although that login has expired. Both menus scroll at this size, as the sketch page said they would.</p>
+
+  <h2 id="stress">An account with every provider, and long account names <small>today 839 pt → built 379 pt folded, 811 pt with γ unfolded</small></h2>
+  <div class="row">
+    <figure class="dark"><figcaption><b>Today</b><span>dark · 839 pt</span></figcaption><img src="shots/today-stress-dark.webp" alt="Today's menu, stress data, dark"></figure>
+    <figure class="dark"><figcaption><b>Built · start state</b><span>dark · 379 pt</span></figcaption><img src="shots/accounts-stress-dark.webp" alt="Built menu, stress data, dark"></figure>
+    <figure class="dark"><figcaption><b>Built · γ unfolded by hand</b><span>dark · 811 pt</span></figcaption><img src="shots/accounts-stress-open-dark.webp" alt="Built menu, stress data, all providers open, dark"></figure>
+  </div>
+  <div class="row">
+    <figure class="light"><figcaption><b>Today</b><span>light · 839 pt</span></figcaption><img src="shots/today-stress-light.webp" alt="Today's menu, stress data, light"></figure>
+    <figure class="light"><figcaption><b>Built · start state</b><span>light · 379 pt</span></figcaption><img src="shots/accounts-stress-light.webp" alt="Built menu, stress data, light"></figure>
+    <figure class="light"><figcaption><b>Built · γ unfolded by hand</b><span>light · 811 pt</span></figcaption><img src="shots/accounts-stress-open-light.webp" alt="Built menu, stress data, all providers open, light"></figure>
+  </div>
+  <p class="note">γ holds all seven providers: folded, its line wraps between providers onto a second line. A long account name is cut with an ellipsis only while folded (δ) and shows whole when unfolded (β). Folded accounts share one name column, so their provider lists start at the same place.</p>
+
+  <h2 id="live">Live preview <small>the real panel, invented data</small></h2>
+  <div class="row">
+    <figure class="dark"><figcaption><b>AI Fleet Preview</b><span>composited · 8 accounts</span></figcaption><img src="live/preview-panel-after-switch.webp" alt="The preview panel after an invented Switch to Claude (α)"></figure>
+    <div style="max-width: 520px">
+      <p class="note"><b>Open it:</b> <code>make -C ~/construction_side/ai-fleet-in-use-open preview</code>. It builds "AI Fleet Preview" into <code>~/construction_side/ai-fleet-in-use-open.noindex/preview</code> and opens its menu under a menu-bar item labelled <b>Preview</b>.</p>
+      <p class="note"><b>Quit it:</b> the ✕ in its header, or ⌘Q while its menu is open. From a terminal: <code>pkill -x AIFleetPreview</code>. Forget everything it saved: the ↺ in its header, or <code>defaults delete dev.ai-fleet.preview</code>.</p>
+      <p class="note">The picture is the real panel on screen, taken by the preview's own check right after an invented Switch to Claude (α): the arrow left β Work's Claude and no real account changed. The list, tab bar, scrolling area and panel are the app's own; the header and footer are copies with the 4 / 8 / All choice.</p>
+    </div>
+  </div>
+
+  <h2 id="notes">What to look at</h2>
+  <ul>
+    <li><b>Reset icons.</b> The provider rows inside an account are the shipped rows, not a redraw: the hourglass with the one-time reset count and the ↻ before each reset time keep today's glyphs, font and shared column.</li>
+    <li><b>Columns.</b> Provider marks sit under the account badge and provider names under the account name. Period, percentage and reset time keep today's widths, moved right by 14 pt.</li>
+    <li><b>Folded accounts.</b> One line with every provider: launch defaults in the primary colour with their → or ↓, low quota in amber or red, × for sign-in required, ? for no limits.</li>
+    <li><b>Regenerate the built images.</b> From the worktree <code>~/construction_side/ai-fleet-in-use-open</code>: <code>FLEET_UI_CAPTURE_DIR=/path/to/empty/dir swift test --build-path ~/construction_side/ai-fleet-in-use-open.noindex/swift-build --filter ProviderAccountsLayoutTests/testCaptureAccountsList</code>. It runs inside the test process with invented data and its own settings file; it does not start or touch the installed app.</li>
+    <li><b>Not in these images.</b> Hover highlights, the provider actions menu, the glass material of the real panel and scrolling inside the 80% cap. The data is invented; real reset times will differ.</li>
+  </ul>
+</main>
+</body>
+</html>
