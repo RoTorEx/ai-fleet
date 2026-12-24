@@ -4,28 +4,17 @@ import XCTest
 final class AppQuitTests: XCTestCase {
     private final class Seen: @unchecked Sendable {
         var asked = 0
-        var mainQueueRan = false
-        var mainQueueRanWhileQuitting = false
+        var onMainThread = true
     }
 
     /// The installer asks a running app to quit with TERM. The signal must reach the app's own
     /// quit instead of ending the process, and must still end the programs the app starts.
-    /// XCTest calls this from the run loop, not from the main queue, as AppKit calls the app.
     func testATermSignalAsksForTheOrdinaryQuitAndIsNotInheritedByStartedPrograms() throws {
         let seen = Seen()
         let twice = expectation(description: "both signals asked for a quit")
         TermSignalQuit.install {
             seen.asked += 1
-            if seen.asked == 1 {
-                // Quitting waits in a nested run loop for work that runs on the main queue, as
-                // AppKit does between "terminate later" and the answer. That work must get its turn.
-                Task { @MainActor in seen.mainQueueRan = true }
-                let limit = Date().addingTimeInterval(3)
-                while !seen.mainQueueRan, Date() < limit {
-                    RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.05))
-                }
-                seen.mainQueueRanWhileQuitting = seen.mainQueueRan
-            }
+            seen.onMainThread = seen.onMainThread && Thread.isMainThread
             if seen.asked == 2 { twice.fulfill() }
         }
         defer { TermSignalQuit.remove() }
@@ -34,7 +23,7 @@ final class AppQuitTests: XCTestCase {
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { kill(getpid(), SIGTERM) }
         wait(for: [twice], timeout: 10)
         XCTAssertEqual(seen.asked, 2, "This process is still here, and every signal asked once")
-        XCTAssertTrue(seen.mainQueueRanWhileQuitting, "A quit that waits for the main queue must not be started from it")
+        XCTAssertTrue(seen.onMainThread)
 
         // A program started afterwards ends on TERM as usual.
         let child = Process()

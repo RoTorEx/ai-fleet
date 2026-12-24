@@ -267,19 +267,20 @@ ask_to_quit() {
     fi
 }
 
-# Starts the app in one bundle and waits until it has stayed up for five seconds.
+# Starts the app in one bundle and waits until it has stayed up for five seconds. An app that
+# ends again, or that has not appeared after ten seconds, did not start.
 start_and_check() {
     open "$1" 2>/dev/null || return 1
     started=
     steady=0
     attempt=0
-    while [ "$attempt" -lt 30 ]; do
+    while [ "$attempt" -lt 15 ]; do
         sleep 1
         attempt=$((attempt + 1))
         if now_running=$(fleet_running_from "$1"); then
             if [ "$now_running" = "$started" ]; then steady=$((steady + 1)); else started=$now_running; steady=1; fi
             if [ "$steady" -ge 5 ]; then return 0; fi
-        elif [ -n "$started" ]; then
+        elif [ -n "$started" ] || [ "$attempt" -ge 10 ]; then
             return 1
         fi
     done

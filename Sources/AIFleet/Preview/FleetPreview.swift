@@ -452,7 +452,7 @@ final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
         if Bundle.main.object(forInfoDictionaryKey: TermSignalQuit.bundleKey) as? Bool == true {
             TermSignalQuit.install {
                 if PreviewUpdateTrial.isOn { PreviewUpdateTrial.note("TERM received by \(PreviewUpdateTrial.version)") }
-                NSApplication.shared.terminate(nil)
+                TermSignalQuit.quitClosingOpenQuestions()
             }
         }
         if PreviewUpdateTrial.isOn {

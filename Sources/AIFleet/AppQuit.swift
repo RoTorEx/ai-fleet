@@ -34,6 +34,20 @@ enum TermSignalQuit {
         self.source = source
     }
 
+    /// What the app does on TERM: quit like its Quit command. A question that is still open in a
+    /// modal window would hold the quit back, so it is closed first and counts as not answered:
+    /// every such window treats that as "no".
+    @MainActor
+    static func quitClosingOpenQuestions(attemptsLeft: Int = 100) {
+        guard NSApp.modalWindow != nil, attemptsLeft > 0 else { return NSApp.terminate(nil) }
+        NSApp.abortModal()
+        // The window closes when control is back in its own loop; look again a moment later.
+        let timer = Timer(timeInterval: 0.05, repeats: false) { _ in
+            MainActor.assumeIsolated { quitClosingOpenQuestions(attemptsLeft: attemptsLeft - 1) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     /// Gives TERM its usual meaning back.
     static func remove() {
         source?.cancel()
