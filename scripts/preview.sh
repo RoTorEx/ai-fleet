@@ -50,6 +50,8 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>AIFleetQuitsOnTERM</key>
+	<true/>
 </dict>
 </plist>
 EOF

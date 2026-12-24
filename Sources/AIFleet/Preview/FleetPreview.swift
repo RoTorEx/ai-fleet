@@ -48,6 +48,8 @@ enum FleetPreviewMain {
             print(result.text)
             exit(result.code)
         }
+        PreviewUpdateTrial.home = home
+        PreviewUpdateTrial.failIfBroken()
         let delegate = FleetPreviewDelegate()
         NSApplication.shared.delegate = delegate
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
@@ -364,8 +366,77 @@ struct FleetPreviewMenu: View {
     }
 }
 
+/// A trial of updating, switched on by `PreviewUpdateTrial` in the bundle's Info.plist so that a
+/// plain `open` starts it: the preview shows nothing, notes its starts and quits in its own home,
+/// and treats one login renewal as sent but not saved, which a clean quit saves.
+enum PreviewUpdateTrial {
+    static var home = URL(fileURLWithPath: NSTemporaryDirectory())
+    private static func flag(_ key: String) -> Bool { Bundle.main.object(forInfoDictionaryKey: key) as? Bool == true }
+    static var isOn: Bool { flag("PreviewUpdateTrial") }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
+    private static var folder: URL { home.appendingPathComponent("update-trial", isDirectory: true) }
+
+    static func note(_ text: String) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+        let line = Data("\(stamp) \(text)\n".utf8)
+        let log = folder.appendingPathComponent("log.txt")
+        if let handle = try? FileHandle(forWritingTo: log) {
+            handle.seekToEndOfFile(); handle.write(line); try? handle.close()
+        } else {
+            try? line.write(to: log)
+        }
+    }
+
+    /// A version that fails to start, for the installer's way back.
+    static func failIfBroken() {
+        guard flag("PreviewFailsAtStart") else { return }
+        note("failed at start \(version)")
+        exit(1)
+    }
+
+    static func started() {
+        let counter = folder.appendingPathComponent("launches.txt")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let launches = (Int((try? String(contentsOf: counter, encoding: .utf8)) ?? "") ?? 0) + 1
+        try? String(launches).write(to: counter, atomically: true, encoding: .utf8)
+        let renewal = (try? String(contentsOf: folder.appendingPathComponent("renewal.txt"), encoding: .utf8)) ?? "none"
+        note("found on disk: launch counter \(launches - 1), renewal \"\(renewal)\"")
+        try? "sent by \(version), not saved".write(to: folder.appendingPathComponent("renewal.txt"), atomically: true, encoding: .utf8)
+        note("started \(version) as process \(getpid()), launch \(launches) of this home")
+        // A stand-in for the session engine: a helper inside the bundle that macOS lists as a
+        // second application with this bundle's identifier and that never reads Apple events.
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/preview-helper")
+        if FileManager.default.isExecutableFile(atPath: helper.path) {
+            let process = Process()
+            process.executableURL = helper
+            process.arguments = [String(getpid())]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { note("helper inside the bundle runs as process \(process.processIdentifier)") }
+        }
+    }
+
+    /// What a clean quit waits for.
+    static func finish() async {
+        guard isOn else { return note("quit \(version)") }
+        note("quit began \(version): saving the renewal that was sent")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        try? "saved by \(version)".write(to: folder.appendingPathComponent("renewal.txt"), atomically: true, encoding: .utf8)
+        note("quit finished \(version): renewal saved")
+    }
+}
+
 @MainActor
 final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
+    private let quitGate = QuitGate()
+
+    /// The same quit gate as the app: stop, let what was sent be saved, then answer.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitGate.shouldTerminate(stop: {}, finish: { await PreviewUpdateTrial.finish() },
+                                 reply: { sender.reply(toApplicationShouldTerminate: $0) })
+    }
+
     private let state = FleetPreviewState.shared
     private let screen = FleetMenuScreen()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -378,6 +449,17 @@ final class FleetPreviewDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        if Bundle.main.object(forInfoDictionaryKey: TermSignalQuit.bundleKey) as? Bool == true {
+            TermSignalQuit.install {
+                if PreviewUpdateTrial.isOn { PreviewUpdateTrial.note("TERM received by \(PreviewUpdateTrial.version)") }
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        if PreviewUpdateTrial.isOn {
+            statusItem.isVisible = false
+            PreviewUpdateTrial.started()
+            return
+        }
         if let button = statusItem.button {
             // The word beside the icon tells this item from the installed app's.
             button.image = FleetIcon.menuBarImage()
