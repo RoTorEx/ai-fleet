@@ -110,6 +110,11 @@ running agents keep their accounts. The default button declines. Only **Switch**
 performs it, through the shared Switch. A request lives for two minutes; no
 answer means no switch. Declined and expired requests are recorded too.
 
+An update of AI Fleet leaves running MCP servers alone: they belong to agent
+sessions. A server started before the update keeps answering status. Its Switch
+requests are refused, because it is no longer the installed app's own
+executable, until its client starts it again.
+
 This confirms requests made through MCP and through the command. It does not
 stop a program that runs as the same user from writing Fleet's selection files
 itself: Fleet has no store that such a program cannot write.
