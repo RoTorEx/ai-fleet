@@ -224,12 +224,17 @@ plist_value() {
     /usr/libexec/PlistBuddy -c "Print :$1" "$2/Contents/Info.plist" 2>/dev/null
 }
 
-# The bundle a process runs from, when that process is an AI Fleet with this identifier.
+# The bundle a process runs from, when that process is the AI Fleet app with this identifier.
+# The same executable also runs as the `ai-fleet` command and as the MCP server of agent
+# sessions (`--fleet-cli`, `--fleet-mcp`, ...). Those are not the app: an update leaves them alone.
 fleet_bundle_of() {
     process_path=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
     case "$process_path" in
         */Contents/MacOS/"$executable") ;;
         *) return 1 ;;
+    esac
+    case "$(ps -o args= -p "$1" 2>/dev/null)" in
+        *" --fleet-"*) return 1 ;;
     esac
     process_bundle=${process_path%/Contents/MacOS/"$executable"}
     [ "$(plist_value CFBundleIdentifier "$process_bundle")" = "$bundle_id" ] || return 1

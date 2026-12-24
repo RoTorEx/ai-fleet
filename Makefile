@@ -110,20 +110,21 @@ version-value:
 clean:
 	rm -rf .build "$(SWIFT_BUILD_PATH)" "$(DIST_DIR)"
 
+# Asks the running app to quit with TERM. Since 2.3.0 that is a clean quit; an older build ends
+# at once. The `ai-fleet` command and MCP servers, which run the same executable, are left alone.
 stop-app:
-	@if pgrep -x "$(APP_NAME)" >/dev/null 2>&1; then \
+	@pids=$$(for pid in $$(pgrep -x "$(APP_NAME)" || true); do \
+		case "$$(ps -o args= -p $$pid 2>/dev/null)" in *" --fleet-"*) ;; *) echo $$pid ;; esac; \
+	done); \
+	if [ -n "$$pids" ]; then \
 		echo "Stopping running $(APP_NAME)"; \
-		osascript -e 'tell application id "$(APP_BUNDLE_ID)" to quit' >/dev/null 2>&1 || true; \
-		for attempt in 1 2 3 4 5 6 7 8 9 10; do \
-			pgrep -x "$(APP_NAME)" >/dev/null 2>&1 || break; \
-			sleep 0.2; \
-		done; \
-		if pgrep -x "$(APP_NAME)" >/dev/null 2>&1; then \
-			pkill -x "$(APP_NAME)" >/dev/null 2>&1 || true; \
-		fi; \
-		for attempt in 1 2 3 4 5 6 7 8 9 10; do \
-			pgrep -x "$(APP_NAME)" >/dev/null 2>&1 || break; \
-			sleep 0.2; \
+		for pid in $$pids; do kill -TERM $$pid 2>/dev/null || true; done; \
+		attempt=0; \
+		while [ $$attempt -lt 75 ]; do \
+			alive=; \
+			for pid in $$pids; do if kill -0 $$pid 2>/dev/null; then alive=1; fi; done; \
+			[ -n "$$alive" ] || break; \
+			sleep 0.2; attempt=$$((attempt + 1)); \
 		done; \
 	fi
 

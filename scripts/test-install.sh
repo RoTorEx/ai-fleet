@@ -126,7 +126,8 @@ install_from() {
 
 running_version() {
     for pid in $(stand_ins); do
-        case "$(ps -o comm= -p "$pid")" in
+        case "$(ps -o args= -p "$pid")" in
+            *" --fleet-"*) ;;
             "$test_root"/install/*) cat "${installed}/Contents/Resources/version"; return 0 ;;
         esac
     done
@@ -168,6 +169,14 @@ expect_log 'quit-on-request 1.0.0' 'the old version did not quit on the request'
 expect_log 'started 2.0.0' 'the new version was not started'
 [ "$(running_version)" = 2.0.0 ] || { echo 'ERROR: the new version is not running' >&2; exit 1; }
 
+# The app's executable also runs as the MCP server of agent sessions. An update must neither
+# end such a server nor take it for the app, here and in the cases below.
+"$installed/Contents/MacOS/AIFleet" --fleet-mcp >/dev/null 2>&1 &
+server_pid=$!
+server_alive() {
+    kill -0 "$server_pid" 2>/dev/null || { echo "ERROR: $1 ended an agent's MCP server" >&2; exit 1; }
+}
+
 # A running version that declares it is asked with TERM and no Apple event.
 : > "$OSA_LOG"
 make_bundle newer 3.0.0 handles-term
@@ -175,6 +184,7 @@ output=$(install_from newer) || { printf '%s\n' "$output" >&2; echo 'ERROR: upda
 test ! -s "$OSA_LOG" || { cat "$OSA_LOG" >&2; echo 'ERROR: a version that quits on TERM got an Apple event' >&2; exit 1; }
 expect_log 'quit-on-term 2.0.0' 'the running version did not quit cleanly on TERM'
 [ "$(running_version)" = 3.0.0 ] || { echo 'ERROR: version 3.0.0 is not running' >&2; exit 1; }
+server_alive 'an update'
 
 # A new version that fails to start is taken out again; the previous one is put back and
 # started.
@@ -190,6 +200,19 @@ expect_log 'crashed 4.0.0' 'the broken version was never started'
     || { echo 'ERROR: the previous version was not put back' >&2; exit 1; }
 [ "$(running_version)" = 3.0.0 ] || { echo 'ERROR: the previous version was not started again' >&2; exit 1; }
 [ "$(grep -c 'started 3.0.0' "$APP_LOG")" = 2 ] || { echo 'ERROR: the previous version was not restarted' >&2; exit 1; }
+server_alive 'going back'
+
+# With no app running, a server alone is not taken for a version that started.
+for pid in $(stand_ins); do
+    if [ "$pid" != "$server_pid" ]; then kill -KILL "$pid" 2>/dev/null || true; fi
+done
+if output=$(install_from broken); then
+    echo 'ERROR: the installer took an MCP server for the started app' >&2
+    exit 1
+fi
+server_alive 'a failed installation'
+kill -KILL "$server_pid" 2>/dev/null || true
+wait "$server_pid" 2>/dev/null || true
 test -z "$(find "$test_root/install" -name '.ai-fleet-install.*')"
 
 # A running app that does not quit stops the installation with nothing changed.
