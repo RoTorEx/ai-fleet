@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-24
+
 - Fix the second "AI Fleet" that macOS listed while the app ran: the private session engine moved from `Contents/MacOS` to `Contents/Helpers`, so it no longer carries the app's identifier and Apple events addressed to AI Fleet reach the app.
 
 ## [2.3.0] - 2026-12-24
