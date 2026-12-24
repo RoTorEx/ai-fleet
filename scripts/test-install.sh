@@ -87,9 +87,11 @@ case "$*" in
         ;;
 esac
 EOF
+# The installer's seconds, shortened. Any shorter, and on a busy Mac a stand-in that crashes at
+# its start can still be there for all five looks and pass for an app that stayed up.
 cat > "$test_root/bin/sleep" <<'EOF'
 #!/usr/bin/env sh
-exec /bin/sleep 0.05
+exec /bin/sleep 0.3
 EOF
 chmod +x "$test_root/bin/pgrep" "$test_root/bin/codesign" "$test_root/bin/open" "$test_root/bin/osascript" \
     "$test_root/bin/sleep"
