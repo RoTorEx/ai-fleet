@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
 - Fix updating while AI Fleet runs: the installer's quit request was addressed to the app's identifier, which macOS could hand to the helper inside the app bundle, which never answers, so the app kept running and the update stopped with "quit the running AI Fleet app". The installer now asks the running process itself, and AI Fleet quits cleanly on the TERM signal, so later updates need no Apple events at all.
 - The installer checks that the new version starts and stays up. If it does not, the previous version is put back and started again. It also quits and restarts only AI Fleet builds with the identifier it is installing.
 - `ai-fleet status` now shows accounts by badge and name with their vendors, limits, reset times and what new sessions use; `--json` prints the same data, `--emails` adds account emails, and unknown options are errors.
