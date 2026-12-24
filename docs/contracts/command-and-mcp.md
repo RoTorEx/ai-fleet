@@ -63,8 +63,12 @@ app's memory only. No file or preference holds it, the command and the MCP
 server have no way to change it, and every start of the app asks again.
 Requests through MCP are always asked about.
 
+The terminal apps it knows are iTerm2, Terminal, Ghostty, WezTerm, kitty,
+Alacritty and Warp. A shell in any other terminal app is asked about.
+
 This keeps agents from switching by the ordinary route. It is not a security
-boundary: see the end of the MCP section.
+boundary: a program can have a terminal app run the command for it, which then
+counts as typed, and see the end of the MCP section.
 
 `ai-fleet switches [--json]` prints the record below.
 

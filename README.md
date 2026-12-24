@@ -317,6 +317,13 @@ The default destination is `~/Applications/AI Fleet.app`. Pass `--system` to
 select `/Applications` when the current user can write there, or
 `--version MAJOR.MINOR.PATCH` to install one exact release.
 
+An update needs nobody at the Mac. The installer asks the running AI Fleet to
+quit the way its own Quit command does, so a login renewal already sent is
+saved first; running agents are separate programs and are not touched. It then
+replaces the app, starts it and checks that it stays up. If the new version does
+not start, the previous one is put back and started again. A running app that
+does not quit within a minute stops the update with nothing changed.
+
 Maintainers prepare a release locally and publish it through the tag-triggered
 GitHub Actions workflow:
 
