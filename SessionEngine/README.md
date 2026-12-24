@@ -1,6 +1,6 @@
 # Session engine
 
-A private executable bundled in `Contents/MacOS` and built for each release
+A private executable bundled in `Contents/Helpers` and built for each release
 architecture. It discovers running interactive Codex, Claude, Kimi, Qwen,
 Grok and Antigravity sessions in iTerm2, selects an exact pane on request (Jump) and reads
 activity. Activity parsing is verified for Codex, Claude and Antigravity, and for Kimi work,

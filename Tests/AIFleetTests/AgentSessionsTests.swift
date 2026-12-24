@@ -619,6 +619,22 @@ final class AgentSessionsTests: XCTestCase {
         XCTAssertEqual(service.sessions.count, 2, "Keep the last snapshot for reopening")
     }
 
+    // From Contents/MacOS macOS lists the engine as a second AI Fleet with the app's identifier.
+    func testTheBundledEngineIsTakenOnlyFromHelpers() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        func place(_ folder: String) throws -> URL {
+            let file = bundle.appendingPathComponent("Contents/\(folder)/fleet-session-engine")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o755]))
+            return file
+        }
+        _ = try place("MacOS")
+        XCTAssertNil(AgentSessionsService.bundledEngine(in: bundle))
+        let helper = try place("Helpers")
+        XCTAssertEqual(AgentSessionsService.bundledEngine(in: bundle)?.path, helper.path)
+    }
+
     @MainActor
     func testMissingEngineIsVisibleAndDoesNotInventEmptySuccess() {
         let service = AgentSessionsService(executableURL: URL(fileURLWithPath: "/missing/fleet-session-engine"))

@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Fix the second "AI Fleet" that macOS listed while the app ran: the private session engine moved from `Contents/MacOS` to `Contents/Helpers`, so it no longer carries the app's identifier and Apple events addressed to AI Fleet reach the app.
+
 ## [2.3.0] - 2026-12-24
 
 - Fix updating while AI Fleet runs: the installer's quit request was addressed to the app's identifier, which macOS could hand to the helper inside the app bundle, which never answers, so the app kept running and the update stopped with "quit the running AI Fleet app". The installer now asks the running process itself, and AI Fleet quits cleanly on the TERM signal, so later updates need no Apple events at all.

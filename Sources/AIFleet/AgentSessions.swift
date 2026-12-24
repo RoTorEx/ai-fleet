@@ -444,9 +444,16 @@ final class AgentSessionsService: ObservableObject {
         transport.stop()
     }
 
+    /// The engine lives in `Contents/Helpers`. From `Contents/MacOS` macOS would take it for a
+    /// second running AI Fleet, and an Apple event meant for the app could land there unanswered.
+    nonisolated static func bundledEngine(in bundle: URL) -> URL? {
+        let engine = bundle.appendingPathComponent("Contents/Helpers/fleet-session-engine")
+        return FileManager.default.isExecutableFile(atPath: engine.path) ? engine : nil
+    }
+
     private func connect() throws {
         guard transport == nil else { return }
-        guard let executable = executableURL ?? Bundle.main.url(forAuxiliaryExecutable: "fleet-session-engine") else {
+        guard let executable = executableURL ?? Self.bundledEngine(in: Bundle.main.bundleURL) else {
             throw NSError(domain: "Agents", code: 1, userInfo: [NSLocalizedDescriptionKey: "Session engine is missing. Reinstall AI Fleet."])
         }
         generation = UUID()

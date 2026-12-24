@@ -14,6 +14,8 @@ APP_BUNDLE := $(DIST_DIR)/$(APP_BUNDLE_NAME).app
 APP_CONTENTS := $(APP_BUNDLE)/Contents
 APP_MACOS := $(APP_CONTENTS)/MacOS
 APP_RESOURCES := $(APP_CONTENTS)/Resources
+# Not Contents/MacOS: a program there that uses AppKit is listed by macOS as a second AI Fleet.
+APP_HELPERS := $(APP_CONTENTS)/Helpers
 CARGO_TARGET_DIR ?= $(CONSTRUCTION_SIDE)/$(PROJECT_NAME).noindex/rust-build
 export CARGO_TARGET_DIR
 VERSION ?= $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' AppBundle/Info.plist)
@@ -35,9 +37,9 @@ check-session-engine:
 
 bundle-app: dist-dir build
 	@rm -rf "$(APP_BUNDLE)"
-	@mkdir -p "$(APP_MACOS)" "$(APP_RESOURCES)"
+	@mkdir -p "$(APP_MACOS)" "$(APP_HELPERS)" "$(APP_RESOURCES)"
 	@cp "$(SWIFT_BUILD_PATH)/release/ai-fleet" "$(APP_MACOS)/$(APP_NAME)"
-	@cp "$(CARGO_TARGET_DIR)/release/fleet-session-engine" "$(APP_MACOS)/fleet-session-engine"
+	@cp "$(CARGO_TARGET_DIR)/release/fleet-session-engine" "$(APP_HELPERS)/fleet-session-engine"
 	@chmod +x "$(APP_MACOS)/$(APP_NAME)"
 	@xcrun actool AppBundle/Assets.xcassets --compile "$(APP_RESOURCES)" --platform macosx --minimum-deployment-target 13.0 --app-icon AppIcon --output-partial-info-plist "$(APP_RESOURCES)/partial.plist" >/dev/null 2>&1
 	@cp AppBundle/Info.plist "$(APP_CONTENTS)/Info.plist"
@@ -93,7 +95,7 @@ release-publish: check-release-architecture
 	plutil -lint "$(APP_CONTENTS)/Info.plist" >/dev/null; \
 	codesign --verify --deep --strict "$(APP_BUNDLE)"; \
 	test "$$(lipo -archs "$(APP_MACOS)/$(APP_NAME)")" = arm64; \
-	test "$$(lipo -archs "$(APP_MACOS)/fleet-session-engine")" = arm64; \
+	test "$$(lipo -archs "$(APP_HELPERS)/fleet-session-engine")" = arm64; \
 	ditto -c -k --sequesterRsrc --keepParent "$(APP_BUNDLE)" "$$release_dir/$$archive"; \
 	cd "$$release_dir"; \
 	shasum -a 256 "$$archive" > "$$archive.sha256"; \

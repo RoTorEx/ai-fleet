@@ -90,7 +90,8 @@ notifications, described under Lifecycle and defaults.
 
 ## Lifecycle and defaults
 
-One private fleet-session-engine ships inside Contents/MacOS. Protocol-1 JSON
+One private fleet-session-engine ships inside Contents/Helpers, where macOS does
+not count it as a second AI Fleet. Protocol-1 JSON
 lines travel over pipes with request IDs. Commands are refresh and jump. The
 engine connects directly to iTerm2's local API socket for activity.
 
