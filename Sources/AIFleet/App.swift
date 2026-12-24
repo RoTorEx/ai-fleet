@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
         // The installer asks a running AI Fleet to quit with TERM; it ends like the Quit command.
-        TermSignalQuit.install { NSApplication.shared.terminate(nil) }
+        TermSignalQuit.install { TermSignalQuit.quitClosingOpenQuestions() }
         let settings = AppSettings.shared
         let quotaInterval = TimeInterval(settings.quotaPollMinutes * 60)
         settings.$agentPollSeconds

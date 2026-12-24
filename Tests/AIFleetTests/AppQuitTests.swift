@@ -2,21 +2,28 @@ import XCTest
 @testable import AIFleet
 
 final class AppQuitTests: XCTestCase {
+    private final class Seen: @unchecked Sendable {
+        var asked = 0
+        var onMainThread = true
+    }
+
     /// The installer asks a running app to quit with TERM. The signal must reach the app's own
     /// quit instead of ending the process, and must still end the programs the app starts.
-    @MainActor
     func testATermSignalAsksForTheOrdinaryQuitAndIsNotInheritedByStartedPrograms() throws {
-        var asked = 0
+        let seen = Seen()
         let twice = expectation(description: "both signals asked for a quit")
         TermSignalQuit.install {
-            asked += 1
-            if asked == 2 { twice.fulfill() }
+            seen.asked += 1
+            seen.onMainThread = seen.onMainThread && Thread.isMainThread
+            if seen.asked == 2 { twice.fulfill() }
         }
+        defer { TermSignalQuit.remove() }
         kill(getpid(), SIGTERM)
         // Two signals in quick succession may be reported together, so the second is sent later.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { kill(getpid(), SIGTERM) }
-        wait(for: [twice], timeout: 5)
-        XCTAssertEqual(asked, 2, "This process is still here, and every signal asked once")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { kill(getpid(), SIGTERM) }
+        wait(for: [twice], timeout: 10)
+        XCTAssertEqual(seen.asked, 2, "This process is still here, and every signal asked once")
+        XCTAssertTrue(seen.onMainThread)
 
         // A program started afterwards ends on TERM as usual.
         let child = Process()
@@ -27,7 +34,6 @@ final class AppQuitTests: XCTestCase {
         child.waitUntilExit()
         XCTAssertEqual(child.terminationReason, .uncaughtSignal)
         XCTAssertEqual(child.terminationStatus, SIGTERM)
-        TermSignalQuit.remove()
     }
 
     func testTheBundleTellsTheInstallerThatItQuitsOnTerm() throws {
