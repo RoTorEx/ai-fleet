@@ -65,8 +65,8 @@ jobs:
           ditto -x -k "$archive" "$RUNNER_TEMP/ai-fleet-smoke"
           app="$RUNNER_TEMP/ai-fleet-smoke/AI Fleet.app"
           test -x "$app/Contents/MacOS/AIFleet"
-          test -x "$app/Contents/MacOS/fleet-session-engine"
-          "$app/Contents/MacOS/fleet-session-engine" </dev/null
+          test -x "$app/Contents/Helpers/fleet-session-engine"
+          "$app/Contents/Helpers/fleet-session-engine" </dev/null
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
 
