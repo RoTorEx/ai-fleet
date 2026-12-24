@@ -26,6 +26,8 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>AIFleetQuitsOnTERM</key>
+	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>AI Fleet opens native provider sign-in, reads live agent status, and opens the exact existing iTerm2 pane you select.</string>
 </dict>

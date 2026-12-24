@@ -50,11 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var toggleHotKey: GlobalHotKey?
     private var hotkeyObserver: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
-    private var terminating = false
+    private let quitGate = QuitGate()
     private lazy var switchRequests = SwitchRequestCenter.forApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        // The installer asks a running AI Fleet to quit with TERM; it ends like the Quit command.
+        TermSignalQuit.install { NSApplication.shared.terminate(nil) }
         let settings = AppSettings.shared
         let quotaInterval = TimeInterval(settings.quotaPollMinutes * 60)
         settings.$agentPollSeconds
@@ -84,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.$codexEnabled
             .removeDuplicates()
             .sink { [weak self] enabled in
-                guard self?.terminating == false else { return }
+                guard self?.quitGate.terminating == false else { return }
                 let interval = TimeInterval(AppSettings.shared.quotaPollMinutes * 60)
                 CodexMonitoringStore.shared.scheduleQuotaChecks(every: interval)
                 if enabled { CodexMonitoringStore.shared.refresh() }
@@ -165,16 +167,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A Claude token exchange already sent must be saved before the app exits, or the account
     /// would need a new sign-in. Stop polling while already submitted exchanges finish.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !terminating else { return .terminateLater }
-        terminating = true
-        statusBarController?.stopAgentMonitoring()
-        StatusService.shared.stop()
-        CodexMonitoringStore.shared.stop()
-        Task { @MainActor in
+        quitGate.shouldTerminate(stop: {
+            statusBarController?.stopAgentMonitoring()
+            StatusService.shared.stop()
+            CodexMonitoringStore.shared.stop()
+        }, finish: {
             await ClaudeTokenRefresh.closeAndWait()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
+        }, reply: { sender.reply(toApplicationShouldTerminate: $0) })
     }
 
     func applicationWillTerminate(_ notification: Notification) {

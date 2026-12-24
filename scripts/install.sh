@@ -5,6 +5,9 @@ repository=RoTorEx/ai-fleet
 install_dir="$HOME/Applications"
 requested_version=latest
 local_bundle=
+bundle_id=dev.ai-fleet
+executable=AIFleet
+app_name="AI Fleet.app"
 archive_limit=$((64 * 1024 * 1024))
 checksum_limit=4096
 expanded_limit=$((192 * 1024 * 1024))
@@ -25,6 +28,9 @@ Usage:
 
 The default destination is ~/Applications/AI Fleet.app. --system selects
 /Applications and never invokes sudo; the current user must have write access.
+
+A running AI Fleet is asked to quit, replaced and started again. If the new
+version does not start, the previous one is put back and started.
 EOF
 }
 
@@ -59,10 +65,10 @@ done
 
 check_bundle_paths() {
     app=$1
-    for path in "$app" "$app/Contents" "$app/Contents/MacOS" "$app/Contents/Info.plist" "$app/Contents/MacOS/AIFleet"; do
+    for path in "$app" "$app/Contents" "$app/Contents/MacOS" "$app/Contents/Info.plist" "$app/Contents/MacOS/$executable"; do
         [ ! -L "$path" ] || fail "the app bundle redirects a required path"
     done
-    [ -f "$app/Contents/Info.plist" ] && [ -f "$app/Contents/MacOS/AIFleet" ] \
+    [ -f "$app/Contents/Info.plist" ] && [ -f "$app/Contents/MacOS/$executable" ] \
         || fail "the archive does not contain a complete app bundle"
     plist_bytes=$(/usr/bin/stat -f %z "$app/Contents/Info.plist")
     [ "$plist_bytes" -le 65536 ] || fail "the app bundle metadata is too large"
@@ -72,6 +78,24 @@ if [ -n "$local_bundle" ]; then
     [ "$requested_version" = latest ] || fail "--from-bundle uses the bundle version"
     [ -d "$local_bundle" ] && [ ! -L "$local_bundle" ] || fail "the local bundle is invalid"
     source_app=$(CDPATH= cd -- "$local_bundle" && pwd -P)
+    # A local bundle may be another build of AI Fleet, such as its preview, which has its own
+    # identifier, executable and name. It then replaces and restarts only that build.
+    [ -f "$source_app/Contents/Info.plist" ] && [ ! -L "$source_app/Contents/Info.plist" ] \
+        || fail "the local bundle is invalid"
+    local_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_app/Contents/Info.plist" 2>/dev/null) \
+        || fail "could not read the local bundle identifier"
+    case "$local_id" in
+        dev.ai-fleet) ;;
+        dev.ai-fleet.*)
+            bundle_id=$local_id
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$source_app/Contents/Info.plist" 2>/dev/null) \
+                || fail "could not read the local bundle executable"
+            app_name=$(basename "$source_app")
+            printf '%s\n' "$executable" | grep -Eq '^[A-Za-z0-9_-]+$' || fail "the local bundle executable is invalid"
+            case "$app_name" in *.app) ;; *) fail "the local bundle is invalid" ;; esac
+            ;;
+        *) fail "the local bundle is not AI Fleet" ;;
+    esac
     check_bundle_paths "$source_app"
     version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source_app/Contents/Info.plist") \
         || fail "could not read the local bundle version"
@@ -108,7 +132,7 @@ work_dir=$(mktemp -d "${TMPDIR:-/tmp}/ai-fleet-install.XXXXXX")
 stage_dir=
 backup_app=
 legacy_backup_app=
-destination="$install_dir/AI Fleet.app"
+destination="$install_dir/$app_name"
 legacy_destination="$install_dir/AIFleet.app"
 
 cleanup() {
@@ -180,8 +204,8 @@ if [ -z "$local_bundle" ]; then
 fi
 source_plist="$source_app/Contents/Info.plist"
 check_bundle_paths "$source_app"
-[ -x "$source_app/Contents/MacOS/AIFleet" ] || fail "release does not contain AI Fleet.app"
-[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_plist")" = "dev.ai-fleet" ] \
+[ -x "$source_app/Contents/MacOS/$executable" ] || fail "release does not contain AI Fleet.app"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source_plist")" = "$bundle_id" ] \
     || fail "release bundle identifier is invalid"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source_plist")" = "$version" ] \
     || fail "release bundle version is invalid"
@@ -196,33 +220,127 @@ backup_app="$stage_dir/previous.app"
 legacy_backup_app="$stage_dir/legacy.app"
 ditto "$source_app" "$stage_app"
 
-if pgrep -x AIFleet >/dev/null 2>&1; then
-    # The reason a quit request fails (no permission to control the app, no answer) is kept for the error below.
-    quit_error=$(osascript -e 'with timeout of 5 seconds' -e 'tell application id "dev.ai-fleet" to quit' -e 'end timeout' 2>&1 >/dev/null) || true
+plist_value() {
+    /usr/libexec/PlistBuddy -c "Print :$1" "$2/Contents/Info.plist" 2>/dev/null
+}
+
+# The bundle a process runs from, when that process is an AI Fleet with this identifier.
+fleet_bundle_of() {
+    process_path=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+    case "$process_path" in
+        */Contents/MacOS/"$executable") ;;
+        *) return 1 ;;
+    esac
+    process_bundle=${process_path%/Contents/MacOS/"$executable"}
+    [ "$(plist_value CFBundleIdentifier "$process_bundle")" = "$bundle_id" ] || return 1
+    printf '%s\n' "$process_bundle"
+}
+
+# Every running AI Fleet with this identifier, wherever it was started from.
+running_fleets() {
+    for candidate in $(pgrep -x "$executable" 2>/dev/null || true); do
+        if fleet_bundle_of "$candidate" >/dev/null; then printf '%s\n' "$candidate"; fi
+    done
+}
+
+# The process that runs from one bundle, if any.
+fleet_running_from() {
+    for candidate in $(running_fleets); do
+        if [ "$(fleet_bundle_of "$candidate")" -ef "$1" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Asks one running AI Fleet to quit the way its own Quit command does.
+ask_to_quit() {
+    quit_bundle=$(fleet_bundle_of "$1") || return 0
+    if [ "$(plist_value AIFleetQuitsOnTERM "$quit_bundle")" = true ]; then
+        kill -TERM "$1" 2>/dev/null || true
+    else
+        # Versions before 2.3.0 quit only on the system's quit request. It is addressed to the
+        # process: a request addressed to the app's identifier can land at the helper inside the
+        # bundle, which never answers. The app ends before it answers, so only its exit counts.
+        osascript -l JavaScript -e "Application($1).quit()" >/dev/null 2>"$work_dir/quit-error.$1" &
+    fi
+}
+
+# Starts the app in one bundle and waits until it has stayed up for five seconds.
+start_and_check() {
+    open "$1" 2>/dev/null || return 1
+    started=
+    steady=0
     attempt=0
-    while pgrep -x AIFleet >/dev/null 2>&1 && [ "$attempt" -lt 60 ]; do
+    while [ "$attempt" -lt 30 ]; do
         sleep 1
         attempt=$((attempt + 1))
+        if now_running=$(fleet_running_from "$1"); then
+            if [ "$now_running" = "$started" ]; then steady=$((steady + 1)); else started=$now_running; steady=1; fi
+            if [ "$steady" -ge 5 ]; then return 0; fi
+        elif [ -n "$started" ]; then
+            return 1
+        fi
     done
-fi
-if pgrep -x AIFleet >/dev/null 2>&1; then
-    [ -z "${quit_error:-}" ] || printf 'The request to quit AI Fleet failed: %s\n' "$quit_error" >&2
-    fail "quit the running AI Fleet app and retry"
-fi
+    return 1
+}
 
+quit_wait=60
+to_quit=$(running_fleets)
+for pid in $to_quit; do ask_to_quit "$pid"; done
+attempt=0
+while [ -n "$(running_fleets)" ] && [ "$attempt" -lt "$quit_wait" ]; do
+    sleep 1
+    attempt=$((attempt + 1))
+done
+for pid in $(running_fleets); do
+    if [ -s "$work_dir/quit-error.$pid" ]; then
+        printf 'The request to quit AI Fleet failed: %s\n' "$(cat "$work_dir/quit-error.$pid")" >&2
+    fi
+    fail "AI Fleet (process $pid) did not quit within $quit_wait seconds. Nothing was changed; quit it and retry."
+done
+
+previous_version=
 if [ -e "$destination" ]; then
+    previous_version=$(plist_value CFBundleShortVersionString "$destination" || true)
     mv "$destination" "$backup_app"
 fi
 if [ -e "$legacy_destination" ]; then
     mv "$legacy_destination" "$legacy_backup_app"
 fi
-if mv "$stage_app" "$destination"; then
-    rm -rf "$backup_app" "$legacy_backup_app"
-else
+if ! mv "$stage_app" "$destination"; then
     [ ! -e "$backup_app" ] || mv "$backup_app" "$destination"
     [ ! -e "$legacy_backup_app" ] || mv "$legacy_backup_app" "$legacy_destination"
     fail "could not install AI Fleet"
 fi
 
-open "$destination"
-echo "Installed AI Fleet $tag at $destination"
+if start_and_check "$destination" \
+    && [ "$(plist_value CFBundleShortVersionString "$destination")" = "$version" ]; then
+    rm -rf "$backup_app" "$legacy_backup_app"
+    echo "Installed AI Fleet $tag at $destination; it is running as process $(fleet_running_from "$destination")."
+    exit 0
+fi
+
+# The new version did not start: put the previous one back and start it again.
+for pid in $(running_fleets); do
+    if [ "$(fleet_bundle_of "$pid")" -ef "$destination" ]; then kill -KILL "$pid" 2>/dev/null || true; fi
+done
+mv "$destination" "$stage_dir/failed.app"
+restored=
+if [ -e "$backup_app" ]; then
+    mv "$backup_app" "$destination"
+    restored=$destination
+elif [ -e "$legacy_backup_app" ]; then
+    mv "$legacy_backup_app" "$legacy_destination"
+    restored=$legacy_destination
+fi
+rm -rf "$stage_dir/failed.app"
+if [ -z "$restored" ]; then
+    fail "AI Fleet $tag did not start and was removed again. No earlier version was installed."
+fi
+if [ "$restored" = "$destination" ] && start_and_check "$restored"; then
+    fail "AI Fleet $tag did not start. The previous version${previous_version:+ ($previous_version)} is back in place and running."
+fi
+open "$restored" 2>/dev/null || true
+fail "AI Fleet $tag did not start. The previous version${previous_version:+ ($previous_version)} is back in place; check that it is running."
